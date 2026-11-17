@@ -360,7 +360,7 @@ def r20() -> None:
         #   · position_pct: 仍为 0.20，但默认模式已是 fixed_amount（每笔 5 万），
         #     position_pct 仅在 position_mode="pct" 时才生效
         #   · slippage_pct: 0 → 0.1（V30.x 起加入滑点，回测/实盘统一计入）
-        #   · take_profit_pct: 15 → 8（V30.11 起统一为 +8%/-3%，与回测、推送文案同源）
+        #   · take_profit_pct: 15 → 8（V30.11 统一为 +8%/-3%）→ 6（2026-11-17 用户调整为 +6%/-3%）
         check("R20 单票仓位比例参数 20%（pct 模式生效）", abs(cfg.position_pct - 0.20) < 1e-9)
         check("R20 默认仓位模式为 fixed_amount（每笔固定金额，与总资产脱钩）",
               str(cfg.position_mode) == "fixed_amount", f"mode={cfg.position_mode}")
@@ -411,8 +411,13 @@ def r20() -> None:
             abs(float(cfg.quote_stale_deviation_pct) - 20.0) < 1e-9,
         )
         check("R20 止损 -3%", abs(cfg.stop_loss_pct - (-3.0)) < 1e-9)
-        # 【2026-11-04 修正】止盈 15% → 8%（V30.11 起统一为 +8%/-3%，与回测、推送文案同源）
-        check("R20 止盈 +8%", abs(cfg.take_profit_pct - 8.0) < 1e-9)
+        # 【2026-11-17 用户调整】止盈 8% → 6%（模拟盘/回测/推送文案同源）
+        check("R20 止盈 +6%", abs(cfg.take_profit_pct - 6.0) < 1e-9)
+        # 【2026-11-17】当日涨幅无条件离场（相对昨收 +6%）
+        check("R20 当日涨幅离场 +6%", abs(cfg.day_rise_exit_pct - 6.0) < 1e-9,
+              f"day_rise_exit_pct={getattr(cfg, 'day_rise_exit_pct', None)}")
+        check("R20 当日涨幅离场价比 = 1.06", abs(cfg.day_rise_exit_ratio - 1.06) < 1e-9,
+              f"day_rise_exit_ratio={getattr(cfg, 'day_rise_exit_ratio', None)}")
         check("R20 跌停封板判定含 0.1% 容差", "1.001" in inspect.getsource(pe._is_limit_down_locked))
     except Exception as exc:  # noqa: BLE001
         check("R20 模拟盘规则", False, f"{type(exc).__name__}: {exc}")

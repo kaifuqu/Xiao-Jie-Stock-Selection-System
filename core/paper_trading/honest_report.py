@@ -66,6 +66,9 @@ def build_honest_report(
         from core.stop_rule_backtest import StopRuleConfig, run_stop_rule_backtest
 
         # 口径统一：默认从模拟盘配置读，保证「测的和跑的」同一套规则
+        # 【2026-11-17】当日跌幅/涨幅离场阈值同样取自模拟盘配置（与引擎实时口径一致）
+        day_drop_pct: Optional[float] = None
+        day_rise_pct: Optional[float] = None
         if take_profit_pct is None or stop_loss_pct is None or slippage_pct is None or max_hold_days is None:
             try:
                 from core.paper_trading.config import load_config
@@ -75,15 +78,21 @@ def build_honest_report(
                 stop_loss_pct = pc.stop_loss_pct if stop_loss_pct is None else stop_loss_pct
                 slippage_pct = pc.slippage_pct if slippage_pct is None else slippage_pct
                 max_hold_days = int(getattr(pc, "max_hold_days", 10)) if max_hold_days is None else max_hold_days
+                day_drop_pct = float(getattr(pc, "day_drop_exit_pct", -3.0))
+                day_rise_pct = float(getattr(pc, "day_rise_exit_pct", 6.0))
             except Exception:  # noqa: BLE001
-                take_profit_pct = 8.0 if take_profit_pct is None else take_profit_pct
+                take_profit_pct = 6.0 if take_profit_pct is None else take_profit_pct
                 stop_loss_pct = -3.0 if stop_loss_pct is None else stop_loss_pct
                 slippage_pct = 0.1 if slippage_pct is None else slippage_pct
                 max_hold_days = 10 if max_hold_days is None else max_hold_days
+                day_drop_pct = -3.0 if day_drop_pct is None else day_drop_pct
+                day_rise_pct = 6.0 if day_rise_pct is None else day_rise_pct
 
         cfg = StopRuleConfig(
             take_profit_pct=float(take_profit_pct),
             stop_loss_pct=float(stop_loss_pct),
+            day_drop_exit_pct=float(-3.0 if day_drop_pct is None else day_drop_pct),
+            day_rise_exit_pct=float(6.0 if day_rise_pct is None else day_rise_pct),
             max_hold_days=int(max_hold_days),
             slippage_pct=float(slippage_pct),
         )
@@ -105,6 +114,8 @@ def build_honest_report(
             "config": {
                 "take_profit_pct": take_profit_pct,
                 "stop_loss_pct": stop_loss_pct,
+                "day_drop_exit_pct": (-3.0 if day_drop_pct is None else day_drop_pct),
+                "day_rise_exit_pct": (6.0 if day_rise_pct is None else day_rise_pct),
                 "max_hold_days": max_hold_days,
                 "slippage_pct": slippage_pct,
                 "pool": pool or "全池",
@@ -140,6 +151,7 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
     lines.append("")
     lines.append(
         f"> 规则：+{cfg.get('take_profit_pct')}%止盈 / {cfg.get('stop_loss_pct')}%止损 / "
+        f"当日跌幅{cfg.get('day_drop_exit_pct')}%离场 / 当日涨幅+{cfg.get('day_rise_exit_pct')}%离场 / "
         f"最多持有{cfg.get('max_hold_days')}日 / 滑点{cfg.get('slippage_pct')}% / "
         f"次日开盘买入 / 全部费用已扣（净口径）"
     )
@@ -189,13 +201,13 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
         lines.append("")
 
     # 明细
-    lines.append("| 战法 | 笔数 | 胜率 | 期望/笔 | 止盈率 | 止损率 | 当日跌幅 | 均持仓 | 盈利因子 | 评价 |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| 战法 | 笔数 | 胜率 | 期望/笔 | 止盈率 | 止损率 | 当日跌幅 | 当日涨幅 | 均持仓 | 盈利因子 | 评价 |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in rows[:12]:
         p = r.get("profit_factor")
         pfs = ("∞" if p == float("inf") else ("%.2f" % p)) if p is not None else "—"
         lines.append(
-            "| {sid} | {n} | {w:.1f}% | {e:+.2f}% | {t:.0f}% | {s:.0f}% | {dr:.0f}% | {d:.1f} | {pf} | {lab} |".format(
+            "| {sid} | {n} | {w:.1f}% | {e:+.2f}% | {t:.0f}% | {s:.0f}% | {dr:.0f}% | {rr:.0f}% | {d:.1f} | {pf} | {lab} |".format(
                 sid=_esc(str(r.get("strategy_id") or "")),
                 n=int(r.get("n") or 0),
                 w=float(r.get("win_rate") or 0.0),
@@ -203,6 +215,7 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
                 t=float(r.get("take_rate") or 0.0),
                 s=float(r.get("stop_rate") or 0.0),
                 dr=float(r.get("day_drop_rate") or 0.0),
+                rr=float(r.get("day_rise_rate") or 0.0),
                 d=float(r.get("avg_hold_days") or 0.0),
                 pf=pfs,
                 lab=_esc(str(r.get("sample_label") or "")),
@@ -303,7 +316,9 @@ def _self_test() -> None:
                     "take_rate": 20.0, "stop_rate": 70.0, "avg_hold_days": 2.1,
                     "profit_factor": 0.55, "sample_ok": True, "sample_label": "样本充足"}],
         "pending_count": 12,
-        "config": {"take_profit_pct": 8.0, "stop_loss_pct": -3.0, "max_hold_days": 10,
+        "config": {"take_profit_pct": 6.0, "stop_loss_pct": -3.0,
+                   "day_drop_exit_pct": -3.0, "day_rise_exit_pct": 6.0,
+                   "max_hold_days": 10,
                    "slippage_pct": 0.1, "pool": "全池"},
     }
     body = format_honest_report(fake)

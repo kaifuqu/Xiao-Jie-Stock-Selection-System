@@ -4,16 +4,18 @@ core/paper_trading/engine.py — 模拟盘交易引擎
 
 【职责】
   · on_signals(pool_key, rows)：消费 P3/P4 正式候选行，按信号价买入。
-  · on_tick()：交易时段轮询持仓，按 止损 / 当日跌幅 / 止盈 / 到期 四类规则 100% 清仓。
+  · on_tick()：交易时段轮询持仓，按 止损 / 当日跌幅 / 止盈 / 当日涨幅 / 到期 五类规则 100% 清仓。
   · daily_settle()：收盘后写 paper_equity_daily 日净值。
 
 【交易规则（A 股真实约束）】
   · 买入价 = 信号行「现价」字段（pipeline 写入的信号时刻真实价）。
   · 止损 = 买入价 × (1 + stop_loss_pct/100)，默认 -3%。
-  · 止盈 = 买入价 × (1 + take_profit_pct/100)，默认 +8%。
+  · 止盈 = 买入价 × (1 + take_profit_pct/100)，默认 +6%（2026-11-17 用户调整：整体盈利 ≥6% 无条件卖出）。
   · 当日跌幅离场 = 现价 ≤ 昨收 × (1 + day_drop_exit_pct/100)，默认 -3%：
     只要「今天这只票跌了 3%」就卖，不管这笔持仓是浮盈还是浮亏。
-  · 多条件同时触发时按 止损 > 当日跌幅 > 止盈 > 到期 取原因（风险事件优先记录）。
+  · 当日涨幅离场 = 现价 ≥ 昨收 × (1 + day_rise_exit_pct/100)，默认 +6%：
+    只要「今天这只票涨了 6%」就卖，不管这笔持仓整体是浮盈还是浮亏（2026-11-17 用户新增）。
+  · 多条件同时触发时按 止损 > 当日跌幅 > 止盈 > 当日涨幅 > 到期 取原因（风险事件优先记录）。
   · T+1：当日买入次日才可卖（enforce_t_plus_1=True 时）。
   · 100 股整手：不足 1 手直接放弃该信号。
   · 现金不足 / 已持仓 / 停牌 / 跌停封板 / 报价无效 → 跳过并记录 skip_reason。
@@ -57,6 +59,11 @@ EXIT_TAKE_PROFIT = "TAKE_PROFIT"
 #   STOP_LOSS   = 相对「买入价」跌 -3%（-3% 止损）
 #   DAY_DROP    = 相对「昨收」当日跌 -3%（今天这只票弱，先出来）
 EXIT_DAY_DROP = "DAY_DROP"
+# 【2026-11-17 用户新增】当日涨幅离场：相对**昨收**涨到阈值（默认 +6%）无条件卖出（止盈性质）。
+# 注意它与 TAKE_PROFIT 不是一回事：
+#   TAKE_PROFIT = 相对「买入价」整体浮盈 +6%（看这笔持仓赚没赚）
+#   DAY_RISE    = 相对「昨收」当日涨 +6%（不看持仓盈亏，今天涨太猛先锁定）
+EXIT_DAY_RISE = "DAY_RISE"
 # 【P0-3 修复 2026-11-04】到期强平：持有交易日数达到 max_hold_days 仍未被止损/止盈触发时，
 # 按当时价格强制平仓。此前模拟盘完全没有超期逻辑 —— 只要没碰到 ±3%/8% 就无限期持有，
 # 与回测「T+10 收盘强平」口径不一致，导致两套结果永远对不上。
@@ -1449,13 +1456,26 @@ def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: Pa
             if ref_close > 0:
                 drop_px = round_price(ref_close * drop_ratio)
         hit_day_drop = drop_px > 0 and price <= drop_px + 1e-9
+        # 【2026-11-17 用户新增】当日涨幅离场：
+        #   相对**昨收**的当日涨幅达到阈值（默认 +6%）就无条件止盈卖出 ——
+        #   不管这笔持仓整体是浮盈还是浮亏（对称于上面的当日跌幅规则）。
+        rise_pct = float(getattr(cfg, "day_rise_exit_pct", 0.0) or 0.0)
+        rise_ratio = (1.0 + rise_pct / 100.0) if rise_pct > 0 else 0.0
+        rise_px = 0.0
+        if rise_ratio > 0.0:
+            rise_ref_close = pre_close
+            if rise_ref_close <= 0:
+                rise_ref_close = _resolve_pre_close({"code": code}, today)
+            if rise_ref_close > 0:
+                rise_px = round_price(rise_ref_close * rise_ratio)
+        hit_day_rise = rise_px > 0 and price >= rise_px - 1e-9
         # 【P0-3 修复】到期强平判定（交易日口径，非自然日）。
         # 语义：持有交易日数 >= max_hold_days 即强制平仓；max_hold_days<=0 表示不启用。
         # 判定逻辑抽在 _should_force_timeout（纯函数，可单测）。
         hit_timeout = _should_force_timeout(
             str(pos.get("buy_date") or ""), today, getattr(cfg, "max_hold_days", 0)
         )
-        if not (hit_stop or hit_take or hit_timeout or hit_day_drop):
+        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise):
             held += 1
             store.update_position_quote(con, code, last_price=price, price_ts=order_ts)
             continue
@@ -1480,11 +1500,16 @@ def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: Pa
         # 【2026-11-05】当日跌幅离场插在止损之后、止盈之前：同属风控事件，
         # 但它常常发生在「还浮盈」的时候（+8% 止盈前先被当日 -3% 打掉），
         # 需要被单独记成 DAY_DROP 才能统计这条规则的真实效果。
+        # 【2026-11-17】当日涨幅离场（DAY_RISE）放在止盈之后、到期之前：
+        # 盈利事件里止盈（看买入价）是主口径，DAY_RISE（看昨收）作为补充口径单独记录。
         reason = (
             EXIT_STOP_LOSS if hit_stop
             else (
                 EXIT_DAY_DROP if hit_day_drop
-                else (EXIT_TAKE_PROFIT if hit_take else EXIT_TIMEOUT)
+                else (
+                    EXIT_TAKE_PROFIT if hit_take
+                    else (EXIT_DAY_RISE if hit_day_rise else EXIT_TIMEOUT)
+                )
             )
         )
         net_cost = _f(pos.get("net_cost"), 0.0)
@@ -1631,9 +1656,11 @@ def _self_test() -> None:
     # fixed_amount 模式下 target 不随 total_asset 变化（实验口径：每只风险敞口一致）
     _n5, t5, _c5 = compute_shares(cash=1_000_000.0, total_asset=10_000.0, price=10.0, cfg=cfg)
     assert abs(t5 - 50000.0) < 1e-6, t5
-    # 阈值：买入 10 元 → 止损 9.70 / 止盈 10.80（V30.11 统一 +8%/-3%）
+    # 阈值：买入 10 元 → 止损 9.70 / 止盈 10.60（2026-11-17 用户调整：+6% / -3%）
     assert abs(cfg.stop_loss_ratio - 0.97) < 1e-9
-    assert abs(cfg.take_profit_ratio - 1.08) < 1e-9
+    assert abs(cfg.take_profit_ratio - 1.06) < 1e-9
+    # 当日涨幅离场价比（相对昨收 +6%）：0 = 关闭
+    assert abs(cfg.day_rise_exit_ratio - 1.06) < 1e-9, cfg.day_rise_exit_ratio
     # 止损已统一为所有板 -3%（不再按板差异化，避免污染战法归因）
     assert abs(cfg.resolve_stop_loss_pct("300750") - (-3.0)) < 1e-9
     assert abs(cfg.resolve_stop_loss_pct("688001") - (-3.0)) < 1e-9
@@ -1676,6 +1703,7 @@ if __name__ == "__main__":
 
 __all__ = [
     "EXIT_DAY_DROP",
+    "EXIT_DAY_RISE",
     "EXIT_EXPERIMENT_END",
     "EXIT_STOP_LOSS",
     "EXIT_TAKE_PROFIT",

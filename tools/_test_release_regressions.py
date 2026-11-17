@@ -532,16 +532,19 @@ def r10() -> None:
         got = pe._holding_days(bd, td)
         check(f"R10 持有天数 {bd}→{td}={want}", got == want, f"got={got}")
 
-    # 【V30.11 2026-11-04】实验口径改为：固定 5 万/只、最多 20 只、止盈 +8%、止损 -3%。
+    # 【V30.11 2026-11-04】实验口径改为：固定 5 万/只、最多 20 只、止盈 +6%（2026-11-17 由 8% 调整）、止损 -3%。
     # 固定金额与 total_asset 脱钩 → 每只风险敞口一致，战法收益可横向比较。
     check("R10 默认单票仓位 20%（pct 模式备用）", abs(cfg.position_pct - 0.20) < 1e-9, f"{cfg.position_pct}")
     check("R10 默认固定金额 5 万/只", abs(cfg.fixed_amount_per_position - 50000.0) < 1e-9, f"{cfg.fixed_amount_per_position}")
     check("R10 默认仓位模式 fixed_amount", cfg.position_mode == "fixed_amount", f"{cfg.position_mode}")
     check("R10 默认最多 20 只", cfg.max_positions == 20, f"{cfg.max_positions}")
     check("R10 默认止损 -3%", abs(cfg.stop_loss_pct + 3.0) < 1e-9, f"{cfg.stop_loss_pct}")
-    check("R10 默认止盈 +8%", abs(cfg.take_profit_pct - 8.0) < 1e-9, f"{cfg.take_profit_pct}")
+    check("R10 默认止盈 +6%", abs(cfg.take_profit_pct - 6.0) < 1e-9, f"{cfg.take_profit_pct}")
     check("R10 止损比 = 0.97", abs(cfg.stop_loss_ratio - 0.97) < 1e-9, f"{cfg.stop_loss_ratio}")
-    check("R10 止盈比 = 1.08", abs(cfg.take_profit_ratio - 1.08) < 1e-9, f"{cfg.take_profit_ratio}")
+    check("R10 止盈比 = 1.06", abs(cfg.take_profit_ratio - 1.06) < 1e-9, f"{cfg.take_profit_ratio}")
+    # 【2026-11-17】新增当日涨幅无条件离场规则（相对昨收 +6%）
+    check("R10 当日涨幅离场 +6%", abs(cfg.day_rise_exit_pct - 6.0) < 1e-9, f"{getattr(cfg, 'day_rise_exit_pct', None)}")
+    check("R10 当日涨幅离场价比 = 1.06", abs(cfg.day_rise_exit_ratio - 1.06) < 1e-9, f"{getattr(cfg, 'day_rise_exit_ratio', None)}")
     check("R10 整手 = 100", cfg.lot_size == 100, f"{cfg.lot_size}")
     # 止损已统一为所有板 -3%（不再按板差异化，避免污染战法归因）
     check("R10 创业板止损统一 -3%", abs(cfg.resolve_stop_loss_pct("300750") + 3.0) < 1e-9, f"{cfg.resolve_stop_loss_pct('300750')}")

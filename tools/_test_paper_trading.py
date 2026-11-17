@@ -229,10 +229,10 @@ def main():
         _assert_close(p["buy_transfer_fee"], _exp_tf, 0.05)      # 十万分之一
         _assert_close(p["buy_stamp_tax"], 0.0, 0.01, "买入无印花税")
         _assert_close(p["net_cost"], _exp_net, 0.05)
-        # 阈值：止损 -3% / 止盈 +8%（V30.11 起统一为 +8%/-3%，与模拟盘执行口径一致）
+        # 阈值：止损 -3% / 止盈 +6%（2026-11-17 用户调整 +6%/-3%，与模拟盘执行口径一致）
         #   注意：止损/止盈价按「实际成交价(含滑点)」再按 0.01 元取整（A 股可挂单价）
         _assert_close(p["stop_loss_price"], round(_exec_px * 0.97, 2), 0.011)
-        _assert_close(p["take_profit_price"], round(_exec_px * 1.08, 2), 0.011)
+        _assert_close(p["take_profit_price"], round(_exec_px * 1.06, 2), 0.011)
         a = _r(lambda con: store.load_account(con))
         _assert_close(a["cash"], 1000000.0 - _exp_net, 0.05)
         o = _r(lambda con: store.load_orders(con, side="BUY"))
@@ -296,13 +296,12 @@ def main():
         out = on_signals("p3", [_sig("P3-03·边界", "600202", 10.00)], cfg=cfg)
         assert int(out["bought"]) == 1, out
         _set_old("600202")
-        # 【2026-11-04 修正】止盈口径已统一为 +8%（V30.11 起，模拟盘/回测/文案同源）。
-        #   原断言用 +15% 边界（11.49/11.50），那是更早期的口径，早已与实现不符。
-        #   现按 +8% → 买入 10.00 → 止盈价 10.80；7.9%（10.79）不应卖，8.0%（10.80）应卖。
-        r3 = on_tick(quotes={"600202": {"price": 10.79, "pre_close": 10.0, "volume": 100000}}, cfg=cfg)
-        assert int(r3["sold"]) == 0, f"+7.9% 不应卖: {r3}"
-        r4 = on_tick(quotes={"600202": {"price": 10.80, "pre_close": 10.0, "volume": 100000}}, cfg=cfg)
-        assert int(r4["sold"]) == 1, f"+8.00% 应卖: {r4}"
+        # 【2026-11-17 用户调整】止盈口径由 +8% 调整为 +6%（模拟盘/回测/文案同源）。
+        #   现按 +6% → 买入 10.00 → 止盈价 10.60；5.9%（10.59）不应卖，6.0%（10.60）应卖。
+        r3 = on_tick(quotes={"600202": {"price": 10.59, "pre_close": 10.0, "volume": 100000}}, cfg=cfg)
+        assert int(r3["sold"]) == 0, f"+5.9% 不应卖: {r3}"
+        r4 = on_tick(quotes={"600202": {"price": 10.60, "pre_close": 10.0, "volume": 100000}}, cfg=cfg)
+        assert int(r4["sold"]) == 1, f"+6.00% 应卖: {r4}"
         t2 = [x for x in _r(lambda con: store.load_closed_positions(con)) if x["code"] == "600202"]
         assert len(t2) == 1, t2
         assert t2[0]["exit_reason"] == EXIT_TAKE_PROFIT, t2[0]
@@ -346,6 +345,47 @@ def main():
         _w(_make_old)
         cfg_off = _cfg(enabled=True, day_drop_exit_pct=0.0)
         r3 = on_tick(quotes={"600502": {"price": 10.47, "pre_close": 10.80, "volume": 100000}}, cfg=cfg_off)
+        assert int(r3["sold"]) == 0, f"规则关闭后不应卖: {r3}"
+        _clear_positions()
+
+    # ------------------------------------------------ T5c 当日涨幅离场
+    # 【2026-11-17 用户新增】当天（相对昨收）涨 6% 就无条件跑（止盈性质），
+    #   不管这笔持仓整体盈亏 —— 与按买入价算的 +6% 止盈是两条线。
+    def t5c():
+        _clear_positions()
+        out = on_signals("p3", [_sig("P3-10·当日涨幅", "600511", 10.00)], cfg=cfg)
+        assert int(out["bought"]) == 1, out
+
+        def _fn(con):
+            con.execute("UPDATE paper_position SET buy_date = ? WHERE code = ?", [_yesterday(), "600511"])
+            return True
+        _w(_fn)
+
+        # 昨收 9.50：涨 5.79%（10.05）不卖（同时没到 +6% 止盈 10.60 / -3% 止损 9.70）
+        r1 = on_tick(quotes={"600511": {"price": 10.05, "pre_close": 9.50, "volume": 100000}}, cfg=cfg)
+        assert int(r1["sold"]) == 0, f"当日涨 5.79% 不应卖: {r1}"
+        # 涨 6.11%（10.08）→ 当日涨幅线 9.50×1.06=10.07 命中
+        r2 = on_tick(quotes={"600511": {"price": 10.08, "pre_close": 9.50, "volume": 100000}}, cfg=cfg)
+        assert int(r2["sold"]) == 1, f"当日涨 6% 应无条件卖: {r2}"
+        t = [x for x in _r(lambda con: store.load_closed_positions(con)) if x["code"] == "600511"]
+        assert len(t) == 1, t
+        from core.paper_trading.engine import EXIT_DAY_RISE
+
+        assert t[0]["exit_reason"] == EXIT_DAY_RISE, t[0]
+        assert "dchg=" in str(t[0].get("note") or ""), t[0]
+        assert float(t[0]["pnl"]) > 0, f"该笔相对买入价仍是浮盈，实际 {t[0]['pnl']}"
+
+        # 关闭该规则（day_rise_exit_pct=0）→ 同一报价不应离场
+        out2 = on_signals("p3", [_sig("P3-11·当日涨幅关闭", "600512", 10.00)], cfg=cfg)
+        assert int(out2["bought"]) == 1, out2
+
+        def _make_old(con):
+            con.execute("UPDATE paper_position SET buy_date = ? WHERE code = ?", [_yesterday(), "600512"])
+            return True
+
+        _w(_make_old)
+        cfg_off = _cfg(enabled=True, day_rise_exit_pct=0.0)
+        r3 = on_tick(quotes={"600512": {"price": 10.08, "pre_close": 9.50, "volume": 100000}}, cfg=cfg_off)
         assert int(r3["sold"]) == 0, f"规则关闭后不应卖: {r3}"
         _clear_positions()
 
@@ -695,8 +735,9 @@ def main():
         ("T2 买入整手/费用/现金扣减", t2),
         ("T3 重复信号去重", t3),
         ("T4 信号过滤(观察池/C档/无价/非法池)", t4),
-        ("T5 阈值边界 -3%/+15%", t5),
+        ("T5 阈值边界 -3%/+6%", t5),
         ("T5b 当日跌幅 -3% 无条件离场", t5b),
+        ("T5c 当日涨幅 +6% 无条件离场", t5c),
         ("T6 T+1 当日不卖", t6),
         ("T7 停牌/跌停不卖", t7),
         ("T7b 涨停买入过滤生产链集成", t7b),

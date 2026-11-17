@@ -35,16 +35,21 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "fixed_amount_per_position": 50000.0,
     "position_pct": 0.20,
     "max_positions": 20,
-    # 【V30.11】止盈止损统一为 +8% / -3%（不再按板差异化）：
+    # 【2026-11-17 用户调整】止盈止损统一为 +6% / -3%（不再按板差异化）：
     #   实验目的是「同口径比较各战法胜率与盈亏比」，按板差异化止损会引入
     #   额外变量（创业板/科创板止损更宽 → 天然盈亏更好），污染战法归因。
     "stop_loss_pct": -3.0,
-    "take_profit_pct": 8.0,
+    "take_profit_pct": 6.0,
     # 【2026-11-05 新增】当日跌幅离场：相对**昨收**的当日跌幅达到该阈值即无条件卖出，
     #   与你持仓成本盈亏无关（浮盈状态也跑）。
     #   与 stop_loss_pct 的区别：止损看的是「买入价」，这条看的是「今天的跌幅」。
     #   负数 = 启用（-3.0 = 当日跌 3% 就跑）；0 = 关闭。
     "day_drop_exit_pct": -3.0,
+    # 【2026-11-17 新增】当日涨幅离场：相对**昨收**的当日涨幅达到该阈值即无条件卖出，
+    #   与持仓成本盈亏无关（浮亏状态也跑，止盈性质）。
+    #   与 take_profit_pct 的区别：止盈看的是「买入价」，这条看的是「今天的涨幅」。
+    #   正数 = 启用（6.0 = 当日涨 6% 就跑）；0 = 关闭。
+    "day_rise_exit_pct": 6.0,
     "stop_loss_by_board": {
         "main": -3.0,
         "chi_next": -3.0,
@@ -133,9 +138,11 @@ class PaperTradingConfig:
     position_pct: float = 0.20
     max_positions: int = 20
     stop_loss_pct: float = -3.0
-    take_profit_pct: float = 8.0
+    take_profit_pct: float = 6.0
     # 【2026-11-05】当日跌幅离场阈值（负数；0=关闭）。相对昨收，与持仓盈亏无关。
     day_drop_exit_pct: float = -3.0
+    # 【2026-11-17】当日涨幅离场阈值（正数；0=关闭）。相对昨收，与持仓盈亏无关（止盈性质）。
+    day_rise_exit_pct: float = 6.0
     # 【P0 修复 2026-10-19】按板止损 dict（key=main/chi_next/star，value=负百分比）
     stop_loss_by_board: Dict[str, float] = field(default_factory=lambda: {"main": -3.0, "chi_next": -5.0, "star": -5.0})
     enforce_t_plus_1: bool = True
@@ -155,9 +162,11 @@ class PaperTradingConfig:
     transfer_fee_rate: float = 0.00001
 
     stop_loss_ratio: float = field(default=0.97, init=False)
-    take_profit_ratio: float = field(default=1.15, init=False)
+    take_profit_ratio: float = field(default=1.06, init=False)
     # 当日跌幅离场价比（= 1 + day_drop_exit_pct/100）；0 表示该规则未启用
     day_drop_exit_ratio: float = field(default=0.97, init=False)
+    # 当日涨幅离场价比（= 1 + day_rise_exit_pct/100）；0 表示该规则未启用
+    day_rise_exit_ratio: float = field(default=1.06, init=False)
     # 板级止损比（运行时按 ts_code 查表）
     stop_loss_ratio_by_board: Dict[str, float] = field(default_factory=dict, init=False)
 
@@ -167,6 +176,9 @@ class PaperTradingConfig:
         _drop_pct = float(self.day_drop_exit_pct or 0.0)
         # 只有负数才是「跌幅阈值」；0 / 正数一律视为关闭（正数按涨 3% 卖出显然不是本意）
         self.day_drop_exit_ratio = (1.0 + _drop_pct / 100.0) if _drop_pct < 0 else 0.0
+        _rise_pct = float(self.day_rise_exit_pct or 0.0)
+        # 只有正数才是「涨幅阈值」；0 / 负数一律视为关闭（【2026-11-17】用户要求当日涨 6% 止盈离场）
+        self.day_rise_exit_ratio = (1.0 + _rise_pct / 100.0) if _rise_pct > 0 else 0.0
         # 计算板级比值
         self.stop_loss_ratio_by_board = {
             board: 1.0 + float(pct) / 100.0
@@ -254,6 +266,20 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
         )
         safe_day_drop_pct = float(DEFAULT_CONFIG["day_drop_exit_pct"])
 
+    # 【2026-11-17】当日涨幅离场阈值：0 = 关闭；正数启用；负数/越界一律回落默认。
+    _raw_rise = merged.get("day_rise_exit_pct", DEFAULT_CONFIG["day_rise_exit_pct"])
+    try:
+        safe_day_rise_pct = float(_raw_rise)
+    except (TypeError, ValueError):
+        _log.warning("day_rise_exit_pct=%s 解析失败，回落默认", _raw_rise)
+        safe_day_rise_pct = float(DEFAULT_CONFIG["day_rise_exit_pct"])
+    if safe_day_rise_pct < 0 or safe_day_rise_pct > 20.0:
+        _log.warning(
+            "day_rise_exit_pct=%s 越界（应在 0 ~ 20，负数属于「当日跌幅」口径），回落默认",
+            _raw_rise,
+        )
+        safe_day_rise_pct = float(DEFAULT_CONFIG["day_rise_exit_pct"])
+
     try:
         return PaperTradingConfig(
             enabled=bool(merged.get("enabled")),
@@ -263,8 +289,9 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             position_pct=float(merged.get("position_pct", 0.20)),
             max_positions=int(merged.get("max_positions", 20)),
             stop_loss_pct=float(merged.get("stop_loss_pct", -3.0)),
-            take_profit_pct=float(merged.get("take_profit_pct", 8.0)),
+            take_profit_pct=float(merged.get("take_profit_pct", 6.0)),
             day_drop_exit_pct=safe_day_drop_pct,
+            day_rise_exit_pct=safe_day_rise_pct,
             stop_loss_by_board=safe_board,
             enforce_t_plus_1=bool(merged.get("enforce_t_plus_1")),
             lot_size=int(merged.get("lot_size", 100)),

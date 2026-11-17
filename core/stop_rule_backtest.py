@@ -60,13 +60,16 @@ NOMINAL_NOTIONAL = 100000.0
 
 @dataclass
 class StopRuleConfig:
-    """回测参数（默认对齐用户实盘计划：+8%/-3%，T+1，最多持有10日）。"""
+    """回测参数（默认对齐用户实盘计划：+6%/-3%，T+1，最多持有10日）。"""
 
-    take_profit_pct: float = 8.0
+    take_profit_pct: float = 6.0
     stop_loss_pct: float = -3.0
     # 【2026-11-05】当日跌幅离场：相对昨收跌到该百分比即离场（负数启用，0=关闭）。
     # 与 stop_loss_pct 的区别：止损看买入价，这条看「当日跌幅」，浮盈也可能被打掉。
     day_drop_exit_pct: float = -3.0
+    # 【2026-11-17】当日涨幅离场：相对昨收涨到该百分比即离场（正数启用，0=关闭）。
+    # 与 take_profit_pct 的区别：止盈看买入价，这条看「当日涨幅」，止盈性质。
+    day_rise_exit_pct: float = 6.0
     max_hold_days: int = 10
     # 滑点：买入上浮、卖出下调。默认 0.1%，比 0 诚实得多。
     slippage_pct: float = 0.1
@@ -92,7 +95,7 @@ class Trade:
     entry_price: float = 0.0
     exit_date: str = ""
     exit_price: float = 0.0
-    exit_reason: str = ""      # TAKE_PROFIT / STOP_LOSS / DAY_DROP / TIMEOUT
+    exit_reason: str = ""      # TAKE_PROFIT / STOP_LOSS / DAY_DROP / DAY_RISE / TIMEOUT
     holding_days: int = 0
     shares: int = 0
     net_pnl: float = 0.0
@@ -206,6 +209,12 @@ def simulate_one(
             _prev_close = float(bars[j - 1].get("close") or 0.0)
             if _prev_close > 0:
                 day_drop_px = _round_price(_prev_close * (1.0 + float(cfg.day_drop_exit_pct) / 100.0))
+        # 【2026-11-17】当日涨幅离场线：相对昨收涨到阈值（正数启用，0=关闭）。
+        day_rise_px = 0.0
+        if float(cfg.day_rise_exit_pct) > 0.0:
+            _prev_close_r = float(bars[j - 1].get("close") or 0.0)
+            if _prev_close_r > 0:
+                day_rise_px = _round_price(_prev_close_r * (1.0 + float(cfg.day_rise_exit_pct) / 100.0))
         # 跳空优先判定（诚实：开盘已越过阈值，按开盘价成交）
         if o <= stop_px:
             exit_price, exit_reason, exit_idx = o, "STOP_LOSS", j
@@ -215,6 +224,9 @@ def simulate_one(
             break
         if day_drop_px > 0 and o <= day_drop_px:
             exit_price, exit_reason, exit_idx = o, "DAY_DROP", j
+            break
+        if day_rise_px > 0 and o >= day_rise_px:
+            exit_price, exit_reason, exit_idx = o, "DAY_RISE", j
             break
         hit_take = h >= take_px
         # 两条止损线各自独立判定（不能先取 min：持仓深套时 stop_px 远低于当日跌幅线，
@@ -232,6 +244,10 @@ def simulate_one(
             break
         if hit_take:
             exit_price, exit_reason, exit_idx = take_px, "TAKE_PROFIT", j
+            break
+        # 【2026-11-17】当日涨幅离场：止盈性质，放在止盈判定之后（止盈是主口径先记录）
+        if day_rise_px > 0 and h >= day_rise_px:
+            exit_price, exit_reason, exit_idx = day_rise_px, "DAY_RISE", j
             break
 
     if exit_idx is None:
@@ -277,7 +293,7 @@ def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict
     def _bucket(cid: str) -> Dict[str, Any]:
         if cid not in agg:
             agg[cid] = {"n": 0, "win": 0, "pnls": [], "pcts": [], "days": [],
-                        "stop": 0, "day_drop": 0, "take": 0, "timeout": 0,
+                        "stop": 0, "day_drop": 0, "day_rise": 0, "take": 0, "timeout": 0,
                         "profit": 0.0, "loss": 0.0}
         return agg[cid]
 
@@ -297,6 +313,8 @@ def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict
                 b["stop"] += 1
             elif t.exit_reason == "DAY_DROP":
                 b["day_drop"] += 1
+            elif t.exit_reason == "DAY_RISE":
+                b["day_rise"] += 1
             elif t.exit_reason == "TAKE_PROFIT":
                 b["take"] += 1
             elif t.exit_reason == "TIMEOUT":
@@ -317,6 +335,7 @@ def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict
             "take_rate": (b["take"] / n * 100.0) if n > 0 else 0.0,
             "stop_rate": (b["stop"] / n * 100.0) if n > 0 else 0.0,
             "day_drop_rate": (b["day_drop"] / n * 100.0) if n > 0 else 0.0,
+            "day_rise_rate": (b["day_rise"] / n * 100.0) if n > 0 else 0.0,
             "timeout_rate": (b["timeout"] / n * 100.0) if n > 0 else 0.0,
             "avg_hold_days": (sum(b["days"]) / n) if n > 0 else 0.0,
             "profit_factor": profit_factor,
@@ -394,6 +413,7 @@ def run_stop_rule_backtest(
                 take_profit_pct=pc.take_profit_pct,
                 stop_loss_pct=pc.stop_loss_pct,
                 day_drop_exit_pct=float(getattr(pc, "day_drop_exit_pct", -3.0)),
+                day_rise_exit_pct=float(getattr(pc, "day_rise_exit_pct", 6.0)),
                 max_hold_days=int(getattr(pc, "max_hold_days", 10)),
                 slippage_pct=pc.slippage_pct,
                 commission_rate=pc.commission_rate,
@@ -460,23 +480,25 @@ def format_report(result: Dict[str, Any]) -> str:
     cfg: StopRuleConfig = result.get("config") or StopRuleConfig()
     s = result.get("summary") or {}
     lines = [
-        "===== 按真实止损规则回测（+%.0f%%止盈 / %.0f%%止损 / 最多持有%d日 / 滑点%.2f%%）=====" % (
-            cfg.take_profit_pct, cfg.stop_loss_pct, cfg.max_hold_days, cfg.slippage_pct),
+        "===== 按真实止损规则回测（+%.0f%%止盈 / %.0f%%止损 / 当日跌幅%.0f%% / 当日涨幅+%.0f%% / 最多持有%d日 / 滑点%.2f%%）=====" % (
+            cfg.take_profit_pct, cfg.stop_loss_pct, cfg.day_drop_exit_pct,
+            cfg.day_rise_exit_pct, cfg.max_hold_days, cfg.slippage_pct),
         "总成交笔数: %d | 胜率: %.1f%% | 平均每笔净收益: %+.2f%% | 盈利因子: %s" % (
             int(s.get("n_trades", 0)), float(s.get("win_rate", 0.0)),
             float(s.get("avg_pnl_pct", 0.0)),
             ("%.2f" % s["profit_factor"]) if s.get("profit_factor") not in (None) and s.get("profit_factor") != float("inf") else "∞"),
         "（未成熟待观察: %d 条，不计入统计）" % int(result.get("pending_count", 0)),
         "",
-        "%-10s %5s %7s %9s %7s %7s %8s %7s %8s" % (
-            "战法", "样本", "胜率", "期望/笔", "止盈率", "止损率", "当日跌幅", "均持仓", "盈利因子"),
+        "%-10s %5s %7s %9s %7s %7s %8s %8s %7s %8s" % (
+            "战法", "样本", "胜率", "期望/笔", "止盈率", "止损率", "当日跌幅", "当日涨幅", "均持仓", "盈利因子"),
     ]
     for r in (result.get("rows") or [])[:20]:
         pf = r.get("profit_factor")
         pf_s = ("∞" if pf == float("inf") else ("%.2f" % pf)) if pf is not None else "—"
-        lines.append("%-10s %5d %6.1f%% %8+.2f%% %6.0f%% %6.0f%% %6.0f%% %6.1f %8s  %s" % (
+        lines.append("%-10s %5d %6.1f%% %8+.2f%% %6.0f%% %6.0f%% %7.0f%% %7.0f%% %6.1f %8s  %s" % (
             r["strategy_id"], r["n"], r["win_rate"], r["avg_pnl_pct"],
             r["take_rate"], r["stop_rate"], r.get("day_drop_rate", 0.0),
+            r.get("day_rise_rate", 0.0),
             r["avg_hold_days"], pf_s, r["sample_label"]))
     lines.append("")
     lines.append("解读：期望/笔 >0 才有长期赚钱可能；盈利因子 >1.5 健康、>2 优秀；"
@@ -560,10 +582,32 @@ def _self_test() -> None:
     assert tr6b.exit_reason != "DAY_DROP", ("关闭后不应按当日跌幅离场", tr6b.exit_reason)
     assert tr6b.status == "pending", (tr6b.status, tr6b.exit_reason)
 
+    # 【2026-11-17】当日涨幅离场：相对昨收涨 6%+ 即止盈卖出（中间涨幅，整体止盈线未到）
+    #   买入 10.0 → 买入日收盘 9.6；次日相对昨收 9.6 涨 6%+（高点 10.3 >= 9.6×1.06=10.176）
+    #   止盈线 10.80（临时配置 +8%）未到、止损线未碰 → 应记为 DAY_RISE，且仍是盈利离场
+    base7 = [
+        {"trade_date": "20260101", "open": 9.9, "high": 10.0, "low": 9.8, "close": 9.9},
+        {"trade_date": "20260102", "open": 10.0, "high": 10.05, "low": 9.55, "close": 9.6},  # 买入日
+        {"trade_date": "20260103", "open": 9.9, "high": 10.3, "low": 9.85, "close": 10.25},   # 当日涨幅离场
+    ]
+    tr7 = simulate_one({"ts_code": "600006", "strategy_ids": ["P3-07"], "signal_date": "20260101"}, base7, cfg)
+    assert tr7.exit_reason == "DAY_RISE", tr7.exit_reason
+    assert abs(tr7.exit_price - 10.18) < 0.011, ("当日涨幅线应取 9.6×1.06", tr7.exit_price)
+    assert tr7.net_pnl_pct > 0, ("当日涨幅离场应为盈利离场", tr7.net_pnl_pct)
+    # 关闭该规则（0）后，同一根 K 线不应再因「当日涨幅」离场（数据太新 → pending）
+    tr7b = simulate_one(
+        {"ts_code": "600006", "strategy_ids": ["P3-07"], "signal_date": "20260101"},
+        base7,
+        StopRuleConfig(take_profit_pct=8.0, stop_loss_pct=-3.0, day_drop_exit_pct=-3.0,
+                       day_rise_exit_pct=0.0, max_hold_days=10, slippage_pct=0.0),
+    )
+    assert tr7b.exit_reason != "DAY_RISE", ("关闭后不应按当日涨幅离场", tr7b.exit_reason)
+    assert tr7b.status == "pending", (tr7b.status, tr7b.exit_reason)
+
     # 聚合
-    agg = aggregate([tr, tr2, tr3, tr5, tr6])
-    assert agg["summary"]["n_trades"] == 5, agg["summary"]
-    print("[stop_rule_backtest] self-test OK | 止盈/止损/跳空/到期/当日跌幅/T+1 全通过")
+    agg = aggregate([tr, tr2, tr3, tr5, tr6, tr7])
+    assert agg["summary"]["n_trades"] == 6, agg["summary"]
+    print("[stop_rule_backtest] self-test OK | 止盈/止损/跳空/到期/当日跌幅/当日涨幅/T+1 全通过")
 
 
 if __name__ == "__main__":

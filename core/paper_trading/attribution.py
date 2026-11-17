@@ -100,6 +100,7 @@ def _build(con: Any, cfg: PaperTradingConfig) -> Dict[str, Any]:
                 "stop": 0,
                 "take": 0,
                 "day_drop": 0,
+                "day_rise": 0,
                 "pnl": 0.0,
                 "pnl_pcts": [],
                 "pnls": [],
@@ -131,6 +132,8 @@ def _build(con: Any, cfg: PaperTradingConfig) -> Dict[str, Any]:
                 b["take"] += 1
             elif reason == "DAY_DROP":
                 b["day_drop"] += 1
+            elif reason == "DAY_RISE":
+                b["day_rise"] += 1
             b["pool"] = b["pool"] or str(t.get("pool") or "")
             lbl = name_map.get(cid) or cid
             if lbl and lbl not in b["names"]:
@@ -156,6 +159,7 @@ def _build(con: Any, cfg: PaperTradingConfig) -> Dict[str, Any]:
             "stop_rate": (b["stop"] / n * 100.0) if n > 0 else 0.0,
             "take_rate": (b["take"] / n * 100.0) if n > 0 else 0.0,
             "day_drop_rate": (b["day_drop"] / n * 100.0) if n > 0 else 0.0,
+            "day_rise_rate": (b["day_rise"] / n * 100.0) if n > 0 else 0.0,
             "total_pnl": b["pnl"],
             "avg_pnl": (b["pnl"] / n) if n > 0 else 0.0,
             "median_pnl": _median(b["pnls"]),
@@ -232,6 +236,7 @@ def format_attribution_markdown(attr: Dict[str, Any]) -> str:
             f"止盈率 {float(best.get('take_rate') or 0.0):.0f}% | "
             f"止损率 {float(best.get('stop_rate') or 0.0):.0f}% | "
             f"当日跌幅 {float(best.get('day_drop_rate') or 0.0):.0f}% | "
+            f"当日涨幅 {float(best.get('day_rise_rate') or 0.0):.0f}% | "
             f"样本 {int(best.get('closed_count') or 0)} 笔"
         )
         lines.append("")
@@ -246,8 +251,8 @@ def format_attribution_markdown(attr: Dict[str, Any]) -> str:
 
     lines.append("### 战法明细（按可信度排序）")
     lines.append("")
-    lines.append("| 战法 | 笔数 | 胜率 | 均笔盈亏 | 累计盈亏 | 止盈率 | 止损率 | 当日跌幅 | 均持仓天 | 评价 |")
-    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
+    lines.append("| 战法 | 笔数 | 胜率 | 均笔盈亏 | 累计盈亏 | 止盈率 | 止损率 | 当日跌幅 | 当日涨幅 | 均持仓天 | 评价 |")
+    lines.append("| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |")
     for r in rows[:15]:
         cid = str(r.get("strategy_id") or "")
         lab = _label(cid)
@@ -260,7 +265,7 @@ def format_attribution_markdown(attr: Dict[str, Any]) -> str:
                 lab = ""
         lines.append(
             "| {cid} {lab} | {n} | {wr:.0f}% | {ap:,.0f} | {tp:,.0f} | "
-            "{tr:.0f}% | {sr:.0f}% | {dr:.0f}% | {hd:.1f} | {sl} |".format(
+            "{tr:.0f}% | {sr:.0f}% | {dr:.0f}% | {rr:.0f}% | {hd:.1f} | {sl} |".format(
                 cid=_esc(cid),
                 lab=_esc(lab),
                 n=int(r.get("closed_count") or 0),
@@ -270,6 +275,7 @@ def format_attribution_markdown(attr: Dict[str, Any]) -> str:
                 tr=float(r.get("take_rate") or 0.0),
                 sr=float(r.get("stop_rate") or 0.0),
                 dr=float(r.get("day_drop_rate") or 0.0),
+                rr=float(r.get("day_rise_rate") or 0.0),
                 hd=float(r.get("avg_holding_days") or 0.0),
                 sl=_esc(str(r.get("sample_label") or "")),
             )

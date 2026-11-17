@@ -27,13 +27,14 @@ import streamlit as st
 logger = logging.getLogger(__name__)
 
 _POOL_CN = {"p3": "P3 盘中", "p4": "P4 尾盘", "p5": "P5 盘后"}
-# 【P0-2 2026-11-04 修正】止盈文案 +15% → +8%。
-#   系统止盈口径自 V30.11 起已统一为 +8%（与回测、推送、止损 -3% 同源），
-#   此处仍显示 +15% 会直接误导用户看模拟盘面板 —— 用户可见口径必须与执行口径一致。
+# 【2026-11-17 用户调整】止盈文案 8% → +6%，并新增「当日涨幅 +6%」离场标签。
+#   系统止盈口径已调整为 +6%（与回测、推送、止损 -3% 同源），
+#   此处显示文案必须与执行口径一致，否则会误导看模拟盘面板的用户。
 _EXIT_CN = {
     "STOP_LOSS": "止损 -3%",
-    "TAKE_PROFIT": "止盈 +8%",
+    "TAKE_PROFIT": "止盈 +6%",
     "DAY_DROP": "当日跌幅 -3%",
+    "DAY_RISE": "当日涨幅 +6%",
     "TIMEOUT": "到期强平",
     "END_OF_EXPERIMENT": "实验结束",
 }
@@ -295,6 +296,7 @@ def render_leaderboard(snap: Dict[str, Any]) -> None:
                 "止损率%": round(float(r["stop_rate"]), 2),
                 "止盈率%": round(float(r["take_rate"]), 2),
                 "当日跌幅离场率%": round(float(r.get("day_drop_rate") or 0.0), 2),
+                "当日涨幅离场率%": round(float(r.get("day_rise_rate") or 0.0), 2),
                 "平均持有天数": round(float(r["avg_holding_days"]), 2),
                 "样本可信度": r["sample_label"],
             }
@@ -315,6 +317,7 @@ def render_leaderboard(snap: Dict[str, Any]) -> None:
             "止损率%": st.column_config.NumberColumn("止损率", format="%.2f%%"),
             "止盈率%": st.column_config.NumberColumn("止盈率", format="%.2f%%"),
             "当日跌幅离场率%": st.column_config.NumberColumn("当日跌幅离场率", format="%.2f%%"),
+            "当日涨幅离场率%": st.column_config.NumberColumn("当日涨幅离场率", format="%.2f%%"),
         },
     )
 

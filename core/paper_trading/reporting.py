@@ -363,6 +363,8 @@ def _build_leaderboard(
                 "take_count": 0,
                 # 【2026-11-05】当日跌幅离场（相对昨收 -3%），与止损分列统计
                 "day_drop_count": 0,
+                # 【2026-11-17】当日涨幅离场（相对昨收 +6%），与止盈分列统计
+                "day_rise_count": 0,
                 "holding_days_list": [],
             }
         return agg[cid]
@@ -390,6 +392,8 @@ def _build_leaderboard(
                 b["take_count"] += 1
             elif t.get("exit_reason") == "DAY_DROP":
                 b["day_drop_count"] += 1
+            elif t.get("exit_reason") == "DAY_RISE":
+                b["day_rise_count"] += 1
             b["holding_days_list"].append(int(t.get("holding_days") or 0))
             b["pool"] = b["pool"] or str(t.get("pool") or "")
             lbl = name_map.get(cid) or cid
@@ -422,6 +426,7 @@ def _build_leaderboard(
             "stop_rate": (b["stop_count"] / n * 100.0) if n > 0 else 0.0,
             "take_rate": (b["take_count"] / n * 100.0) if n > 0 else 0.0,
             "day_drop_rate": (b["day_drop_count"] / n * 100.0) if n > 0 else 0.0,
+            "day_rise_rate": (b["day_rise_count"] / n * 100.0) if n > 0 else 0.0,
             "avg_holding_days": (sum(b["holding_days_list"]) / n) if n > 0 else 0.0,
             "sample_ok": n >= MIN_SAMPLE,
             "sample_label": ("样本充足" if n >= 30 else ("样本中等" if n >= MIN_SAMPLE else "样本不足")),
