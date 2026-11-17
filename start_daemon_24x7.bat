@@ -38,6 +38,17 @@ set "ORCH_FORCE=0"
 if /i "%1"=="--force" set "ORCH_FORCE=1"
 if /i "%2"=="--force" set "ORCH_FORCE=1"
 
+REM [2026-11-17] One-off safety valve: --skip-verify for a CONTROLLED recovery start.
+REM Use ONLY when verify [FAIL] items are known-recoverable DATA LAG (e.g. the machine
+REM was off during one evening, so the 19:45/19:55/20:05 chain never ran and the
+REM pipeline markers are stale). Tonight's evening chain re-runs and heals the state;
+REM next morning verify passes again. This flag never weakens any runtime gate.
+REM Parsed after UNATTENDED below: unattended (external watchdog) launches NEVER skip.
+set "SKIP_VERIFY=0"
+if /i "%1"=="--skip-verify" set "SKIP_VERIFY=1"
+if /i "%2"=="--skip-verify" set "SKIP_VERIFY=1"
+if /i "%3"=="--skip-verify" set "SKIP_VERIFY=1"
+
 REM [P0 fix 2026-11-13] Unattended launches must never sit on 'pause'.
 REM The external watchdog re-launches this bat every ~20 min while the daemon is down.
 REM If verify_system.py keeps failing, an interactive 'pause' would leave one dead
@@ -46,6 +57,9 @@ set "UNATTENDED=0"
 if /i "%1"=="--unattended" set "UNATTENDED=1"
 if /i "%2"=="--unattended" set "UNATTENDED=1"
 if /i "%3"=="--unattended" set "UNATTENDED=1"
+
+REM [2026-11-17] --skip-verify never applies to unattended (watchdog/autostart) launches.
+if "%UNATTENDED%"=="1" set "SKIP_VERIFY=0"
 
 REM [2026-11-15] User Ctrl+C stop flag: auto_sniper_daemon.py writes
 REM data\runtime\state\user_manual_stop.json when the user presses Ctrl+C.
@@ -62,9 +76,15 @@ if exist "%USER_STOP_FLAG%" (
     del /q "%USER_STOP_FLAG%" >nul 2>&1
 )
 
-echo [CHECK] verify_system.py - once before watchdog loop ...
-"%PY_EXE%" "%~dp0verify_system.py"
-if errorlevel 1 goto :VERIFY_FAIL
+if "%SKIP_VERIFY%"=="1" (
+    echo [WARN] --skip-verify: SKIPPING verify_system.py gate for this manual start.
+    echo [WARN] Only sane when FAIL items are recoverable DATA LAG; the 19:45/19:55/20:05
+    echo [WARN] evening chain will heal the pipeline markers tonight. Do not use this daily.
+) else (
+    echo [CHECK] verify_system.py - once before watchdog loop ...
+    "%PY_EXE%" "%~dp0verify_system.py"
+    if errorlevel 1 goto :VERIFY_FAIL
+)
 
 echo [ORCH] Checking if UI (run_lab.py / ui/app.py) is currently running...
 "%PY_EXE%" -c "from core.process_orchestrator import main_check, UI_LOCK_FILE; raise SystemExit(main_check(UI_LOCK_FILE, 'daemon', 'UI', force=bool(int('%ORCH_FORCE%'))))"

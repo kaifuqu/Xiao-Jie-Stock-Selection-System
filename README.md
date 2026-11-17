@@ -176,6 +176,7 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 ## 常见问题
 
 - **体检时数据库相关项 FAIL？** 多半是 daemon 正在运行、独占 DuckDB 所致（`full_health_check.bat` 头部有说明）。停机窗口重跑即可完整校验。
+- **停机一晚后启动被体检门禁拦住（P0-11/P0-12 FAIL）？** 典型场景：机器关机错过晚间链（19:45 同步 / 19:55 P1 / 20:05 P5），流水线状态标记与指数估值停留在前一交易日。数据可能已被早盘补位补齐（标记在 `last_morning_sync_ok_bj_date`），但晚间状态标记只认晚间链。受控处理：`start_daemon_24x7.bat --skip-verify` 先拉起守护（不改变任何运行期门禁，对 `--unattended` 自动启动无效），让当晚晚间链自愈，次日体检恢复通过。
 - **UI 打不开 / 提示互斥？** 检查 daemon 是否在跑（`data/runtime/state/` 下的锁文件与 sentinel）；按需停其一。
 - **代理报错但业务正常？** 网络体检显示 `direct_only` 属预期：代理失联时直连兜底仍可用，去修代理即可。
 - **推送没收到？** 先查 `data/runtime/sniper.log` 的推送段，再查 `data/push_history.json` 是否被防刷去重命中。
