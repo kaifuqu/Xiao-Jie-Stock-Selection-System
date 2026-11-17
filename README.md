@@ -1,0 +1,185 @@
+# 小杰AI选股系统 Pro · Xiao-Jie Stock Selection System
+
+> **版本：V32.0** ｜ Python 3.11（项目内置 `_pyenv/venv`）｜ 运行平台：Windows 10/11 ｜ 存储：DuckDB 单文件
+
+一套面向 A 股的个人量化选股系统：**盘前竞价 → 盘中扫描 → 盘尾/盘后复盘**的全天候流水线，配合企微推送、模拟盘实验与 24x7 守护进程。全系统围绕一个 DuckDB 单文件库运转，代码与运行状态分离，运行时产物不入版本库。
+
+本仓库为**私有项目**，仅供个人研究与实盘辅助，不对外提供服务。
+
+## 免责声明
+
+本系统输出的任何选股、评分、信号与推送内容均为程序化统计结果，**不构成投资建议**。股市有风险，入市需谨慎，任何交易决策及其后果由使用者自行承担。
+
+---
+
+## 功能特性
+
+- **五阶段选股流水线**：P1 底仓（盘后全量重建）/ P2 竞价突袭 / P3 盘中信号 / P4 盘尾 / P5 盘后（真龙）
+- **战法库**：多策略并行评分与加权合成（注册表详见 `config.yaml` 的 `strategy_scores`），配套实盘效果榜与影子过滤器评估
+- **120 亿市值硬门禁**：取数层（`_mv_gate`）+ 写库层（`enforce_mv_floor`）+ 启动体检三层保险，低于底线的股票不允许进入数据库
+- **企微推送**：信号推送 / 告警 / 早盘简报 / 战法榜，内置防刷去重与日志脱敏（`scrub_secrets`）
+- **模拟盘**：P3/P4 自动买卖实验（独立监控线程按秒级止损，不随主循环阻塞），每日结算净值
+- **24x7 守护**：京东自调度链（08:50 早盘补位 → 09:26 P2 → 19:45 晚间增量 → 19:55 P1 → 20:05 P5），错过整分自动补跑，非交易日自动跳过
+- **防假成功守卫**：增量同步「报成功但库内查不到该交易日数据」时拒绝放行后续链路，避免静默缺数据
+- **健康门禁体系**：启动前 15 项 P0 体检（`verify_system.py`）、运行中巡检（`tools/system_health.py`）、停机窗口全量体检（`full_health_check.bat`）、每日 DB 体检落盘
+
+## 架构要点
+
+```
+┌───────────────────────────── DuckDB 单文件库 ─────────────────────────────┐
+│                     data/quant_data.duckdb（约 244 MiB）                   │
+└──────────────┬────────────────────────────────────┬───────────────────────┘
+               │ 单写者锁（全机唯一写入进程）          │
+      ┌────────┴────────┐                  ┌────────┴────────┐
+      │  auto_sniper_    │                  │  Streamlit UI   │
+      │  daemon.py（24x7）│                  │  ui/app.py      │
+      │  调度+扫描+推送    │                  │  盯盘大屏/复盘    │
+      └────────┬────────┘                  └─────────────────┘
+               │                            ※ UI 与 daemon 互斥，不可同时运行
+        ┌──────┴──────┐
+        │ data/ 数据层 │ Tushare 主通道 + HiThink 特色 + 实时行情
+        └─────────────┘
+```
+
+- **单写者原则**：DuckDB 全机只允许一个写入进程。UI 与 daemon 由 `core/process_orchestrator.py` 的 sentinel 锁互斥，`start_server.bat` 探测到 daemon 在跑会拒绝启动（反之亦然）
+- **读写分离**：daemon 运行时独占库文件，其它进程的只读连接会被快速回退（不是重试阻塞），体检类脚本在 daemon 运行时的读库项会降级为 WARN——这是设计内行为
+- **网络容错**：内置网络体检（代理探测 + 直连可达性），代理失联时业务自动走直连兜底；断网告警走本地账本落盘，不静默
+
+## 目录结构
+
+```
+xiaojie/
+├── auto_sniper_daemon.py      # 24x7 守护进程主入口（调度/扫描编排/晚间链/推送兜底）
+├── constants.py               # 全局常量（APP_VERSION / 各闸门槛 / 市值底线等）
+├── config.yaml                # 配置（含凭据；不入库，需自行准备，见「快速开始」）
+├── verify_system.py           # 启动前强校验（15 项 P0 门禁，任一失败拒绝启动）
+├── run_lab.py                 # 策略实验室（独立 Streamlit 进程，与盯盘大屏隔离）
+├── start_server.bat           # 启动 UI（streamlit ui/app.py；含互斥检测）
+├── start_daemon_24x7.bat      # 启动 24x7 守护（先体检后进看门狗循环）
+├── full_health_check.bat      # 停机窗口全量体检（目标 0 FAIL）
+├── weekly_maintenance.bat     # 每周库维护（VACUUM）
+├── install_all_deps.bat       # 一键安装依赖（生产用 requirements.lock）
+├── requirements.txt           # 依赖下限（开发用）
+├── requirements.lock          # 精确锁版本（生产/新机器部署用）
+├── requirements-daemon.txt    # 守护进程附加依赖
+├── core/                      # 核心引擎（扫描/战法/评分/P1~P5/通知/体检/调度器）
+├── data/                      # 数据层（DuckDB 连接池/取数/同步/限流/实时期价/特征）
+├── ui/                        # Streamlit 界面（盯盘大屏/模拟盘/战法榜/侧边栏）
+├── service/                   # 服务层（异步扫描桥接等）
+├── tools/                     # 运维与回归脚本（体检/巡检/回归测试/备份/探针）
+├── scripts/                   # 辅助脚本
+├── docs/                      # 全部技术文档（说明书/审计/升级日志，见「文档索引」）
+└── data/runtime/              # 运行时产物（日志/状态/锁，不入库）
+```
+
+## 快速开始
+
+### 1. 环境
+
+- Windows 10/11，Python 3.11（项目自带 `_pyenv/venv`，启动脚本优先使用它）
+- 依赖安装：
+
+```bat
+REM 开发/临时环境
+pip install -r requirements.txt
+REM 生产/换机部署（必须锁版本，防止拉取未验证的新版组合）
+pip install -r requirements.lock
+```
+
+### 2. 配置
+
+`config.yaml` 含 Tushare token、HiThink / DeepSeek API Key、企微 Webhook 等**明文凭据**，出于安全考虑**不入版本库**。新环境需要自行准备（字段结构可参考说明书第四章），并确保：
+
+- `data_fetch` 相关市值门槛不低于 120 亿（`DATA_FETCH_MIN_TOTAL_MV_WAN`）
+- 企微 Webhook 至少配置一条（主 + 备）
+- 时区锚定 Asia/Shanghai（体检会校验）
+
+### 3. 启动
+
+```bat
+REM 方式一：盯盘 UI（人工看盘/调试时用；与 daemon 互斥）
+start_server.bat
+
+REM 方式二：24x7 守护（自动调度全流水线；先跑 verify_system.py 门禁）
+start_daemon_24x7.bat
+
+REM 策略实验室（独立进程）
+streamlit run run_lab.py
+```
+
+> UI 与 daemon 不能同时运行（DuckDB 单写者）。切换时：Ctrl+C 停当前进程 → 启动另一进程。
+
+### 4. 验证
+
+```bat
+python verify_system.py          REM 启动门禁（exit 0 = 可上线）
+python tools\system_health.py    REM 运行中巡检（OK/WARN/FAIL 速览）
+full_health_check.bat            REM 停机窗口全量体检（daemon 必须先停）
+```
+
+## 每日调度节奏（daemon 注册表）
+
+| 时点（北京时间） | 任务 |
+| --- | --- |
+| 07:00 | 每日系统体检摘要 |
+| 08:00 | 每日 DB 体检落盘（为早盘编排提供数据基础） |
+| 08:40 / 08:41 | 模拟盘初始化 / 持仓监控线程看护 |
+| 08:50 | 早盘编排入口：清企微防刷缓存 → 早盘补位链（同步 / 条件性补 P1） |
+| 09:05 | 战法榜早盘推送 |
+| 09:18 | 早盘合并简报（企微一条 Markdown） |
+| 09:26 | P2 竞价突袭扫描 |
+| 09:35 | P5 早盘验证快照 |
+| 15:05 | 模拟盘收盘结算（写日净值） |
+| 18:30 / 18:45 | 信号 T+N 回填 / 战法效果榜推送 |
+| 19:45 | 晚间日线增量同步（含 sync_recent_days 与补洞；已最新则跳过） |
+| 19:46 | 晚间 HiThink 特色数据同步 |
+| 19:55 | P1 全量重建 + ≥65 高分池推送（依赖 19:45 同步成功） |
+| 20:05 | P5 盘后扫描（依赖当日同步 + P1 落盘） |
+| 20:30 | 晚间安全压缩 |
+| 每 30 分钟 | WAL checkpoint（防止 7×24 运行后 .wal 膨胀） |
+| 03:00 | 每日全量 VACUUM（守护进程内零侵入） |
+
+> 错过整分时间点在窗口内自动补跑；非交易日自动跳过；交易窗口（09:00~15:30）内不执行库维护类任务。
+
+## 数据与日志
+
+| 内容 | 位置 |
+| --- | --- |
+| 主数据库 | `data/quant_data.duckdb`（+ `.wal`，运行时自动 checkpoint） |
+| 守护日志 | `data/runtime/sniper.log` |
+| 流水线状态 | `data/runtime/state/sniper_pipeline_state.json`（同步/P1/P5 成功日期等） |
+| 体检报告 | `data/runtime/verify_reports/` |
+| 推送账本 | `data/push_history.json`（防刷去重，含逐票推送历史） |
+
+## 安全说明
+
+- 明文凭据仅存于本机 `config.yaml` 与 `.env*`，两者均被 `.gitignore` 挡在版本库之外
+- 日志输出经 `core/log_config.py` 的 `scrub_secrets` 打码（key/token/password 不会进入日志）
+- 企微 Webhook URL 在异常日志中经 `_mask_webhook_url()` 打码
+- 仓库历史中不含任何可用凭据（旧版历史已归档于 `archive/v26` 分支，建议轮换旧版中曾出现过的密钥）
+
+## 文档索引
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/SYSTEM_OVERVIEW.md](docs/SYSTEM_OVERVIEW.md) | **系统说明书（总纲）**，V32.0，含架构/数据模型/战法库/运维/审计记录（第十一章为 2026-11-17 全量审计） |
+| [DEPLOY_NEW_MACHINE.md](DEPLOY_NEW_MACHINE.md) | 换机部署指南（配套 `deploy_new_machine.bat`） |
+| [docs/TRADER_DAILY_WORKFLOW.md](docs/TRADER_DAILY_WORKFLOW.md) | 交易员每日工作流（人工操作清单） |
+| [docs/PAPER_TRADING_DESIGN.md](docs/PAPER_TRADING_DESIGN.md) | 模拟盘设计说明 |
+| [docs/GO_LIVE_AUDIT_20261114.md](docs/GO_LIVE_AUDIT_20261114.md) | 上线审计报告（P0 问题与修复） |
+| [docs/V30_UPGRADE_LOG.md](docs/V30_UPGRADE_LOG.md) / [docs/V31_P1_AB_UPGRADE_LOG.md](docs/V31_P1_AB_UPGRADE_LOG.md) | 版本升级日志 |
+| [docs/EXTERNAL_15REPO_STRATEGY_LIBRARY_20261116.md](docs/EXTERNAL_15REPO_STRATEGY_LIBRARY_20261116.md) | 外部 15 仓库策略参考库（对应 `_ext_repos/`） |
+| [SHIM_API.md](SHIM_API.md) | 模块拆分前后的公开符号契约清单 |
+| [docs/DEPLOY_SCAN_ASYNC.md](docs/DEPLOY_SCAN_ASYNC.md) | 异步扫描部署说明 |
+| [CHANGELOG.md](CHANGELOG.md) | 版本变更摘要 |
+
+## 常见问题
+
+- **体检时数据库相关项 FAIL？** 多半是 daemon 正在运行、独占 DuckDB 所致（`full_health_check.bat` 头部有说明）。停机窗口重跑即可完整校验。
+- **UI 打不开 / 提示互斥？** 检查 daemon 是否在跑（`data/runtime/state/` 下的锁文件与 sentinel）；按需停其一。
+- **代理报错但业务正常？** 网络体检显示 `direct_only` 属预期：代理失联时直连兜底仍可用，去修代理即可。
+- **推送没收到？** 先查 `data/runtime/sniper.log` 的推送段，再查 `data/push_history.json` 是否被防刷去重命中。
+
+---
+
+*对应版本 V32.0 ｜ 基线提交 `2d81022`（2026-11-17 全系统审计与清理后）｜ 不构成投资建议*
