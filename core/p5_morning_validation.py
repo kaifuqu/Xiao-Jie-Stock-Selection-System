@@ -148,6 +148,40 @@ def write_p5_last_session_from_rows(
         logging.getLogger(__name__).warning("写入 %s 失败: %s", P5_LAST_SESSION_JSON, e)
 
 
+def read_p5_last_session_codes(prev_trade_date: str) -> List[str]:
+    """
+    P3/P4 并扫用：读前一交易日 P5 名单（p5_last_session.json）。
+
+    仅当落盘的 p5_trade_date 与给定前一交易日严格一致时返回代码列表
+    （全量 ts_code 形如 "300604.SZ"）；日期不符/文件缺失/损坏一律返回空，
+    陈旧名单宁缺毋滥，避免把旧名单并进今天的扫描面。
+    """
+    expected = _norm_cal_date_8(prev_trade_date)
+    if len(expected) != 8:
+        return []
+    path = _state_path(P5_LAST_SESSION_JSON)
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            sess = json.load(f)
+    except Exception as e:
+        logger.warning("读取 %s 失败: %s", P5_LAST_SESSION_JSON, e)
+        return []
+    if not isinstance(sess, dict):
+        return []
+    if _norm_cal_date_8(sess.get("p5_trade_date")) != expected:
+        return []
+    out: List[str] = []
+    for it in sess.get("items") or []:
+        if not isinstance(it, dict):
+            continue
+        code = _full_ts_from_row(it.get("代码"))
+        if code and code not in out:
+            out.append(code)
+    return out
+
+
 def _validate_one_morning_shape(rt: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
     """基于 09:35 附近实时快照的轻量形态闸：跌幅过大或无报价则剔除。"""
     if not rt or not isinstance(rt, dict):

@@ -1747,6 +1747,151 @@ def _p1_cache_path_today() -> str:
     return path_p1_cache_json(_now_bj().strftime("%Y%m%d"))
 
 
+# ---------- P3/P4 并扫：P1 底仓 ∪ 前一交易日 P5 观察名单（2026-11-17 用户确认口径） ----------
+# 背景：P1 底仓是扫描的「票池层」，P5 盘后在底仓上跑 P5 战法产出「观察名单」（名单 ⊆ 当晚底仓）。
+# 并扫口径：
+#   · P3/P4 扫描面 = 当日 P1 底仓 ∪ 前一交易日 P5 名单（去重；增补项按日缓存，避免每拍重取 DB）。
+#   · 名单票若被当日 P1 门槛剔除仍进扫描面（战法照跑），仅 ST/退市、停牌、无有效 K 线等致命项拦截。
+#   · 任何异常（名单缺失/日期不符/构建失败）一律降级为纯底仓，绝不影响 P3/P4 主链。
+_UNION_P5_MEMO: Dict[str, Any] = {
+    "cfg_day": "",
+    "cfg_on": True,
+    "cal_day": "",
+    "prev_td": "",
+    "union_key": "",
+    "extra": None,
+    "names": {},
+}
+
+
+def _union_p5_enabled() -> bool:
+    """config.yaml: p34_union.include_p5_watchlist（默认 true），按日缓存。"""
+    today8 = _now_bj().strftime("%Y%m%d")
+    if _UNION_P5_MEMO.get("cfg_day") == today8:
+        return bool(_UNION_P5_MEMO.get("cfg_on"))
+    on = True
+    try:
+        from core.config_manager import _load_yaml_raw
+
+        sec = (_load_yaml_raw() or {}).get("p34_union") or {}
+        if isinstance(sec, dict) and "include_p5_watchlist" in sec:
+            on = bool(sec.get("include_p5_watchlist"))
+    except Exception as e:
+        logger.debug("union: 读取 p34_union 配置失败(按默认开): %s", e)
+    _UNION_P5_MEMO["cfg_day"] = today8
+    _UNION_P5_MEMO["cfg_on"] = on
+    return on
+
+
+def _union_norm6(code: Any) -> str:
+    s = str(code or "").strip().split(".")[0]
+    return s[:6]
+
+
+def _p5_watchlist_prev_trade_date() -> str:
+    """严格早于今天（BJ）的最近 SSE 开市日；按日缓存，失败返回空串 → union 跳过。"""
+    today8 = _now_bj().strftime("%Y%m%d")
+    if _UNION_P5_MEMO.get("cal_day") == today8:
+        return str(_UNION_P5_MEMO.get("prev_td") or "")
+    prev_td = ""
+    try:
+        from core.p5_morning_validation import sse_prev_open_trade_date_before
+
+        prev_td = str(sse_prev_open_trade_date_before(today8) or "")
+    except Exception as e:
+        logger.debug("union: 解析上一交易日失败: %s", e)
+    _UNION_P5_MEMO["cal_day"] = today8
+    _UNION_P5_MEMO["prev_td"] = prev_td
+    return prev_td
+
+
+def _union_st_name_map() -> Dict[str, str]:
+    if _UNION_P5_MEMO.get("names"):
+        return _UNION_P5_MEMO["names"]
+    try:
+        from data.db_core import get_stock_names
+
+        names = {str(k): str(v) for k, v in (get_stock_names() or {}).items()}
+        _UNION_P5_MEMO["names"] = names
+        return names
+    except Exception as e:
+        logger.debug("union: 获取股票名称失败: %s", e)
+        return {}
+
+
+def _build_union_scan_item(ts_code: str, prev_td: str) -> Optional[Dict[str, Any]]:
+    """
+    为 P5 名单票构建与底仓同构的扫描数据包（code/p1_score/df/hist，与 P1 重建口径一致）。
+    致命项拦截：ST/*ST/退市名称、停牌（最新 K 线早于上一交易日）、无有效 K 线。
+    """
+    try:
+        names = _union_st_name_map()
+        name = str(names.get(ts_code) or names.get(_union_norm6(ts_code)) or "")
+        if "ST" in name.upper() or "退" in name:
+            logger.info("union: 名单票 %s(%s) 属 ST/退市硬性拦截，跳过", ts_code, name or "-")
+            return None
+        from data.db_core import get_stock_data_qfq
+
+        df = get_stock_data_qfq(ts_code, limit=120)
+        if df is None or df.empty:
+            logger.info("union: 名单票 %s 无有效K线，跳过", ts_code)
+            return None
+        hist = df.iloc[-1].to_dict()
+        last_td = str(hist.get("trade_date") or "").replace("-", "")[:8]
+        if prev_td and last_td and last_td < prev_td:
+            logger.info(
+                "union: 名单票 %s 最新K线 %s 早于上一交易日 %s（疑似停牌），跳过",
+                ts_code, last_td, prev_td,
+            )
+            return None
+        return {"code": ts_code, "p1_score": 0.0, "df": df, "hist": hist}
+    except Exception as e:
+        logger.warning("union: 构建 %s 扫描数据包失败，跳过: %s", ts_code, e)
+        return None
+
+
+def load_scan_items_with_p5_union() -> List[Dict[str, Any]]:
+    """
+    P3/P4 扫描票源：当日 P1 底仓 ∪ 前一交易日 P5 观察名单。
+    名单缺省/日期不符/异常时一律退回纯底仓（fail-safe）。
+    """
+    base = load_base_items_latest()
+    if not base:
+        return base
+    try:
+        if not _union_p5_enabled():
+            return base
+        prev_td = _p5_watchlist_prev_trade_date()
+        if not prev_td:
+            return base
+        cache_key = f"{_now_bj().strftime('%Y%m%d')}|{prev_td}"
+        if _UNION_P5_MEMO.get("union_key") != cache_key or _UNION_P5_MEMO.get("extra") is None:
+            from core.p5_morning_validation import read_p5_last_session_codes
+
+            codes = read_p5_last_session_codes(prev_td)
+            base6 = {_union_norm6(it.get("code")) for it in base}
+            extra: List[Dict[str, Any]] = []
+            covered = 0
+            for code in codes:
+                if _union_norm6(code) in base6:
+                    covered += 1
+                    continue
+                item = _build_union_scan_item(code, prev_td)
+                if item is not None:
+                    extra.append(item)
+            _UNION_P5_MEMO["union_key"] = cache_key
+            _UNION_P5_MEMO["extra"] = extra
+            logger.info(
+                "P3/P4 并扫 P5 名单(%s): 名单 %d 只 | 底仓已覆盖 %d | 增补 %d | 合计 %d",
+                prev_td, len(codes), covered, len(extra), len(base) + len(extra),
+            )
+        extra = _UNION_P5_MEMO.get("extra") or []
+        return list(base) + list(extra)
+    except Exception as e:
+        logger.warning("P3/P4 并扫 P5 名单失败(降级为纯底仓): %s", e)
+        return base
+
+
 def _notification_url_and_enabled() -> Tuple[bool, str]:
     try:
         from core.config_manager import get_notification_config
@@ -2180,7 +2325,7 @@ def _run_scan_push_p3() -> None:
         return
     if not _in_p3_patrol_window():
         return
-    base = load_base_items_latest()
+    base = load_scan_items_with_p5_union()
     if not base:
         logger.warning("P3：底仓为空，跳过扫描")
         return
@@ -2244,7 +2389,7 @@ def _run_scan_push_p4() -> None:
         return
     if not _barrier_trading_day_or_skip("P4尾盘"):
         return
-    base = load_base_items_latest()
+    base = load_scan_items_with_p5_union()
     if not base:
         logger.warning("P4：底仓为空，跳过扫描")
         return
@@ -2361,6 +2506,18 @@ def _run_scan_push_p5() -> Tuple[bool, int]:
                 if score >= 60.0:
                     filtered_rows.append(row)
         _push_top_scores("p5", filtered_rows, 10, res if isinstance(res, dict) else None)
+        # [2026-11-17] 补次日闭环断点：P5 名单落盘 p5_last_session.json
+        # （供 09:35 早盘二次验证，以及次日 P3/P4 并扫的名单来源）
+        try:
+            from core.p5_morning_validation import write_p5_last_session_from_rows
+
+            write_p5_last_session_from_rows(
+                filtered_rows if isinstance(filtered_rows, list) else [],
+                p5_trade_date=_now_bj().strftime("%Y%m%d"),
+                regime=str(regime or ""),
+            )
+        except Exception as _e_wp5:
+            logger.warning("[P5] p5_last_session 落盘失败(已降级，不影响扫描): %s", _e_wp5)
         return True, len(filtered_rows)
     except Exception as e:
         logger.exception("P5 扫描异常: %s", e)
