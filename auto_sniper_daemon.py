@@ -1250,6 +1250,16 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
         logger.warning("[模拟盘][%s] 挂钩异常（已吞）: %s", pool_key, e)
 
 
+def _paper_settle_pending_safe() -> None:
+    """P5→次日待执行队列结算（09:26 无条件执行，异常全部吞掉）。"""
+    try:
+        from core.paper_trading.daemon_hooks import paper_settle_pending_safe
+
+        paper_settle_pending_safe()
+    except Exception as e:
+        logger.warning("[模拟盘][p5→次日] 挂钩异常（已吞）: %s", e)
+
+
 def _job_paper_positions_tick() -> None:
     """模拟盘持仓监控一帧（-3% 止损 / +8% 止盈 / 当日跌3% / 到期，均 100% 清仓）。
 
@@ -2222,6 +2232,9 @@ def _run_scan_push_p2() -> None:
         return
     if not _barrier_trading_day_or_skip("P2竞价"):
         return
+    # 【P0 修复 2026-11-18】P5→次日队列结算独立于 P2 扫描结果：
+    # 此前结算挂在 on_signals("p2") 里，P2 出 0 条正式行的日子队列永远不结算。
+    _paper_settle_pending_safe()
     base = load_base_items_latest()
     if not base:
         logger.warning("P2：底仓为空，跳过扫描")

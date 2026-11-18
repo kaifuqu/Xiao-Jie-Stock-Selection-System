@@ -81,6 +81,19 @@ def paper_on_signals_safe(pool_key: str, rows: Any) -> Optional[Dict[str, Any]]:
         return None
 
 
+def paper_settle_pending_safe() -> Optional[Dict[str, Any]]:
+    """09:26 无条件结算昨日 P5 待执行队列（与 P2 扫描是否出正式行无关）。"""
+    if not is_enabled():
+        return None
+    try:
+        from core.paper_trading.engine import settle_pending_signals
+
+        return settle_pending_signals()
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘][p5→次日] 结算挂钩异常（已吞）: %s", e)
+        return None
+
+
 def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:
     """持仓阈值监控一拍（-3% 止损 / +8% 止盈 / 当日跌 3% / 到期，均 100% 清仓）。
 
@@ -201,5 +214,6 @@ __all__ = [
     "paper_init_job",
     "paper_on_signals_safe",
     "paper_settle_job",
+    "paper_settle_pending_safe",
     "paper_tick_job",
 ]

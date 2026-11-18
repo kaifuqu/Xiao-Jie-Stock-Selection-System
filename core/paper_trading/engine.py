@@ -1285,6 +1285,57 @@ def _execute_pending_p5(price_map: Dict[str, float], cfg: PaperTradingConfig) ->
     }
 
 
+def _pending_codes() -> List[str]:
+    """读取队列中仍为 PENDING 的代码（供独立结算钩子补齐报价用）。"""
+
+    @store.write_transaction
+    def _tx(con: Any) -> List[str]:
+        return [str(it.get("code") or "") for it in store.load_pending_signals(con, status="PENDING")]
+
+    try:
+        return [c for c in _tx() if c]
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘][p5→次日] 读取待执行代码失败（已吞）: %s", e)
+        return []
+
+
+def settle_pending_signals(price_map: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
+    """对外 API：独立结算 P5 待执行队列（不受当日 P2 是否有正式信号影响）。
+
+    【P0 修复 2026-11-18】此前结算只挂在 on_signals("p2") 内部，而守护挂钩层
+    在 P2 正式行为空时直接返回 —— P2 零信号的日子队列永远不结算（实测
+    2026-11-18 09:26 昨日 11 只 P5 队列滞留未成交）。现提供独立入口，由
+    09:26 挂钩点无条件调用；price_map 缺省时用实时行情补齐（≈集合竞价价）。
+    永不抛出。
+    """
+    try:
+        c = load_config()
+        if not c.enabled:
+            return {"executed": 0, "dropped": 0, "expired": 0, "reason": SKIP_DISABLED}
+        pm: Dict[str, float] = dict(price_map or {})
+        if not pm:
+            codes = _pending_codes()
+            if not codes:
+                return {"executed": 0, "dropped": 0, "expired": 0, "reason": "NO_PENDING"}
+            try:
+                from data.api_fetcher import fetch_realtime_batch
+
+                rt = fetch_realtime_batch(codes) or {}
+                for code, q in rt.items():
+                    try:
+                        px = float((q or {}).get("price") or 0.0)
+                    except (TypeError, ValueError):
+                        px = 0.0
+                    if px > 0:
+                        pm[str(code)] = px
+            except Exception as e:  # noqa: BLE001
+                _log.warning("[模拟盘][p5→次日] 实时报价补齐失败（已吞）: %s", e)
+        return _execute_pending_p5(pm, c)
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘][p5→次日] 结算外层异常（已吞）: %s", e, exc_info=True)
+        return {"executed": 0, "dropped": 0, "expired": 0, "reason": "EXCEPTION", "error": str(e)[:300]}
+
+
 def load_today_buy_orders(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:
     """读取指定交易日的全部 BUY 订单（用于补推历史买入通知）。
 
