@@ -970,8 +970,8 @@ P5（昨日 20:05）的正式名单不直接按昨日收盘买入，而是**入�
 | 初始资金 | **300 万**（`initial_capital: 3000000.0`） | 原 100 万（20 只×5 万敞口）＋2026-11-18 追加 200 万缓冲；中途加资后净值基线按 300 万重算（操作见 14.6.1） |
 | 排除对象 | 观察池、执行层级 C、建议仓位 0%、现价 ≤0、非法 pool | 与五池扫描过滤口径一致 |
 | 买入价 | 信号现价 + 0.1% 滑点上浮 | 模拟盘报价偏离上一现价 >20%（`quote_stale_deviation_pct`）视为无效报价不动 |
-| 单票仓位 | **固定 5 万/只**（`position_mode: fixed_amount`，整手 100 股） | 与总资产脱钩，20 只总敞口恰 100%，横向可比 |
-| 最大持仓 | `max_positions: 20` | 超出记 MAX_POSITIONS 跳过 |
+| 单票仓位 | **固定 5 万/只**（`position_mode: fixed_amount`，整手 100 股） | 与总资产脱钩，横向可比；60 只×5 万 = 300 万，与 300 万资金口径对齐（2026-11-18 上调） |
+| 最大持仓 | `max_positions: 60` | 超出记 MAX_POSITIONS 跳过（2026-11-18 由 20 上调至 60） |
 | 止损 | 现价 ≤ 买入价×0.97 → 100% 清仓（`stop_loss_pct: -3.0`） | 看**买入价** |
 | 止盈 | 现价 ≥ 买入价×1.06 → 100% 清仓（`take_profit_pct: 6.0`） | 看**买入价**（2026-11-17 由 +8% 调整） |
 | 当日跌幅离场 | 现价 ≤ 昨收×0.97 → 100% 清仓（`day_drop_exit_pct: -3.0`） | 看**昨收**；浮盈也卖 |
@@ -1410,7 +1410,7 @@ python tools\daemon_watchdog.py --self-test
 | `database` | 库路径默认 `data/quant_data.duckdb` | P0-6 |
 | 120 亿闸 | `STRATEGY_MIN_CIRC_MV_WAN = 1_200_000`（万元）不可改宽 | P0-4 / P0-15 |
 | `strategies` / `strategy_scores` | 五池参数 + 28 条战法权重表完整 | P0-4 `strategy_scores: 28 条` |
-| `paper_trading` | `enabled: true`、`initial_capital: 3000000.0`、`position_mode: fixed_amount`、`fixed_amount_per_position: 50000`、`max_positions: 20` | 第十四章 |
+| `paper_trading` | `enabled: true`、`initial_capital: 3000000.0`、`position_mode: fixed_amount`、`fixed_amount_per_position: 50000`、`max_positions: 60` | 第十四章 |
 | `server.resource_profile` | `standard`（P3 150s / P4 五拍） | 第十五章 |
 | `scan_async.embed_worker_in_streamlit` | `false`（守护与 UI 互斥，避免双 worker） | 第三章 / 16.1 |
 | `daemon_alert_silence` | 可选；7 类已知噪音静默 | 20.1 |
