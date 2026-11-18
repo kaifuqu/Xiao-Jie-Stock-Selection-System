@@ -162,6 +162,7 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 
 | 文档 | 内容 |
 | --- | --- |
+| [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | **最详细版使用说明书（参数字典）**，V32.0，2026-11-18：全阶段（P1~P5/模拟盘/守护调度/风控/门禁）战法清单与参数构成逐项说明 |
 | [docs/SYSTEM_OVERVIEW.md](docs/SYSTEM_OVERVIEW.md) | **系统说明书（总纲）**，V32.0，含架构/数据模型/战法库/运维/审计记录（第十一章为 2026-11-17 全量审计） |
 | [DEPLOY_NEW_MACHINE.md](DEPLOY_NEW_MACHINE.md) | 换机部署指南（配套 `deploy_new_machine.bat`） |
 | [docs/TRADER_DAILY_WORKFLOW.md](docs/TRADER_DAILY_WORKFLOW.md) | 交易员每日工作流（人工操作清单） |

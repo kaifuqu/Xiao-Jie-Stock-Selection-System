@@ -1,0 +1,1354 @@
+# 小杰AI选股系统 Pro · 最详细版使用说明书
+
+> 版本：V32.0 ｜ 更新日期：2026-11-18 ｜ 适用平台：Windows 10/11 + Python 3.11（项目内置 `_pyenv/venv`）｜ 数据库：DuckDB 单文件（`data/quant_data.duckdb`，约 244 MB）
+>
+> **本文档定位**：全系统**最详细**的使用说明与参数字典。覆盖每一个阶段（P1~P5、晚间链、模拟盘、守护调度）、每一条战法（编号/中文名/核心条件/对应参数组）以及全部配置参数的当前取值与含义。
+>
+> **权威性约定**：`config.yaml` 是所有参数的**唯一事实源**；本文档只作说明，若两者冲突，以 `config.yaml` 实际值为准。代码层另有硬编码常量（`constants.py`），本文涉及处在对应章节标注。
+>
+> **免责声明**：本系统输出的任何选股、评分、信号与推送内容均为程序化统计结果，**不构成投资建议**。股市有风险，入市需谨慎，任何交易决策及其后果由使用者自行承担。
+
+---
+
+## 目录
+
+- [第一章 系统总览](#第一章-系统总览)
+- [第二章 快速开始（安装 / 配置 / 启动）](#第二章-快速开始安装--配置--启动)
+- [第三章 架构、进程模型与数据](#第三章-架构进程模型与数据)
+- [第四章 数据底座](#第四章-数据底座)
+- [第五章 统一选股引擎（五池共用机制）](#第五章-统一选股引擎五池共用机制)
+- [第六章 P1 底仓（19:55 全量重建）](#第六章-p1-底仓1955-全量重建)
+- [第七章 P2 竞价突袭（09:26）](#第七章-p2-竞价突袭0926)
+- [第八章 P3 盘中信号（每 150 秒一拍）](#第八章-p3-盘中信号每-150-秒一拍)
+- [第九章 P4 盘尾信号（14:31~14:51）](#第九章-p4-盘尾信号14311451)
+- [第十章 P5 盘后真龙（20:05）](#第十章-p5-盘后真龙2005)
+- [第十一章 战法权重体系与效果榜](#第十一章-战法权重体系与效果榜)
+- [第十二章 大盘环境（Regime）与信号过滤器](#第十二章-大盘环境regime与信号过滤器)
+- [第十三章 风控体系](#第十三章-风控体系)
+- [第十四章 模拟盘与实盘放行门禁](#第十四章-模拟盘与实盘放行门禁)
+- [第十五章 守护进程与每日调度](#第十五章-守护进程与每日调度)
+- [第十六章 24×7 自愈运维（看门狗 / 自启 / 停止契约）](#第十六章-247-自愈运维看门狗--自启--停止契约)
+- [第十七章 健康门禁体系（启动体检 / 巡检 / 全量体检）](#第十七章-健康门禁体系启动体检--巡检--全量体检)
+- [第十八章 UI 使用说明](#第十八章-ui-使用说明)
+- [第十九章 运维工具、备份与换机](#第十九章-运维工具备份与换机)
+- [第二十章 参数调优指南与不可动的硬约束](#第二十章-参数调优指南与不可动的硬约束)
+- [第二十一章 常见问题（FAQ）](#第二十一章-常见问题faq)
+- [附录 A：P3 战法旧编号 → 新编号对照](#附录-ap3-战法旧编号--新编号对照)
+- [附录 B：config.yaml 顶层节点索引](#附录-bconfigyaml-顶层节点索引)
+- [附录 C：运行时状态文件与日志清单](#附录-c运行时状态文件与日志清单)
+
+---
+
+## 第一章 系统总览
+
+### 1.1 一句话定位
+
+一套面向 A 股的个人量化选股系统：**盘前竞价 → 盘中扫描 → 盘尾/盘后复盘** 的全天候流水线，配合企微推送、模拟盘实验、诚实报告与实盘放行门禁，由 24×7 守护进程自动调度，全系统围绕一个 DuckDB 单文件库运转。
+
+### 1.2 五阶段流水线一览
+
+| 阶段 | 中文定位 | 触发时点 | 票源 | 输出 |
+| --- | --- | --- | --- | --- |
+| **P1** | 底仓重建（候选池） | 19:55（晚间链）＋早盘补位 | 全市场（≥120 亿流通） | 主池 ≤120 只，供 P2~P4 扫描 |
+| **P2** | 竞价突袭 | 09:26 | P1 主池 ∪ 昨日 P5 名单 | 竞价正式信号 + 昨日 P5 队列按竞价价成交（模拟盘） |
+| **P3** | 盘中信号 | 交易时段每 150 秒 | P1 主池 ∪ 昨日 P5 观察名单（并扫） | 盘中正式信号（模拟盘实时买入） |
+| **P4** | 盘尾信号 | 14:31/36/41/46/51 共五拍 | 同 P3 票源 | 尾盘正式信号（模拟盘买入） |
+| **P5** | 盘后真龙（次日验证） | 20:05（晚间链）＋09:35 早盘验证 | 全市场（≥120 亿流通） | 盘后名单 → 入待执行队列 → 次日 09:26 竞价价成交 |
+
+### 1.3 核心特色
+
+- **120 亿市值硬门禁**：取数层 + 写库层 + 启动体检三层保险，低于底线的股票不允许进入数据库（`constants.py`：`DATA_FETCH_MIN_TOTAL_MV_WAN = STRATEGY_MIN_CIRC_MV_WAN = 1_200_000` 万元）。
+- **战法库并行评分**：26 条上报战法按 `strategy_scores` 加权合成（详见第十一章），P3 另有 13 原子战法、P4 10 条、P5 27 条各池注册表。
+- **防假成功守卫**：增量同步「报成功但库内查不到该交易日数据」时拒绝写 `last_sync_ok`，阻断后续链路，杜绝静默缺数据。
+- **诚实报告 + 放行门禁**：模拟盘统计按悲观口径（含出场轮询滞后滑点 +0.5%）自动计算期望值，未达标自动「红牌停用」负期望战法，并给出机器结论「是否允许真钱交易」。
+- **24×7 守护 + 双保险自愈**：bat 内循环（30 秒级重启 python）＋外置看门狗（10 分钟一次、心跳探活、企微告警、自动拉起）＋登录自启计划任务；Ctrl+C 主动停止有「人停我停」契约。
+
+### 1.4 技术栈
+
+| 项 | 值 |
+| --- | --- |
+| APP_VERSION | V32.0（`constants.py`，体检 P0-3 校验） |
+| Python | 3.11.9（项目内置 `_pyenv/venv`，启动脚本优先使用） |
+| 依赖锁 | `requirements.lock`（生产） / `requirements.txt`（开发下限） |
+| 数据库 | DuckDB 2.0.0 单文件，52 张表，单写者模型 |
+| UI | Streamlit 1.66.1（大屏 `ui/app.py` + 实验室 `run_lab.py` 双进程隔离） |
+| 调度 | daemon 内自研定时链（整分触发 + 窗口内补跑 + 非交易日跳过） |
+
+---
+
+## 第二章 快速开始（安装 / 配置 / 启动）
+
+### 2.1 环境准备
+
+1. Windows 10/11，64 位；建议固定电源 + 常驻登录（本系统为笔记本 7×24 挂机设计，daemon 持有系统唤醒锁，运行期间阻止空闲睡眠）。
+2. Python 3.11（项目内置 `_pyenv/venv`；若自行部署，见 `DEPLOY_NEW_MACHINE.md` 与 `deploy_new_machine.bat`）。
+
+依赖安装：
+
+```bat
+REM 开发/临时环境（依赖下限）
+pip install -r requirements.txt
+REM 生产/换机部署（必须锁版本）
+pip install -r requirements.lock
+REM 或一键脚本
+install_all_deps.bat
+```
+
+### 2.2 配置文件（`config.yaml`）
+
+`config.yaml` 含**明文凭据**，已被 `.gitignore` 挡在版本库之外，新环境需自行准备。必须包含的凭据与关键节点：
+
+| 凭据 / 节点 | 用途 | 体检校验 |
+| --- | --- | --- |
+| `tushare.token` | Tushare 主数据通道 | P0-4 |
+| `hithink.api_key` + `base_url`（fuyao.aicubes.cn） | HiThink 特色数据（涨停语境、盘中价格锚点等） | P1-AI Key |
+| `deepseek_analysis.api_key` | 盘后 AI 分析（模型 deepseek-v4-pro，thinking 开启） | P1-AI Key |
+| `notification.wechat_webhook_url` + `..._secondary` | 企微主/备 Webhook | P0-8 |
+| `notify.wechat_webhook` | 另一条机器人（用于分流通道） | — |
+
+关键默认约定（勿随意下调）：
+
+- 数据下载闸与选股闸市值底线 = **120 亿**（`config strategies.p1.select_min_circ_mv_wan: 1200000` 与 `constants.py` 双闸对齐）；
+- 时区锚定 `Asia/Shanghai`（P0-9 校验，偏差容差 ±5 秒）；
+- `paper_trading.enabled: true` 时 P3/P4/P5 正式信号自动进模拟盘（详见第十四章）。
+
+### 2.3 三种启动方式
+
+```bat
+REM 方式一：盯盘 UI（人工看盘/调试；与 daemon 互斥）
+start_server.bat
+
+REM 方式二：24x7 守护（先跑 verify_system.py 门禁，再进看门狗循环）
+start_daemon_24x7.bat
+
+REM 受控恢复启动：停机导致流水线标记滞后时，数据可自愈的场景使用（见第十七章 17.4）
+start_daemon_24x7.bat --skip-verify
+
+REM 方式三：策略实验室（独立 Streamlit 进程，与盯盘大屏隔离）
+streamlit run run_lab.py
+```
+
+> **互斥原则**：UI 与 daemon 不能同时运行（DuckDB 全机单写者）。切换流程：Ctrl+C 停当前进程 → 启动另一进程。`core/process_orchestrator.py` 用 sentinel 锁实现（`data/runtime/state/daemon.lock` 等）。
+
+### 2.4 启动后验证
+
+```bat
+python verify_system.py          REM 启动门禁：74+ 项体检，0 FAIL 才算可上线（exit 0）
+python tools\system_health.py    REM 运行中巡检（OK/WARN/FAIL 速览）
+full_health_check.bat            REM 停机窗口全量体检（必须先停 daemon）
+```
+
+### 2.5 开机自启与看门狗（强烈建议安装）
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\install_daemon_autostart.ps1
+```
+
+注册两个计划任务（详见第十六章）：
+
+- `QuantDaemon_AutoStart`：交互式登录后 1 分钟自动拉起 `start_daemon_24x7.bat --unattended`（已在跑则单实例锁拒绝双开）；
+- `QuantDaemon_Watchdog`：每 10 分钟运行 `tools/daemon_watchdog.py`（pythonw 无窗口），心跳超时 → 企微告警 + 自动拉起。
+
+卸载：`... -Uninstall` 加同一条命令即可。
+
+---
+
+## 第三章 架构、进程模型与数据
+
+### 3.1 架构图
+
+```
+┌───────────────────────────── DuckDB 单文件库 ─────────────────────────────┐
+│                     data/quant_data.duckdb（约 244 MB，52 张表）            │
+└──────────────┬────────────────────────────────────┬───────────────────────┘
+               │ 单写者锁（全机唯一写入进程）          │ 只读回退（fast-fail）
+      ┌────────┴────────┐                  ┌────────┴────────┐
+      │  auto_sniper_    │                  │  Streamlit UI   │
+      │  daemon.py（24x7）│                  │  ui/app.py      │
+      │  调度+扫描+推送    │                  │  盯盘大屏/复盘    │
+      └────────┬────────┘                  └─────────────────┘
+               │                            ※ UI 与 daemon 互斥，不可同时运行
+        ┌──────┴──────┐
+        │ data/ 数据层 │ Tushare 主通道 + HiThink 特色 + 实时行情
+        └─────────────┘
+```
+
+- **单写者原则**：DuckDB 全机只允许一个写入进程；daemon 运行时其它进程的只读连接**快速回退**（不是重试阻塞），因此体检脚本在读库项会降级为 WARN（设计内行为）。
+- **读写分离**：UI 只读；扫描/落库全部走 daemon。
+- **网络容错**：内置网络体检（代理探测 + 直连可达性），代理失联时业务自动走直连兜底；断网告警走本地账本落盘，不静默。
+
+### 3.2 目录结构
+
+```
+xiaojie/
+├── auto_sniper_daemon.py      # 24x7 守护进程主入口（调度/扫描编排/晚间链/推送兜底）
+├── constants.py               # 全局常量（APP_VERSION / 各闸门槛 / 市值底线等）
+├── config.yaml                # 配置（含凭据；不入库）
+├── verify_system.py           # 启动前强校验（15 项 P0 门禁 + P1 附加项）
+├── run_lab.py                 # 策略实验室（独立 Streamlit）
+├── start_server.bat           # 启动 UI（含互斥检测）
+├── start_daemon_24x7.bat      # 启动 24x7 守护（先体检，后看门狗循环）
+├── full_health_check.bat      # 停机窗口全量体检（目标 0 FAIL）
+├── weekly_maintenance.bat     # 每周库维护（VACUUM）
+├── core/                      # 核心引擎（扫描/战法/评分/P1~P5/通知/体检/调度器/模拟盘/go_live 门禁）
+│   ├── strategies/            # 战法注册表与筛选器（P2/P3/P4/P5 各池）
+│   ├── paper_trading/         # 模拟盘（engine/store/reporting/honest_report/daemon_hooks）
+│   ├── scan/                  # 扫描管线（pipeline / intraday_snapshots）
+│   ├── signal_filter.py       # 五层信号过滤器
+│   ├── regime_analyzer.py     # 大盘环境判定
+│   ├── go_live_gate.py        # 实盘放行门禁
+│   └── process_orchestrator.py# UI/daemon 互斥 sentinel
+├── data/                      # 数据层（DuckDB 连接池/取数/同步/限流/实时行情/特征）
+│   └── runtime/               # 运行时产物（日志/状态/锁/心跳，不入库）
+├── ui/                        # Streamlit（app.py / pages/1_模拟盘 / 2_题材热度 / 3_情绪温度计）
+├── service/                   # 服务层（异步扫描桥接）
+├── tools/                     # 运维与回归脚本（体检/看门狗/回放/探针/备份，78 件）
+├── scripts/                   # 辅助脚本
+└── docs/                      # 全部技术文档（本说明书 + 审计/升级日志）
+```
+
+### 3.3 数据表（52 张，关键表）
+
+| 表 | 说明 |
+| --- | --- |
+| `daily_data` | 日线主表（含 total_mv / circ_mv / adj_factor / pe / pb / dv 等，全量 ≥120 亿） |
+| `weekly_data` | 周线（P1 周线共振用，要求 ≥30 周历史） |
+| `stock_basic` / `dim_security` / `dim_sw_sector` | 证券主数据 / 申万行业 |
+| `dim_trade_calendar` | 交易日历（缺它 P0-10 门禁会转硬阻塞） |
+| `index_daily` | 指数日线（含 6 个核心指数） |
+| `dim_index_valuation` | 大盘估值温度（pe/pb/3 年分位，环境阀门依赖） |
+| `signal_log` | 全部正式信号落库账本（P2/P3/P4/P5 闭环校验） |
+| `p1_cache` | P1 主池缓存 |
+| 模拟盘 4 表 | `paper_account` / `paper_position` / `paper_order` / `paper_equity_daily`（见第十四章） |
+
+### 3.4 日志与状态
+
+| 内容 | 位置 |
+| --- | --- |
+| 守护日志 | `data/runtime/sniper.log`（自动轮转，经 `scrub_secrets` 打码） |
+| 看门狗日志 | `data/runtime/daemon_watchdog.log` |
+| 流水线状态 | `data/runtime/state/sniper_pipeline_state.json`（`last_sync_ok_bj_date` / `last_p1_ok_bj_date` / `last_p5_ok_bj_date` / 早盘补位标记等） |
+| 心跳 | `data/runtime/observability/daemon_heartbeat.jsonl`（每 5 分钟一行） |
+| 放行门禁结论 | `data/runtime/state/go_live_gate.json` |
+| 体检报告 | `data/runtime/verify_reports/` |
+| 推送账本 | `data/push_history.json`（防刷去重，含逐票历史） |
+
+---
+
+## 第四章 数据底座
+
+### 4.1 数据源与分工
+
+| 通道 | 用途 | 配置 |
+| --- | --- | --- |
+| **Tushare**（主） | 日线行情、周线、指数、日历、估值、资金流、龙虎榜等全量基础数据 | `tushare.token`（`custom_endpoint` 可置空） |
+| **HiThink**（特色） | 涨停语境、连板梯队、盘中价格锚点（`price_930`/`price_940`）、题材热度等 | `hithink.*`：http 模式、超时 8 秒、重试 3 次、退避 0.5→15 秒、**60 次/分钟**窗口、熔断阈值 5、冷却 30 秒 |
+| **实时行情** | 扫描/监控时的批量现价（`data/api_fetcher.fetch_realtime_batch`） | — |
+| **DeepSeek** | 盘后 AI 分析（`deepseek-v4-pro`，thinking `high`，max_tokens 800，超时 90 秒，失败回退 `deepseek-flash`） | `deepseek_analysis.*` |
+
+限流器：`TushareRateLimiter` 常规 **400 次/分钟**、特色接口 **250 次/分钟**（体检 P0-7 校验初始化）。
+
+### 4.2 120 亿市值门禁（三层保险）
+
+1. **取数层**（`_mv_gate`）：日线生肉低于 `DATA_FETCH_MIN_TOTAL_MV_WAN`（120 亿总市值）不入下载流程（P0 自选股单独豁免）。
+2. **写库层**（`enforce_mv_floor`）：流通市值低于 `STRATEGY_MIN_CIRC_MV_WAN`（120 亿）拒绝写入。
+3. **体检层**：P0-15 校验库内全部行 `total_mv ≥ 120 亿`；任何 P1~P5 选股闸不得低于 120 亿（P0-4 校验）。
+
+### 4.3 同步链路与时点
+
+- **晚间增量（19:45）**：`sync_recent_days`（单次最多 150 天窗口，`skip_moneyflow: false`）+ 补洞；**已最新则跳过**。
+- **防假成功守卫**：同步任务「报成功但 `daily_data` 查不到该日数据」时**拒绝写 `last_sync_ok`**，晚间链下游（P1/P5）不启动——宁可停链，不可静默缺数据（2026-11-16 的 `20261018` 假成功即被此守卫拦下）。
+- **晚间 HiThink 特色同步（19:46）**、**指数/估值同步**：随晚间链更新 `dim_index_valuation`（环境阀门用 3 年分位）。
+- **早盘补位（08:50 起）**：`last_morning_sync_ok_bj_date` 标记；条件性补 P1。注意：**晚间状态标记只认晚间链**，早盘补位不写晚间标记（这是 `--skip-verify` 存在的原因，见 17.4）。
+- **新鲜度口径（P0-10）**：交易日盘后（19:45 后）要求 `daily_data` 有当日数据；盘前/盘中「当日未到」只 WARN，「盘后仍缺」转阻塞。
+
+### 4.4 网络与故障兜底
+
+- 启动时网络体检（代理探测 + 直连可达）；代理失联 → 业务自动走直连（`direct_only` 属正常状态）。
+- 请求走重试 + 退避；连续失败触发熔断 → 本轮按非交易日/跳过处理并记录 ERROR（交易日历不可用时宁可跳过不出票）。
+- 断网告警：本地账本落盘，不静默丢事件。
+
+---
+
+## 第五章 统一选股引擎（五池共用机制）
+
+五池共享同一条「扫描主链路」，本章描述共性机制；各池专属细节见第六~十章。
+
+### 5.1 扫描主链路（scan_engine / pipeline）
+
+```
+股票池准备（P1 缓存 ∪ 名单并扫）
+  → 取数（日线 + 实时快照 + HiThink 语境；120 亿闸全程生效）
+  → 特征工程（均线/量比/换手/资金/筹码/形态/题材/情绪）
+  → 大盘环境判定（regime，第十二章）
+  → 池内战法并行判定（P2 四战法 / P3 十三原子 / P4 十战法 / P5 二十七战法）
+  → 黄金金叉闸 strict_golden_burst_ok（5.2）
+  → 打分合成（爆量/抢筹/筹码/趋势多因子 + 惩罚 + 加成）
+  → 三层风控（第十三章）
+  → 信号过滤器（shadow/enforce，第十二章）
+  → 排序 / 名额 / 推送阈值 → signal_log 落库 + 企微推送
+  → 模拟盘挂钩（P2/P3/P4 当日成交；P5 入待执行队列）
+```
+
+- **异步扫描**：手动/UI 触发的扫描走 pending 队列（`scan_async`，每 10 秒轮询；daemon 进程持有消费互斥锁，UI 内嵌 worker 可配置为 false）。
+- **并扫 P5 观察名单**（`p34_union.include_p5_watchlist: true`）：P3/P4 扫描票源 = 当日 P1 底仓 ∪ 前一交易日 P5 名单；名单票即使被当日底仓门槛剔除仍进扫描面（战法照跑，仅 ST/停牌等致命项拦截）；名单缺失/陈旧时自动降级为纯底仓扫描。
+- **观察池**：战法命中但综合分不足/执行层级 C 的信号进观察名单（不推送、不进模拟盘），但可作次日并扫票源。
+
+### 5.2 黄金金叉放行闸（strict_golden_burst_ok）
+
+各池信号在打分前需过「金叉/金爆」硬闸（`core/strategies/strat_base.py`），参数组 `strategies.golden_burst`：
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `golden_burst_pct_low / high` | 4.0 / 6.0 | 金爆涨幅带（%） |
+| `golden_burst_vr_low / high` | 1.8 / 2.5 | 金爆量比带 |
+| `p5_golden_vr_min` | 1.1 | P5 放宽版量比下限 |
+| `p5_golden_pct_low / high` | 2.0 / 7.0 | P5 放宽版涨幅带 |
+
+P2 四战法命中的票可通过 `p2_core_screener_pass` 放宽该闸（避免主线命中被误杀）。
+
+### 5.3 全局量比闸（strict_mode）
+
+| 参数 | 值 | 适用 |
+| --- | --- | --- |
+| `p2_auction_vr` | 1.2 | P2 竞价 |
+| `p3_intraday_vr` | 1.45 | P3 盘中 |
+| `p4_tail_vr` | 1.75 | P4 盘尾（最严） |
+| `min_turnover_f` | 1.8 | 各池真实换手下限（%） |
+
+### 5.4 惩罚与封顶（penalty_rules）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `max_score_cap` | 200 | 综合分上限 |
+| `min_pass_score` | 85 | 惩罚后最低放行分 |
+| `afternoon_sneak` ×0.7 | — | 午后偷袭类形态降权 |
+| `early_afternoon` ×0.85 | — | 早盘后段（承接弱）降权 |
+| `high_amplitude` ×0.8 | — | 高振幅（>8% 日内振幅）降权 |
+
+### 5.5 跨池信号接力与 A 股特色增强
+
+- **跨池接力**（`core/p2_p5_signal_relay.py`）：同一票连续多池命中（如 P1→P2）自动加分，鼓励「底仓里走出来的信号」。
+- **A 股特色统一评分**（`core/p2_p5_a_share_enhance.py`）：集合竞价定级、涨停板状态、开盘异常等 A 股特性打分，默认以 0.2 权重注入（防止喧宾夺主）；触发高风险否决项时直接阻断该票。
+- **题材动量模板 / 推送防重**：`apply_push_template_to_res` + `pool_apply_push_dedup`（逐票推送历史去重 + 同内容 600 秒防刷）。
+
+### 5.6 推送阈值（push_min_score）
+
+| 池 | 推送最低分 |
+| --- | --- |
+| P1 高分行（`p1_high_pool`） | 60.0 |
+| P2 / P3 | 50.0 |
+| P4 | 55.0 |
+| P5 | 70.0 |
+
+由 `core/push_threshold.resolve_push_min_score()` 动态解析；`for_log` 口径可单独调低以积累 `signal_log` 统计样本。
+
+---
+
+## 第六章 P1 底仓（19:55 全量重建）
+
+### 6.1 定位与时点
+
+- **时点**：19:55（依赖 19:45 晚间同步成功）；早盘 08:50 补位链条件性补跑。
+- **作用**：从全市场（≥120 亿流通）重建「主池」（≤120 只）＋淘汰名单（死因归档），作为 P2/P3/P4 的扫描票源与 P1 高分池推送依据。
+- **输出**：`p1_cache` 主池缓存、P1 高分池企微推送（≥65 分）、淘汰名单（供复盘）。
+
+### 6.2 评分体系（estimate→打分→准入）
+
+P1 打分由「多维平滑评分（score_calibration）+ 组合乘数 + 周线共振 + 行为惩罚 + 一日游守卫 + 千亿加分」构成，目标是对抗「换手×量比×战法爆发」的多重共线性（同一日的流动性信息不被重复放大）。
+
+**核心数学机制**（`core/strategies/score_calibration.py`）：
+
+- 截面 Rank（当次候选集内，样本 <5 填 0.5 中性分位）；
+- 对数饱和（knee 前线性、之后渐近封顶），防止单日妖股一项指标顶穿总分；
+- 爆发压制（P1 基因弱 + 量价换手同时极端高分位 + 主力推力不高 → burst 乘 0.55~1.0 下调，压一日游妖票刷分）；
+- 资金维度解耦：净流入强度（9 分）与换手活跃度（6 分）独立计分；
+- 高位熔断渐进：bias20 8~10% 扣 4 分，>10% 扣 12 分（高位+缩量才算泡沫）；
+- 5 日衰减：5 日涨幅 <5% 无衰减，5~12% 温和衰减，>12% 保 0.90；
+- 大盘多头容错：量比 ≥2.5 且涨幅 ≥4% 的极致放量进攻允许短期均线破坏；
+- 硬科技共振：战略赛道（电子/计算机/通信）资金+动能共振时组合乘数上限 ×1.05。
+
+**准入双门（所有 profile 通用）**：
+
+- `min_score: 48.0`（绝对底线，与大盘无关）；
+- `pass_line`（按大盘环境的身定及格线：strict 50 / neutral 48 / relaxed 45）；
+- 两者同时满足才入池；`max_pool_size: 120`（按综合分排序截断，超出者死因「超池上限·L1 名额限制」）；`fund_memory_weight_p1: 0.2`。
+- `respect_scan_blacklist_for_p1: false`、`use_tushare_unlock_blacklist_for_p1: false`（默认不启用黑名单过滤，可按需开）。
+
+### 6.3 三档大盘环境参数（`strategies.p1.profiles`）
+
+| 参数 | strict（主升） | neutral（震荡） | relaxed（退潮） | 含义 |
+| --- | --- | --- | --- | --- |
+| `trend_ma120_min_ratio` | 1.0 | 0.98 | 0.975 | 收盘/MA120 最低比值（站上/接近 120 日线） |
+| `trend_slope_fastpass` | 0.35 | 0.12 | 0.1 | MA 斜率快速通道阈值 |
+| `near_ma20_min_ratio` | 0.99 | 0.985 | 0.982 | 贴近 MA20 的最低比值 |
+| `ma20_pregate_lookback / above_days` | 3 / ≥2 | 5 / ≥2 | 5 / ≥2 | 前闸：近 N 日至少 M 日收盘 ≥MA20 |
+| `macd_bar_kill`（绝对值兜底） | -0.08 | -0.13 | -0.16 | MACD 柱淘汰线（绝对值口径） |
+| `macd_bar_kill_pct`（现行口径，% of price） | [-0.4268, -0.5652, -0.6930] | [-0.5547, -0.6665, -0.7715] | [-0.6180, -0.7182, -0.8123] | MACD 柱/收盘价百分比淘汰线（三值由分位标定，构成上保持总淘汰率） |
+| `vol_divergence_ratio` | 0.9 | 0.85 | 0.82 | 量价背离窗口收缩比 |
+| `pass_line` | 50.0 | 48.0 | 45.0 | 环境及格线 |
+| `min_score`（位内） | 56.0 | 48.0 | 42.0 | 该档最低准入分（用户硬约束「每日 ≥30 只」的调节带） |
+
+> 深度防线：连续 2 日收盘 <MA20 的「深海防线」在任何档位都兜住趋势走坏票。
+
+### 6.4 组合乘数（`strategies.p1.combo_multiplier`）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `enabled` | true | 启用 |
+| `min / max` | 1.0 / 1.15 | 乘数区间（V26.88+10-1 由 0.9/1.18 收窄） |
+| `top_tier / second_tier / third_tier` | 1.15 / 1.12 / 1.10 | 三档共振乘数 |
+| `industry_dark_flow` | 1.08 | 暗流行业加分乘子 |
+| `fund_shape_wakeup` | 1.15 | 资金形态苏醒 |
+| `fund_pulse_confirm` | 1.1 | 资金脉冲确认 |
+| `weak_pattern_discount` | 0.94 | 弱势形态折扣 |
+| `bubble_discount` | 0.92 | 泡沫形态折扣 |
+| `hot_low_fund_discount` | 0.95 | 热度高但资金弱的折扣 |
+| 核心门槛 | chip 8.5 / trend_dist 6.0 / mat 4.5 / fund 8.0 / momentum 6.5 / golden 8.0 / healthy 2.4 / slope 4.2 | 触发各乘数所需的最小分项 |
+| 高热门槛 | fund_hot 11.0 / chip_hot 6.0 / trend_health 2.0 | 高热分支门槛 |
+| 加成门槛 | industry_bonus 8.0 / rank_bonus 2.0 | 行业与排名加成门槛 |
+
+### 6.5 周线共振（`strategies.p1.weekly`）
+
+| 项 | 参数 | 值 |
+| --- | --- | --- |
+| 启用 | `enabled` | true |
+| 趋势分 | standard_full / initial_full / ma20_above_shake / danger_flat / below_ma60 / short_align | +6 / +4 / +2 / 0 / -2 / -4；聚合权重 0.6 |
+| 量能分 | warm_up_full / warm_down / flat / surge_up_tired / shrink_up / surge_down | +4 / +2 / +1 / +1 / -2 / -4；聚合权重 0.5 |
+| 组合 Bonus | pullback_volume_shrink / three_week_surge | +1.0 / -1.0 |
+| 共振放大 | trend_min 4.5 且 volume_min 2.5 → `multiplier` | ×1.05 |
+| 安全 | `min_history_weeks` | 30（不足 30 周不加周线分） |
+
+### 6.6 个股行为惩罚（`stock_behavior_penalty`）
+
+| 参数 | 值 |
+| --- | --- |
+| lookback_days | 20 日 |
+| 长上影命中下限 / 盘中砸盘命中下限 | ≥3 次 / ≥3 次 |
+| 惩罚档 | 满罚 8.0 / 轻罚 1.5 / 中罚 3.0 / 重罚 6.0 |
+
+### 6.7 防一日游守卫（`one_day_trip_guard`）
+
+| 规则 | 参数 | 处置 |
+| --- | --- | --- |
+| 拉高回落 | 涨幅 ≥5% 且收盘位置 ≤0.32 且自高点回落 ≥3% | **直接否决** |
+| 放量闷杀 | 量比 ≥2.5 且跌幅 ≤-3% | **直接否决** |
+| 高位长上影 | 上影占比 ≥0.5 且 3 日累计涨幅 ≥15% | 扣 4 分（不否决） |
+| 跌深单日暴涨未站上 MA20 | 5 日跌幅 ≤-8% 且单日涨幅 ≥7% | 扣 3 分 |
+| 5 日过热收盘偏弱 | 5 日涨幅 ≥30% 且收盘位置 ≤0.45 | 扣 3 分 |
+
+### 6.8 千亿蓝筹加分（`large_cap_bonus`）
+
+| 参数 | 值 |
+| --- | --- |
+| 触发市值 | 流通 ≥1000 亿 |
+| 基础 / 趋势 / 资金流入 / 温和放量 | +1.5 / +1.5 / +1.0（流入 ≥3 日）/ +1.0（量比 1.1~3.0 且涨幅 1~7%） |
+| 上限 | `max_bonus: 5.0`；`turnover_relax_factor: 0.75`（大票换手门槛放宽系数） |
+
+---
+
+## 第七章 P2 竞价突袭（09:26）
+
+### 7.1 定位
+
+- **时点**：09:26（早盘合并简报 09:18 之后）；错过整分自动补跑。
+- **票源**：P1 主池 ∪ 昨日 P5 名单。
+- **输入**：截至 T-1 的日线 + 当日竞价快照（open、pre_close、vol_ratio、amount、net_main_amount、cyq_concentration、`price_930`/`price_940` 锚点、`_pre_limit_up` 涨停语境）。
+- **输出**：竞价正式信号（爆量分/抢筹分/筹码分 → burst_score）+ 推送 + signal_log 落库 + 模拟盘「昨日 P5 待执行队列按竞价价成交」。
+
+### 7.2 全局否决与前闸（`strategies.p2` 全局段）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `circ_mv_min_wan` | 1200000（120 亿） | 流通市值下限（硬） |
+| `circ_mv_prefer_wan` | 5000000（500 亿） | 大票优先阈值（资金门槛分档用） |
+| `open_bias20_max_pct` | 6.0 | 竞价价相对 MA20 乖离上限（%） |
+| `auction_pct_chg_max` | 4.5 | 竞价涨幅上限（%） |
+| `prev_turnover_min_pct` | 3.5 | 昨日换手率下限（%） |
+
+一票否决（全局）：K 线为空/价格无效（一层硬否决）；`vr < 0.4` 或 `open_pct < -6%` 直接放弃；A 股特色统一评分的 `is_p2_p5_veto` 高风险项；`p2_core_screener_pass` 与四战法均未命中 → 不出信号。
+
+### 7.3 四大战法（`p2_auction_screener.py`，物理胸甲四策略版）
+
+| 编号 | 名称 | 核心条件（概述） |
+| --- | --- | --- |
+| P2-S1 | 主升浪确认 | 昨日放量涨停（涨幅 5~6% 带内量比 ≥1.75）后今日竞价继续强势（高开 1~3%），量价共振接力 |
+| P2-S2 | 机构连贯发力 | 平/高开 0.5~2.5%，竞价换手 ≥1.2%，长上影 ≤2.5%，机构净买占流通 ≥6.0e-05（长线资金护航） |
+| P2-S3 | 无尽苍穹 | 筹码高度集中型高开：竞价涨幅 1~4%、量比 ≥1.5、ATR ≤8%，竞价成交额相对昨日 ≥0.05，winner 分 ≥90（主力已控盘） |
+| P2-S4 | 底仓重金点火 | 巨头温和启动：流通 ≥500 亿，主力净流入 ≥0.00018×流通市值，竞价涨幅 2~4%，强度 ≥0.0004×流通市值（大资金昨日大笔买入、今日温和高开） |
+
+**四战法参数组（`strategies.p2` 分键）**：
+
+| 参数键 | 值 | 说明 |
+| --- | --- | --- |
+| `s1_prev_pct_low / high` | 5.0 / 6.0 | S1 昨日涨幅带（涨停语境） |
+| `s1_prev_vol_ratio_min` | 1.75 | S1 昨日量比下限 |
+| `s1_auction_pct_low / high` | 1.0 / 3.0 | S1 今日竞价涨幅带 |
+| `s1_vol_ratio_min`（screener 默认 1.8） | 1.8 | S1 今日量比下限 |
+| `s1_atr_pct_max`（screener 默认 8.0） | 8.0 | S1 ATR 上限 |
+| `s2_pct_low / high` | 0.5 / 2.5 | S2 竞价涨幅带 |
+| `s2_auction_turnover_min_pct` | 1.2 | S2 竞价换手下限（%） |
+| `s2_upper_shadow_max_pct` | 2.5 | S2 竞价上影占比上限（%） |
+| `s2_inst_net_buy_ratio_of_float_mv` | 6.0e-05 | S2 机构净买 / 流通市值 下限 |
+| `s3_winner_min` | 90.0 | S3 winner 分下限 |
+| `s3_pct_low / high` | 1.0 / 4.0 | S3 竞价涨幅带 |
+| `s3_vol_ratio_min` | 1.5 | S3 量比下限 |
+| `s3_atr_pct_max` | 8.0 | S3 ATR 上限 |
+| `s3_auction_amount_vs_prev_ratio_min` | 0.05 | S3 竞价成交额/昨日全天 ≥0.05（防飞刀萎缩） |
+| `s3_auction_turnover_min_pct` | 1.2 | S3 竞价换手下限 |
+| `s3_inst_net_buy_ratio_of_float_mv` | 6.0e-05 | S3 机构净买下限 |
+| `s3_upper_shadow_max_pct` | 2.5 | S3 上影上限 |
+| `s4_circ_mv_min_wan` | 5000000（500 亿） | S4 流通市值下限（巨头） |
+| `s4_net_main_ratio_of_float_mv` | 0.00018 | S4 主力净流入/流通市值 下限 |
+| `s4_pct_low / high` | 2.0 / 4.0 | S4 竞价涨幅带 |
+| `s4_strth_ratio_of_circ_mv_wan` | 0.0004 | S4 强度/流通市值 下限 |
+
+### 7.4 打分合成（burst_score 百分制）
+
+| 维度 | 权重 | 映射规则 |
+| --- | --- | --- |
+| 爆量分（量比） | 30% | vr 区间 [0, 0.8, 1.2, 2.0, 4.0, 8.0] → [0, 20, 50, 80, 95, 100] |
+| 抢筹分（主力净流入/流通） | 30% | 万分比区间 [0, 1, 2.5, 5, 8, 15] → [0, 30, 60, 85, 100, 100] |
+| 筹码分（集中度） | 20% | cyq [5,10,15,20,25,30] → [100,100,70,40,20,0]（越低越好） |
+| 基础项 | +10 | `raw = 爆量×0.3 + 抢筹×0.3 + 筹码×0.2 + 10`，封顶 100 |
+| 排序权重加成 | 加成 | `sort_weight_bonus > 1` 时 `+ (bonus-1)×25` |
+| T+1 记忆分 | ± | 同类信号昨日溢价/折价注入（样本 ≥`t1_memory_min_samples` 才生效） |
+
+### 7.5 惩罚与奖励细则（penalty 加减分）
+
+| 情形 | 处置 |
+| --- | --- |
+| 连板 ≥3 且高开 >5% | +30 罚（易炸板） |
+| 连板 ≥2 且高开 >6% | +20 罚 |
+| 昨涨停 → 今高开 >5% 且量比 ≥3 | **-15（奖励，连板预期）** |
+| 昨涨停 → 今高开 >3% 且量比 ≥2 | -8（奖励，强势） |
+| 昨涨停 → 今低开 0~-2% | +10（T+1 收割风险） |
+| 昨涨停 → 今低开 <-2% | +25（危险） |
+| 次新股（上市 <10 日 / <20 日） | +25 / +15 |
+| 对倒嫌疑（主力大流入而高开 >4%） | +20 |
+| 异常高开（主力净流出而高开 >1.5%） | +15 |
+| 量比不足（vr <1.0，插值罚 40→0） | +0~40 |
+| 低开（open_pct < -1，插值罚 50→0） | +0~50 |
+| 竞价乖离 MA20 >10% | +15 |
+| VWAP 下方深处（gap < -`vwap_death_hard_pct`） | +`vwap_death_penalty`（硬罚） |
+| 开盘确认（9:30~9:45 窗口 + 锚点/VWAP 确认） | 命中 -`open_confirm_bonus_hit`；未命中 +`open_confirm_penalty_miss` |
+| 板块冷（board_beta ≤ cold_max） | +12 / 再 +6 |
+| 板块热（board_beta ≥ core_min / hot_min） | 罚 ×0.90 / ×0.95 |
+| regime 主升/趋势 | 罚 ×`regime_strict_boost`；退潮/主跌 ×`regime_relaxed_boost` |
+| T+1 记忆为负 | 罚追加（封顶 `t1_memory_penalty_max`） |
+
+（`vwap_death_*`、`open_confirm_*`、`regime_*_boost`、`board_beta_*`、`t1_memory_*` 见 `p2_auction_screener.P2ScreenerConfig`。）
+
+### 7.6 输出字段（小白友好解释）
+
+每条 P2 信号附：`why_selected`（为什么入选：龙头连板 n 板+封单 x 亿 / 主升浪确认 / 机构连贯发力 / 无尽苍穹 / 底仓重金点火）、`risk_note`（风险提示：高开过大/连板炸板/次新波动/资金流出/量比异常）、`suggestion` 与 `buy_hint`（分档操作建议，如「平高开+竞价确认，可分批介入 15%-20%」「高开过大 (>5%) 建议放弃或 ≤5% 极轻仓」「主线龙头最强组合 20%-25%」）、入场质量/盈亏比/EV 评级（达不到 2:1 且质量 <50 分打「入场质量低」标签）。
+
+### 7.7 昨日的 P5 待执行队列（V36 新增）
+
+P5（昨日 20:05）的正式名单不直接按昨日收盘买入，而是**入待执行队列**；次日 09:26 P2 扫描时刻，按**竞价价**近似成交（模拟盘），确保「P5 的次日验证」在模拟盘账本可复现。日志特征：`[模拟盘][p5] 入队=N`（昨日晚间）与 `[模拟盘][p5→次日] 待执行=… 成交=…`（次日 09:26 后）。
+
+---
+
+## 第八章 P3 盘中信号（每 150 秒一拍）
+
+### 8.1 定位与节奏
+
+- **时点**：交易时段 09:15–11:30 / 13:00–15:00，**每 150 秒一拍**（14:31 起降频让路 P4）；异步队列 10 秒轮询。
+- **票源**：P1 主池 ∪ 昨日 P5 观察名单（`p34_union`，名单票被底仓门槛剔除仍可进扫描面）。
+- **输出**：盘中正式信号 → 推送 + signal_log + 模拟盘实时买入（信号现价 +0.1% 滑点）。
+
+### 8.2 池级硬闸（`strategies.p3` 全局段）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `pct_hard_cap_pct` | 5.0 | 当日涨幅硬上限（超 5% 一票否决，不追高） |
+| `pct_hard_floor_pct` | -1.5 | 当日跌幅硬下限（已翻绿 ≤-1.5% 一票否决） |
+| `circ_mv_min_wan` | 1200000（120 亿） | 流通市值下限 |
+| `bias_20_max_pct` | 6.5 | 乖离 MA20 上限（%） |
+| `winner_institution_floor` | 82.0 | 机构型 winner 底线 |
+| `breakout_yang_vol_ratio_min` | 1.05 | 突破阳线量/MA5 下限 |
+| `breakout_vwap_eps` | 0.004 | 突破确认 VWAP 容差（0.4%） |
+| `giant_min_vol_ratio` | 1.2 | 巨头型最低量比 |
+| `fatal_penalty_threshold` | 80.0 | 致命扣分阈值（分数 ≥80 的部分转硬扣） |
+| `vwap_fatal_below_ratio` | 0.99 | 现价 < VWAP×0.99 → VWAP 诱多致命项 |
+| `vwap_chase_gap_pct` | 1.4 | 追高判定：现价高于 VWAP 1.4% 以上 |
+| `high_retreat_gap_pct` | 1.8 | 自高点回落 ≥1.8% → 回落风险项 |
+
+### 8.3 十三原子战法注册表（V35/V36 重排，`p3_intraday_screener.py`）
+
+| 编号 | 名称 | 档位 | 核心条件（概述） |
+| --- | --- | --- | --- |
+| P3-01 | ★右侧起爆 | 主档 | 涨幅带 2~5% + 量能 ≥MA5×1.5 + winner ≥85 + 突破确认 |
+| P3-02 | ★均线回踩低吸 | 主档 | 回踩 MA20（≤1.015×MA20）+ 涨幅 ≤3% + winner ≥80 + 换手/PE 合理性 |
+| P3-03 | ★单峰跃迁 | 主档 | 平台突破 + 涨幅 2~5% + 量比 ≥1.5 + winner ≥90 + RSI ≤80 不追极热 |
+| P3-04 | ★巨头连贯发力 | 主档 | 流通 ≥300 亿 + 主力净占比 ≥0.00035 + 机构净买 ≥6e-05 |
+| P3-05 | ★平台/二次确认 | 主档 | 二次攻击平台 + 量比 ≥1.65 + cost50 ≤1.05× + ATR ≤6 |
+| P3-06 | ★资金逆势托底 | 主档 | 大盘逆风时资金托底 + 涨幅 2~5% + winner ≥80 + bias ≤10 |
+| P3-07 | ★倍量启动延续 | 主档 | 倍量启动次日延续 + 涨幅 2~3% + 主力净占比 ≥0.00025 + 开盘不破昨收 0.99× |
+| P3-08 | ★质量趋势底仓 | 主档 | 量 ≥VMA5×1.85 + 涨幅 0.8~5% + 量比 ≥1.5 + winner ≥78 + MA20 斜率 ≥0.15 + 实体阳线 ≥0.998 |
+| P3-09 | ★缩量分歧低吸 | 主档 | 缩量分歧回踩（量萎缩 + 承接不破关键位） |
+| P3-10 | ★均线粘合突破 | B1 辅助 | 均线粘合后首次放量突破（用 rt 现价判定，辅助子策略加分） |
+| P3-11 | ★RSI超跌反转 | **观察档（obs）** | RSI14 <30 超卖 + 涨幅 -1.5~2% + 量比 ≤1.2 + 收盘离低点 ≥1% + bias20 ≥-12 |
+| P3-12 | ★单阳不破 | **观察档（obs）** | 单根阳线不破低点整理（V36 新增） |
+| P3-13 | ★碎步突破 | **观察档（obs）** | 小阳线碎步推升后突破（V36 新增） |
+
+> 观察档（obs）信号只进观察池，不推送正式信号、不进模拟盘。
+
+**P3 战法参数组（`strategies.p3` s1~s8、s18）**：
+
+| 参数键 | 值 | 用途 |
+| --- | --- | --- |
+| `s1_pct_low/high` / `s1_vol_ma5_mult` / `s1_winner_min` | 2~5 / 1.5 / 85 | P3-01 右侧起爆 |
+| `s2_pct_high` / `s2_ma20_touch_ratio` / `s2_winner_min` / `s2_turnover_fly_max` / `s2_pb_fly_max` | 3.0 / 1.015 / 80 / 20 / 10 | P3-02 均线回踩低吸 |
+| `s3_winner_min` / `s3_pct_low/high` / `s3_vol_ratio_min` / `s3_rsi_fly` | 90 / 2~5 / 1.5 / 80 | P3-03 单峰跃迁 |
+| `s4_circ_mv_min_wan` / `s4_net_main_ratio_of_float_mv` / `s4_inst_net_buy_ratio_of_float_mv` | 3000000（300 亿）/ 0.00035 / 6.0e-05 | P3-04 巨头连贯发力 |
+| `s5_vol_ratio_min` / `s5_cost50_mult` / `s5_atr_fly_max` | 1.65 / 1.05 / 6.0 | P3-05 平台/二次确认 |
+| `s6_pct_low/high` / `s6_winner_min` / `s6_bias_fly` | 2~5 / 80 / 10 | P3-06 资金逆势托底 |
+| `s7_pct_low/high` / `s7_net_main_ratio_of_float_mv` / `s7_pre_close_low_mult` / `s7_vol_ratio_low/high` / `s7_turnover_fly` | 2~3 / 0.00025 / 0.99 / 1.2~2.5 / 20 | P3-07 倍量启动延续 |
+| `s8_vol_vs_vma5_mult` / `s8_pct_low/high` / `s8_vr_min` / `s8_winner_min` / `s8_ma20_slope_min` / `s8_yang_body_min` | 1.85 / 0.8~5 / 1.5 / 78 / 0.15 / 0.998 | P3-08 质量趋势底仓 |
+| `s18_rsi_window` / `s18_rsi_oversold` / `s18_pct_low/high` / `s18_vr_max` / `s18_close_off_low_pct` / `s18_bias20_min` | 14 / 30.0 / -1.5~2.0 / 1.2 / 1.0 / -12.0 | P3-11 RSI 超跌反转（观察档） |
+
+### 8.4 质量闸与热门板块加减分
+
+| 项 | 参数 | 值 |
+| --- | --- | --- |
+| 战法池质量闸 | `quality_gate_enabled` | true |
+| 辅助命中数下限 | `quality_aux_min_hits` | 2 |
+| 主线辅分门槛 | `quality_aux_mainline_min` | 1.5 |
+| VWAP 强制 | `quality_aux_require_vwap` | true |
+| 热门板块得分档 | `hot_sector_score_high/mid/low` | 4.0 / 3.0 / 1.5 |
+| 热门板块加成 | `hot_sector_bonus_high/mid/low` | +10 / +7 / +4 |
+| 弱势板块 | `hot_sector_weak_score/penalty` | -2.0 分档 → 罚 -8 |
+
+**战略行业倾斜**（`strategic_industries`，共 10 个：电子、计算机、通信、国防军工、电力设备、汽车整车、医药生物、机械设备、基础化工、有色金属）：
+
+- `strategic_bias_loosen_pct: 2.5`（战略行业乖离上限放宽 +2.5%）
+- `strategic_trend_loosen: true`（趋势门槛放宽档）
+
+**拥挤度分档**（`crowding_ordinary_vr / crowding_strong_vr / crowding_leader_vr` = 2.5 / 3.5 / 4.2）：按板块强度分档的「拥挤量比阈值」，越强的板块容忍越高量比。
+
+### 8.5 SOP V11 大盘熔断（`sop_v11`）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `circuit_breaker.enabled` | true | 启用 |
+| `active_after_hhmm` | '14:30' | 14:30 后生效 |
+| `index_thresholds_pct` | 000300.SH: -2.0% / 399006.SZ: -2.5% | 沪深300/创业板指跌破阈值触发 |
+| `enforce_block_p4` | false | 是否直接阻断 P4（默认只降级不阻断） |
+| `observation_pool_relax` | vr_shrink_gate 0.95 / large_cap_yi_min 500 / turnover_floor_pct 0.52 | 观察池放宽口径 |
+
+---
+
+## 第九章 P4 盘尾信号（14:31~14:51）
+
+### 9.1 定位与节奏
+
+- **时点**：**固定五拍** 14:31 / 14:36 / 14:41 / 14:46 / 14:51（P4 每拍等锁 900 秒；14:31 起 P3 降频让路；重仓核心窗 14:40~14:55）。
+- **票源**：同 P3（P1 主池 ∪ 昨日 P5 名单）。
+- **数据**：分时快照（`tail_snapshot_max_age_min: 45` 分钟内的快照才算新鲜）+ 实时现价。
+- **输出**：尾盘正式信号 + 仓位建议 + 模拟盘买入。
+
+### 9.2 尾盘时段闸（分钟数，自 0:00 起）
+
+| 参数 | 值 | 时钟 | 含义 |
+| --- | --- | --- | --- |
+| `tail_market_open_min` | 570 | 09:30 | 开盘 |
+| `tail_morning_close_min` | 690 | 11:30 | 上午收市 |
+| `tail_afternoon_open_min` | 780 | 13:00 | 下午开盘 |
+| `tail_observe_start_min` | 870 | 14:30 | 观察窗启动 |
+| `tail_golden_start_min` | 875 | 14:35 | 黄金窗口启动（可出信号） |
+| `tail_late_start_min` | 885 | 14:45 | 尾段（策略收紧） |
+| `tail_freeze_start_min` | 895 | 14:55 | 冻结窗（不出新信号） |
+| `tail_market_close_min` | 900 | 15:00 | 收市 |
+
+### 9.3 全局否决（`strategies.p4` 全局段）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `circ_mv_min_wan` | 1200000（120 亿） | 流通市值下限 |
+| `winner_floor` | 82.0 | winner 底线 |
+| `global_fund_reflow_pct_max` | 1.2 | 尾盘主力净流出恢复上限（%） |
+| `global_upper_shadow_ratio_max` | 0.02 | 上影占比上限 |
+| `global_upper_turnover_f_min` | 12.0 | 高换手（>12%）需上影/资金确认 |
+| `ma60_downtrend_rel` | 0.98 | MA60 下行否决相对位（收盘 <0.98×MA60 拒） |
+| `fatal_penalty_threshold` | 80.0 | 致命扣分阈值 |
+
+### 9.4 十战法注册表（`p4_tail_screener.py`）
+
+| 编号 | 名称 | 核心条件（概述） |
+| --- | --- | --- |
+| P4-01 | ★光头阳线抢筹 | 收盘贴近最高（≥0.992×high）+ 涨幅 3~5.5% + 量比 ≥1.5 + winner ≥86 + MA20 斜率 ≥0.5 |
+| P4-02 | ★筹码锁死创新高 | winner ≥92 + 真实换手 1~9%（锁筹冲新高） |
+| P4-03 | ★均线缩量低吸 | 缩量（≤0.8×VMA5）+ 回踩均线（≤1.01×）+ 涨幅 -1~2% + winner 上限检查 |
+| P4-04 | ★强势洗盘承接 | 主力净占比 ≥0.00042 + 机构净买 ≥8e-05 + 涨幅 0.5~2.8%（洗盘再承接） |
+| P4-05 | ★动能突破共振 | MACD 柱扩张 ≥1.07× + winner ≥80 + 换手 ≥0.6% |
+| P4-06 | ★底仓趋势延续 | P1 基因强（底仓） + 趋势延续确认 |
+| P4-07 | ★连板缩量整理 | 主力净占 ≥0.00028 + MA5 承接（≤1.005×）+ 涨幅 1~4% + 量比 ≥1.5 + 换手 ≤12% |
+| P4-08 | ★双均线金叉确认 | MA5/MA20 金叉窗口 ≤2 日 + 涨幅 1~4.5% + 量比 ≥1.1 + winner ≥78 + **MACD 必须为正** |
+| P4-09 | ★两点半加速 | 14:30 后加速启动（时段 + 量价斜率） |
+| P4-10 | ★水位突破确认 | MA20 水位突破（近 6 根内触碰 ≤1.018×MA20）+ 涨幅 1.5~5% + 量比 ≥1.1 + winner ≥80 + 斜率 ≥0.12 |
+
+**P4 战法参数组（`strategies.p4` s1~s13）**——重要说明：sN 键与战法编号的对应关系按当前代码注册表（V35/V36 曾重整编号，历史复盘请以日志里的编号为准）；下表按语义分组给出：
+
+| 参数键 | 值 | 语义 |
+| --- | --- | --- |
+| `s1_close_to_high_min` / `s1_pct_low/high` / `s1_vol_ratio_min` / `s1_winner_min` / `s1_ma20_slope_min` | 0.992 / 3.0~5.5 / 1.5 / 86 / 0.5 | 光头阳线组（P4-01） |
+| `s2_winner_min` / `s2_turnover_f_low/high` | 92.0 / 1.0~9.0 | 筹码锁死组（P4-02） |
+| `s3_net_main_ratio_of_float_mv` / `s3_inst_net_buy_ratio_of_float_mv` / `s3_pct_low/high` | 0.00042 / 8.0e-05 / 0.5~2.8 | 洗盘承接组（P4-04） |
+| `s4_vol_shrink_ratio` / `s4_pct_low/high` / `s4_touch_ma_eps` / `s4_winner_fly_lt` | 0.8 / -1.0~2.0 / 1.01 / 80.0 | 均线缩量低吸组（P4-03） |
+| `s5_pe_max` / `s5_turnover_f_max_lt` / `s5_pct_low/high` | 20.0 / 3.8 / -1.0~1.5 | 低估值低吸组 |
+| `s6_pct_low/high` / `s6_mhist_expand_min_ratio` / `s6_winner_min` / `s6_turnover_f_min` | 1.0~3.0 / 1.07 / 80 / 0.6 | 动能突破组（P4-05） |
+| `s7_net_main_ratio_of_float_mv` / `s7_ma5_touch_eps` / `s7_pct_low/high` / `s7_vol_ratio_min` / `s7_turnover_f_fly_gt` | 0.00028 / 1.005 / 1.0~4.0 / 1.5 / 12.0 | 连板整理组（P4-07） |
+| `s8_atr_pct_fly_gt` / `s8_bias_fly_gt` / `s8_net_main_ratio_of_float_mv` / `s8_min_vol_vs_vma5` | 6.0 / 12.0 / 0.00024 / 0.45 | 过热防火墙组 |
+| `s9_touch_lookback_bars` / `s9_touch_ma20_max_mult` / `s9_pct_low/high` / `s9_vr_min` / `s9_winner_min` / `s9_ma20_slope_min` / `s9_vol_confirm_vr_extra` / `s9_enabled` | 6 / 1.018 / 1.5~5 / 1.1 / 80 / 0.12 / 0.08 / true | 水位突破组（P4-10） |
+| `s10_ma5_touch_eps` / `s10_shrink_vs_vma5_max` / `s10_pullback_lookback` / `s10_pct_low/high` / `s10_vr_min` / `s10_winner_min` / `s10_ma20_slope_min` | 1.014 / 0.88 / 5 / 1.5~5.5 / 0.95 / 80 / 0.08 | 缩量回踩组 |
+| `s13_cross_window_days` / `s13_pct_low/high` / `s13_vr_min` / `s13_winner_min` / `s13_require_macd_positive` | 2 / 1.0~4.5 / 1.1 / 78 / true | 双均线金叉组（P4-08） |
+
+### 9.5 尾盘致命扣分帽与 Edge Bonus
+
+| 项 | 参数 | 值 |
+| --- | --- | --- |
+| 陷阱类扣分帽 | `tail_penalty_cap_trap` | 35.0 |
+| 资金类扣分帽 | `tail_penalty_cap_flow` | 100.0 |
+| 板性类扣分帽 | `tail_penalty_cap_board` | 20.0 |
+| 流动性扣分帽 | `tail_penalty_cap_liquidity` | 30.0 |
+| 拉伸扣分帽 | `tail_penalty_cap_stretch` | 25.0 |
+| 边缘加分上限 | `tail_edge_bonus_max` | 10.0 |
+| 收盘强势位置（强/中） | `tail_edge_close_pos_strong/mid` | 0.9 / 0.75 |
+| 收盘位置基准加分 | `tail_edge_close_pos_bonus` | 0.0（仅打标） |
+| VWAP 站稳容差 | `tail_edge_vwap_hold_eps` | 0.001 |
+| 边缘加分总上限 | `tail_edge_total_bonus_max` | 20.0 |
+
+### 9.6 仓位阶梯（P4）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `p4_base_position_ratio` | 0.1 | 基准仓位 10% |
+| `p4_max_position_ratio` | 0.2 | 单票上限 20% |
+| `p4_min_position_ratio` | 0.04 | 单票下限 4% |
+| `p4_score_scale_floor / ceiling` | 45 / 85 | 分数→仓位线性刻度（≤45 分系数 0.30，≥85 分 1.00） |
+| `p4_min_score_for_entry` | 50.0 | 进仓最低分 |
+
+---
+
+## 第十章 P5 盘后真龙（20:05）
+
+### 10.1 定位
+
+- **时点**：20:05（依赖当日同步 + P1 落盘）；09:35 早盘验证快照（验证昨日名单次日表现）。
+- **票源**：全市场（≥120 亿流通），盘后信息最全。
+- **输出**：盘后正式名单 → 推送 + signal_log 落库 + **模拟盘待执行队列**（次日 09:26 竞价价成交）。
+
+### 10.2 池级全局参数（`strategies.p5`）
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `winner_floor` / `winner_floor_penalty` | 80.0 / 5.0 | winner 底线与不足罚分 |
+| `global_bias_high / low` | 12.0 / -15.0 | 乖离 MA20 上下限（%） |
+| `enable_ma_compensation` / `enable_vwap_penalty` | true / true | MA 乖离补偿与 VWAP 惩罚开关 |
+| `p5_burst_floor / ceil` | 0.0 / 100.0 | burst 刻度（V34 起为诚实刻度；改 55 可恢复旧地板行为） |
+| `p5_base/max/min_position_ratio` | 0.10 / 0.20 / 0.04 | 仓位阶梯 |
+| `p5_score_scale_floor / ceiling` | 45 / 85 | 分数→仓位刻度 |
+| 盈利质量阈值 | `fin_score_qoq_yoy_bonus_threshold` 25.0 / `roe_strong` 12.0 / `gross_margin_strong` 25.0 / `peg_attractive` 0.6 / `qoq_yoy_penalty_threshold` -30.0 | 财务质量打分 |
+
+### 10.3 MA 过热补偿与 VWAP 惩罚
+
+| 规则 | 参数 | 值 |
+| --- | --- | --- |
+| MA 过热判定 | `ma_bias_overheat_pct` | 16.0%（乖离超 16% 判过热） |
+| 大票/中票折扣 | `ma_overheat_mult_large / mid` | ×0.85 / ×0.95（按流通 ≥300 亿 / ≥120 亿） |
+| MA 斜率奖励 | `ma_slope_reward_threshold_pct` 0.8 → `mult_min/max` 1.25~1.35（插值高位 2.0%） | 斜率越陡奖励越高 |
+| VWAP 软惩罚 | `vwap_dev_soft_pct` | 1.8%（偏离 VWAP 超 1.8% 降分） |
+| VWAP 硬惩罚 | `vwap_dev_hard_pct` / `vwap_hard_mult` | 3.5% / ×0.55 |
+| 尾盘脉冲惩罚 | `vwap_tail_spike_pct / mult / minutes` | 1.2% / ×0.72 / 最后 15 分钟 |
+
+### 10.4 战略行业与放宽口径
+
+`strategic_industries` 共 16 个（在 P3/P4 十行业基础上加传媒、家用电器、食品饮料、社会服务、农林牧渔、非银金融）：
+
+| 参数 | 值 |
+| --- | --- |
+| `strategic_burst_bonus` | +2.0（战略行业爆发加分） |
+| `strategic_cross_bonus` | +4.0（战略行业交叉共振加分） |
+| `strategic_pct_loosen` / `strategic_pct_high_loose` | true / 6.5%（涨幅上限放宽到 6.5） |
+| `strategic_bias_loosen` / `strategic_bias_high_loose` | true / 14.0%（乖离上限放宽到 14） |
+| `strategic_trend_loosen` | true |
+
+### 10.5 二十七战法注册表（`p5_postmarket_screener.py`）
+
+| 编号 | 名称 | 档位 |
+| --- | --- | --- |
+| P5-01 | ★量价趋势 | 核心 |
+| P5-02 | ★量价放量 | 核心 |
+| P5-03 | ★量价确认 | 核心 |
+| P5-04 | ★资金方向 | 核心 |
+| P5-05 | ★资金质量 | 核心 |
+| P5-06 | ★资金确认 | 核心 |
+| P5-07 | ★趋势结构 | 核心 |
+| P5-08 | ★趋势质量 | 核心 |
+| P5-09 | ★趋势确认 | 核心 |
+| P5-10 | ★核心四因子共振 | 辅助 |
+| P5-11 | ★单峰密集突破 | 辅助 |
+| P5-12 | ★机构龙虎缩量回踩 | 辅助 |
+| P5-13 | ★超级中军点火 | 辅助 |
+| P5-14 | ★欧奈尔趋势模板（CANSLIM 风格） | 辅助 |
+| P5-15 | ★箱体突破 | 追涨 |
+| P5-16 | ★箱体回踩 | 低吸 |
+| P5-17 | ★均线粘合 | 观察 |
+| P5-18 | ★均线发散起点 | 追涨 |
+| P5-19 | ★均线发散确认 | 追涨 |
+| P5-20 | ★缩量分歧低吸 | 低吸 |
+| P5-21 | ★高位旗形蓄势 | 观察 |
+| P5-22 | ★双均线金叉 | 追涨 |
+| P5-23 | ★布林上轨突破 | 追涨 |
+| P5-24 | ★量价新高突破 | 追涨 |
+| P5-25 | ★MACD金叉趋势 | 追涨 |
+| P5-26 | ★首板低开候补 | 观察 |
+| P5-27 | ★龙头首阴低吸 | 观察 |
+
+**P5 战法参数组（`strategies.p5` s1~s20）**（编号映射以 screener 实现为准，V35/V36 重整过编号）：
+
+| 参数键 | 值 | 语义 |
+| --- | --- | --- |
+| `s1_winner_min` / `s1_vr_min` / `s1_pct_low/high` / `s1_upper_shadow_ratio_fly_gt` | 85 / 1.6 / 4~5.5 / 0.04 | 强势追涨组 |
+| `s2_winner_min` / `s2_vol_over_vma5_mult` / `s2_cost95_to_close_ratio_fly_lt` | 80 / 1.8 / 1.05 | 放量确认组 |
+| `s3_net_main_ratio_of_float_mv` | 0.0004 | 资金强度组 |
+| `s4_winner_min` / `s4_ma20_slope_min` / `s4_vol_over_vma5_max_mult` | 88 / 1.0 / 1.5 | 趋势质量组 |
+| `s5_circ_mv_fly_lt_wan` | 500000（<50 亿剔除） | 小市值过滤 |
+| `s6_inst_sum3_ratio_of_float_mv` / `s6_pct_low/high` / `s6_vol_under_vma5_ratio` / `s6_net_main_fly_ratio_of_float_mv` | 0.00012 / -3~0 / 0.8 / 0.00035 | 缩量回踩组 |
+| `s7_pct_low/high` / `s7_pe_max` / `s7_circ_mv_min_wan` | -2~2.5 / 30.0 / 1200000 | 低吸估值组 |
+| `s8_circ_mv_min/max` / `s8_net_main_ratio_of_float_mv` / `s8_turnover_f_low/high` | 120 亿~500 亿 / 0.00028 / 3.6~14 | 中票资金组 |
+| `s10_pe_max` / `s10_ps_max` / `s10_atr_pct_max` / `s10_winner_fly_lt` | 25 / 5 / 3.5 / 60 | 价值低波组 |
+| `s12_break_min_pct` / `s12_ma20_touch_max_mult` / `s12_pct_low/high` / `s12_box_range_min/max` / `s12_winner_min` / `s12_vr_min` | 0.35 / 1.022 / -1.2~4.8 / 0.055~0.36 / 74 / 0.9 | 箱体突破组（P5-15） |
+| `s13_cohesion_max_pct` / `s13_spread_min_pct` / `s13_ma20_slope_min` / `s13_pct_low/high` / `s13_winner_min` / `s13_vr_min` | 2.85 / 2.05 / 0.45 / -0.8~6.2 / 72 / 0.95 | 均线粘合→发散组（P5-17~19） |
+| `s16_pct_low/high` / `s16_vr_min` / `s16_winner_min` | 0.5~6 / 1.0 / 74 | 外部策略移植 P5-16 |
+| `s17_pct_low/high` / `s17_vol_ratio_min` / `s17_winner_min` | 0.5~6 / 1.0 / 72 | 外部策略移植 P5-17 |
+| `s18_vol_mult` / `s18_pct_high` | 1.2 / 7.0 | 外部策略移植 P5-18 |
+| `s19_pct_low/high` / `s19_winner_min` / `s19_require_above_zero` | -1~5.5 / 70 / true | 外部策略移植 P5-19 |
+| `s20_above_low_min_pct` / `s20_from_high_max_pct` / `s20_pct_low/high` | 30 / 25 / -2~6.5 | 外部策略移植 P5-20 |
+
+> P5-16~P5-20 系「外部 15 仓库策略移植」（源自 `_ext_repos/`，参考 `docs/EXTERNAL_15REPO_STRATEGY_LIBRARY_20261116.md`），V34+ 版本加入。
+
+---
+
+## 第十一章 战法权重体系与效果榜
+
+### 11.1 战法加权注册表（`strategy_scores` / `strategy_winrate`，26 条 + 3 龙头系列）
+
+各池信号综合分 = Σ（命中战法分值 × 合成系数）；`strategy_winrate` 为实盘滚动胜率（供效果榜与加权参考）。拼音键 → 中文显示名映射见 `core/strategies/strategy_name_alias.py`。
+
+| 拼音键 | 中文名 | 权重分 | 参考胜率 |
+| --- | --- | --- | --- |
+| `longtou_ci_xin_fu_cha` | 次新复差龙头 | **150** | 86.0% |
+| `longtou_ci_xin_dan_chou` | 次新单筹龙头 | **145** | 85.0% |
+| `longtou_you_shang_ji_ji` | 佑上积极龙头 | **140** | 84.0% |
+| `L1_ri_xian_duo_tou` | 日线多头突破 | 99 | 69.0% |
+| `82_lian_ban_long_tou` | 连板龙头 | 99 | 72.0% |
+| `L2_VWAP_dong_liang` | VWAP 动量 | 97 | 66.5% |
+| `L5_jin_chou_po_hui` | 金筹破汇 | 96 | 62.5% |
+| `L3_wu_liang_po_di` | 无量破底 | 95 | 63.5% |
+| `L8_fu_ji_dan_chou` | 复基单筹 | 95 | 61.0% |
+| `84_shuo_liang_jia_su` | 缩量加速 | 95 | 65.0% |
+| `99_ri_xian_po_di` | 日线破地 | 95 | 80.0% |
+| `96_you_shang_cheng_gong` | 佑上成功 | 95 | 82.0% |
+| `95_ci_xin_chou_dai` | 次新筹代 | 94 | 78.0% |
+| `100_ci_xin_fu_cha` | 次新复差（普通） | 94 | 83.0% |
+| `101_ci_xin_dan_chou` | 次新单筹（普通） | 93 | 77.0% |
+| `94_you_shang_ji_ji` | 佑上积极（普通） | 92 | 75.0% |
+| `02_zhong_wu_fan` | 中吴反 | 89 | 62.0% |
+| `81_ce_lve_fu_cha` | 策略复差 | 88 | 66.0% |
+| `90_wu_liang_chong_guan` | 无量重关 | 88 | 65.0% |
+| `91_shu_liang_xiu_li` | 数量修历 | 86 | 63.0% |
+| `80_you_shang_po_di` | 佑上破底 | 85 | 67.0% |
+| `83_shou_yin_ci_xin` | 守音次新 | 84 | 60.0% |
+| `60_po_di_cheng_gong` | 破地成功 | 83 | 62.0% |
+| `58_maichou_di_xiao` | 买筹低效 | 78 | 63.0% |
+| `59_maichou_gao_xiao` | 买筹高效 | 78 | 61.0% |
+| `30_ce_lve_ci_xin` | 策略次新 | 75 | 59.0% |
+| `01_ci_xin_pian_ru` | 次新偏入 | 73 | 58.0% |
+| `29_ci_maichou` | 次买筹 | 72 | 57.0% |
+
+> L 系列为左侧战法，保留向后兼容；80-91 为右侧战法；99 系列为黄金战法；`longtou_` 龙头系列独立键名。新增/删除战法时同步维护 `strategy_name_alias.py` 的双向映射。
+
+### 11.2 战法效果榜（effectiveness）
+
+- **推送时点**：09:05（早盘榜）与 18:45（收盘榜：先 18:30 做信号 T+N 回填，再出榜）。
+- **T+N 回填**：每日 18:30 将历史信号按 N 日（回测口径 `backtest.hold_days: 5`）计算真实收益并回写 `signal_log`；诚实报告与战法榜都依赖这份数据。
+- **面板**：`ui/strategy_effectiveness_panel.py`（UI 内「策略效果」页）与快照表（`core/strategy_effectiveness_snapshot.py`）。
+- **影子评估工具**：`tools/shadow_report.py`、`tools/sentiment_shadow_eval.py`、`tools/replay_signal_filter.py`（过滤器回放）、`tools/strategy_correlation_matrix.py`（战法相关性矩阵，检查是否重复押注同一因子）。
+
+---
+
+## 第十二章 大盘环境（Regime）与信号过滤器
+
+### 12.1 大盘环境判定（`regime`）
+
+用于 P1 profile 选择（strict/neutral/relaxed）与 P2 惩罚乘子等。全部参数：
+
+| 参数 | 值 | 含义 |
+| --- | --- | --- |
+| `lookback_days` | 20 | 统计回看天数 |
+| `primary_window_days` | 10 | 主判定窗口 |
+| `min_sample_days` | 5 | 最小样本日数 |
+| `primary.trend_up_ratio` | 0.52 | 主升判定：上涨家数占比 ≥52% |
+| `primary.trend_down_ratio` | 0.42 | 主跌判定：上涨占比 ≤42% |
+| `secondary.climax_up_ratio / climax_avg_pct_chg` | 0.65 / 1.0 | 高潮期：上涨占比 ≥65% 且平均涨幅 ≥1.0% |
+| `secondary.freeze_up_ratio / freeze_avg_pct_chg` | 0.35 / -1.0 | 冰点期：上涨占比 ≤35% 且平均跌幅 ≤-1.0% |
+| `secondary.rebound_delta` | 0.1 | 修复反弹判定：上涨占比相对前窗抬升 ≥10pp |
+| `sql_filter.max_abs_pct_chg` | 30.0 | 统计剔除 ±30% 以上异常（防脏数据） |
+| `sql_filter.min_vol` | 0.0 | 成交量下限过滤 |
+| `sql_filter.exclude_index_ts_codes` | 000001.SH / 399001.SZ / 399006.SZ / 000300.SH | 剔除指数代码 |
+
+### 12.2 五层信号过滤器（`core/signal_filter.py`）
+
+把「看着热闹但胜率低」的杂票在出信号前挡住。五层递进、任一不通过即否决（短路），**缺数据时跳过该层而非拒绝**（宁可放票，不可清空整天信号）；过滤器抛异常时 pipeline 捕获并放行，绝不阻断选股。
+
+| 层 | 名称 | 阈值参数 | 默认值 |
+| --- | --- | --- | --- |
+| L1 | 基础分 | `L1_base_score` | 50.0 |
+| L2 | 资金真实性 | `L2_net_main_wan_min` / `L2_turnover_f_min` / `L2_turnover_f_max` | 200 万 / 0.8% / 12.0% |
+| L3 | 异常形态 | `L3_upper_shadow_max_pct` / `L3_ma20_bias_high` / `L3_consecutive_yin_max` | 4.5% / 12.0% / 2 根 |
+| L4 | 流动性 | `L4_circ_mv_yi_min` / `L4_liquidity_score_min` / `L4_mv_score_cap` / `L4_mv_score_divisor` / `L4_trn_score_cap` / `L4_trn_score_per_pct` / `L4_amt_score_cap` / `L4_amt_score_per_log10` | 50 亿 / 40 / 30 / 50 / 30 / 3.0 / 40 / 8.0 |
+| L5 | 基本面 | 随信号字段（pe/pb 合理性等） | — |
+
+**三种模式**（`signal_filter.mode`）：
+
+| 模式 | 行为 |
+| --- | --- |
+| `disabled` | 完全不做（与改造前一致） |
+| `shadow`（**当前**） | 只在信号「风险标签」上标注过滤结论 + 统计 reject 分布，**不拦任何票** |
+| `enforce` | 真正拦截（需先在 shadow 跑 3~5 个交易日确认不误杀再切换） |
+
+> 2026-11-04 回放（122 条真实信号）：拒绝率 31.1%，通过组平均净收益 -0.91% vs 拒绝组 -3.40%（差 +2.49%）→ 过滤器有区分度；阈值已按实际候选池分布标定（见 `signal_filter.thresholds` 覆盖表）。
+
+---
+
+## 第十三章 风控体系
+
+### 13.1 分层风控总览
+
+| 层 | 机制 | 当前位置 |
+| --- | --- | --- |
+| 数据闸 | 120 亿市值三保险（取数/写库/体检） | 第四章 4.2 |
+| 准入闸 | 各池硬条件（涨幅/乖离/量比/winner）+ 黄金金叉闸 + strict_mode | 第五、六~十章 |
+| 形态闸 | 防一日游守卫（P1）、VWAP 致命项（P3/P4/P5）、上影/过热防火墙 | 第六、八、九、十章 |
+| 三层风险引擎 | 一层硬否决（K 线空/价格无效）→ 二层右侧攻击确认 → 三层标签预警 | `risk_control_engine.py`；`risk_control.ui_alert_only: true` 时除硬否决外全部转「标签+降权」而非拦杀 |
+| 惩罚体系 | `penalty_rules`（cap 200 / min pass 85 / 形态乘子 0.7~0.85） | 5.4 |
+| 大盘熔断 | SOP V11（14:30 后指数阈值） | 8.5 |
+| 负面清单 | novice_guard 禁用行业 / 风险标签关键词 | 13.2 |
+| 放行门禁 | go_live_gate（真钱交易唯一刹车） | 第十四章 14.5 |
+
+### 13.2 新手保护（`novice_guard`，当前 `enabled: false`）
+
+功能代码保留，默认关闭。开启后：
+
+- **禁用行业**（38 个）：银行、全国地产、区域地产、房地产、白酒、啤酒、煤炭开采、普钢、水泥、火力发电、供气供热、水力发电、石油开采/加工、证券、保险、多元金融、期货、黄金、水运、空运、港口、路桥、铁路、公路、农业综合、饲料、渔业、林业、种植业、纺织、服饰、家用电器、摩托车、百货、超市连锁、商业贸易、传媒娱乐；
+- **风险标签关键词**（触发即拦或降权）：VWAP诱多、尾盘偷袭、尾盘脉冲、尾盘诱多、炸板、高开低走、量化砸盘、减持、解禁、ST、退市、派发、恶性派发、长上影诱多；
+- **推送最低分抬升**：p1_high_pool 60 / p2 50 / p3 50 / p4 55 / p5 70；每池最多推 5 只（`max_push_per_pool: 5`）；`risk_hard_veto: true` 时风险标签直接否决；
+- **回踩场景放宽**（`pullback_scene`）：MA5 回踩 -0.5~-2.5%、MA10 回踩 -1.0~-3.5%、突破量比 ≥2.0、突破涨幅 ≥4.0% 时豁免部分闸门。
+
+### 13.3 维护模式与黑名单
+
+- **维护模式**（`master_control.json` 的 `maintenance_mode`）：开启后 daemon 的定时任务、扫描、推送、模拟盘全部跳过（体检/看门狗也静默）。用于换机、改库、长假停机。
+- **扫描黑名单 / 解禁黑名单**：默认 P1 不启用（`respect_scan_blacklist_for_p1: false`、`use_tushare_unlock_blacklist_for_p1: false`），名单数据仍在库内供 UI 展示。
+
+---
+
+## 第十四章 模拟盘与实盘放行门禁
+
+### 14.1 一句话
+
+把 **P3 盘中 / P4 尾盘的正式信号**按信号现价自动买入，**P5 盘后名单**入待执行队列（次日 09:26 竞价价成交）；每 30 秒盯一次现价，按固定规则全部清仓；跑满 100 个交易日，用战法排行榜 + 诚实报告回答「哪条战法真的准、能不能上真钱」。
+
+### 14.2 买卖规则（现行口径，`config.yaml → paper_trading`）
+
+| 项目 | 取值 | 说明 |
+| --- | --- | --- |
+| 买入来源 | P3 / P4 正式信号 + P5 次日队列 | P1/P2 当日不参与 |
+| 排除对象 | 观察池、执行层级 C、建议仓位 0%、现价 ≤0、非法 pool | 与五池扫描过滤口径一致 |
+| 买入价 | 信号现价 + 0.1% 滑点上浮 | 模拟盘报价偏离上一现价 >20%（`quote_stale_deviation_pct`）视为无效报价不动 |
+| 单票仓位 | **固定 5 万/只**（`position_mode: fixed_amount`，整手 100 股） | 与总资产脱钩，20 只总敞口恰 100%，横向可比 |
+| 最大持仓 | `max_positions: 20` | 超出记 MAX_POSITIONS 跳过 |
+| 止损 | 现价 ≤ 买入价×0.97 → 100% 清仓（`stop_loss_pct: -3.0`） | 看**买入价** |
+| 止盈 | 现价 ≥ 买入价×1.06 → 100% 清仓（`take_profit_pct: 6.0`） | 看**买入价**（2026-11-17 由 +8% 调整） |
+| 当日跌幅离场 | 现价 ≤ 昨收×0.97 → 100% 清仓（`day_drop_exit_pct: -3.0`） | 看**昨收**；浮盈也卖 |
+| 当日涨幅离场 | 现价 ≥ 昨收×1.06 → 100% 清仓（`day_rise_exit_pct: 6.0`） | 看**昨收**；止盈性质（2026-11-17 新增） |
+| 最长持有 | `max_hold_days: 10` 个交易日 → 收盘价强平 | 按交易日历计数，与回测共用同一配置 |
+| 优先级 | 止损 > 当日跌幅 > 止盈 > 当日涨幅 > 到期 | 同一 tick 多条件命中时按风险优先 |
+| T+1 | `enforce_t_plus_1: true` | 当日买入当日不可卖 |
+| 不卖情形 | 停牌（volume=0）、跌停封板、报价无效 | 记跳过流水，下一拍再试 |
+| 监控间隔 | `monitor_interval_sec: 30`（交易时段 09:15–11:30 / 13:00–15:00） | 独立监控线程，不随主循环阻塞 |
+| 实验周期 | `cohort_days: 100` | 满 100 日停新开仓，存量持仓正常退出 |
+| 通知 | `notify_buys: true` / `notify_attribution: true` | 买入实时推 + 收盘归因推 |
+
+### 14.3 费用口径（`paper_trading.fee`）
+
+| 费用项 | 费率 | 方向 |
+| --- | --- | --- |
+| 佣金 | 0.03%，最低 5 元/笔 | 买卖双边 |
+| 印花税 | 0.05% | 仅卖出 |
+| 过户费 | 0.001% | 买卖双边 |
+| 滑点 | 0.1% | 买入上浮 / 卖出下调 |
+
+### 14.4 数据表与归因
+
+- 四张表：`paper_account`（单例账户 cash/status/trading_day_index）、`paper_position`（未平仓）、`paper_order`（append-only，含 SKIP 流水，`client_order_id = PAPER_MAIN|代码|BUY|YYYYMMDD|序号` 唯一索引幂等）、`paper_equity_daily`（日净值）。
+- **战法排行榜**：signal_count = 已平仓 + 持仓；win_rate 仅平仓样本；pnl 全含费用；同票多战法命中则样本重叠、盈亏**不可相加**；closed_count <10 标「样本不足」。
+- **缺口回填**：daemon 停机错过 15:05 结算时，早晨（08:40）与结算前自动 `backfill_equity_gap()` 按历史收盘补写缺口净值，保证净值曲线不断链。
+
+### 14.5 诚实报告 + 实盘放行门禁（`core/go_live_gate.py`）
+
+**诚实报告**（`core/paper_trading/honest_report.py`）：修复了历史上「日期过滤错位」后，按**悲观口径**计算每笔期望（悲观口径 = 乐观口径 + 出场轮询滞后滑点 **0.5%**——30 秒采样止损本就比阈值价差，这笔滑点必须计入，否则数字是假的）。2026-11-13 首份诚实报告：167 笔 / 胜率 18.0% / 期望 -2.01%/笔 / 盈利因子 0.31（悲观口径 -2.43%/笔 / 0.26）。
+
+**放行门禁**（allowed=true 需**全部**满足）：
+
+| # | 条件 | 阈值 |
+| --- | --- | --- |
+| 1 | 已平仓样本量 | ≥ 60 笔（`MIN_TRADES`） |
+| 2 | 独立样本（不同信号日） | ≥ 20 个交易日（`MIN_INDEPENDENT_DAYS`）——167 笔落在 15 天里本质是「1 个样本」 |
+| 3 | 悲观口径期望 | > 0 |
+| 4 | 悲观口径盈利因子 | ≥ 1.2（`MIN_PROFIT_FACTOR`） |
+| 5 | 期望 95% 置信下限（z=1.645） | > 0 |
+| 6 | 无「样本充足且期望显著为负」的未清理红牌 | — |
+
+- **红牌规则**：单战法 样本 ≥20 笔（`RED_CARD_MIN_TRADES`）且期望 ≤ -1.0%/笔（`RED_CARD_MAX_EXPECTANCY`）→ 停用并标注；
+- **落盘**：`data/runtime/state/go_live_gate.json`（UI 可直接读）；结论翻转时推企微；结论有效期 3 天（`is_live_allowed`）；
+- **断言 API**：任何「要动真钱」的执行器必须调用 `assert_live_allowed()`，不通过直接抛 `PermissionError`（故意做成异常——「忘了判断返回值」是下单路径上最危险的 bug）；
+- 评估异常 / 报告不可用 → **fail-closed**（一律按不放行处理）。
+
+### 14.6 开关与运维
+
+```yaml
+paper_trading:
+  enabled: true     # 改 false 并重启 daemon 即停止自动买卖
+```
+
+- 与主库同库，遵守单写者约束；所有 daemon 挂钩点 try/except 全吞，模拟盘异常不会打断扫描与推送。
+- 重置实验：`python tools\reset_paper_experiment.py`（清空账户与流水，重新 100 日）。
+- 回归测试：`python tools\_test_paper_trading.py`（隔离临时 DuckDB，17+ 项断言，不碰主库）。
+
+---
+
+## 第十五章 守护进程与每日调度
+
+### 15.1 全日调度表（北京时间）
+
+| 时点 | 任务 | 说明 |
+| --- | --- | --- |
+| 07:00 | 每日系统体检摘要 | 汇总体检结论推送 |
+| 08:00 | 每日 DB 体检落盘 | 为早盘编排提供数据基础 |
+| 08:40 | 模拟盘初始化 | 建表 + 账户 + 净值缺口回填（09:26 前表必就位） |
+| 08:41 | 模拟盘持仓监控线程看护 | 线程存活检查 |
+| 08:50 | 早盘编排入口 | 清企微防刷缓存 → 早盘补位链（同步 / 条件性补 P1） |
+| 09:05 | 战法榜早盘推送 | — |
+| 09:18 | 早盘合并简报 | 企微一条 Markdown（独立线程，预检） |
+| 09:20（每周一） | 每周心跳 | 每周 1 条，证明系统活着 |
+| 09:26 | **P2 竞价突袭扫描** | 同时结算昨日 P5 待执行队列（竞价价成交） |
+| 09:30 / 10:30 / 13:30 / 14:30 | HiThink 盘中轮询 | 4 时点特色数据 |
+| 09:35 | P5 早盘验证快照 | 昨日名单次日表现验证 |
+| 交易时段每 150 秒 | **P3 盘中扫描** | 14:31 起降频让路 P4 |
+| 分时快照六槽 | 盘中快照 | 14:39 为 slot1440（错峰防撞车） |
+| 14:31 / 36 / 41 / 46 / 51 | **P4 盘尾五拍** | 每拍等锁 900s；重仓核心窗 14:40~14:55 |
+| 15:05 | 模拟盘收盘结算 | 写日净值 + 推进实验进度 |
+| 18:30 | 信号 T+N 回填 | 依赖它出诚实报告/战法榜 |
+| 18:45 | 战法效果榜推送 | — |
+| 19:45 | **晚间日线增量同步** | `sync_recent_days` + 补洞 + 防假成功守卫；已最新则跳过 |
+| 19:46 | 晚间 HiThink 特色同步 | — |
+| 19:55 | **P1 全量重建** | 依赖 19:45 同步成功；≥65 高分池推送 |
+| 20:05 | **P5 盘后扫描** | 依赖当日同步 + P1 落盘；名单入模拟盘待执行队列 |
+| 20:30 | 晚间安全压缩 | 看门狗静默窗 20:25~21:20 避让 |
+| 每 30 分钟 | WAL checkpoint | 防 7×24 运行后 .wal 膨胀 |
+| 03:00 | 全量 VACUUM | 守护进程内零侵入维护 |
+
+> **补跑机制**：错过整分时点会在窗口内自动补跑（日志特征：「tick 1803s 超限 600s 不在窗口 xxxx，补跑」「启动补跑」）；**非交易日自动跳过**；交易窗口（09:00~15:30）内不执行库维护类任务。
+
+### 15.2 守护资源档（`server.daemon_profile: standard`）
+
+| 项 | 值 |
+| --- | --- |
+| P3 节奏 | 每 150 秒一拍 |
+| P4 节奏 | 固定 14:31/36/41/46/51 |
+| 异步队列 | 每 10 秒轮询 `process_one_pending_scan_job` |
+| 唤醒锁 | daemon 运行期间持有（阻止空闲睡眠；屏幕可熄灭，合盖行为由电源方案决定） |
+
+### 15.3 死亡监测（deadman）
+
+- daemon 每 5 分钟写一行心跳（`data/runtime/observability/daemon_heartbeat.jsonl`）。
+- 启动时检查上次心跳：间隔 <120 分钟 → 正常重启；≥120 分钟 → `[deadman] 检测到守护进程中断` WARNING（并记录中断时长），不阻塞启动。
+- 心跳文件与 `daemon.lock` sentinel（含 pid/started_at）共同构成看门狗探活依据（第十六章）。
+
+### 15.4 停机恢复
+
+- **sentinel 自动清理**：启动时发现陈旧 `daemon.lock`（pid 不存在）自动清理（日志 `[orchestrator] 已清理陈旧 sentinel ...`）。
+- **流水线标记滞后**：停机错过晚间链后，P0-10/P0-11/P0-12 会 WARN/BLOCKED；数据层面可能已被早盘补位补齐，但**晚间标记只认晚间链**——受控方案是 `--skip-verify` 拉起 daemon，让当晚晚间链自愈（17.4 有详细规则）。
+- UI/daemon 切换后残留锁、双开风险，均被 `process_orchestrator` sentinel 检查兜住（双开会提示「已在运行（pid X），拒绝启动」）。
+
+---
+
+## 第十六章 24×7 自愈运维（看门狗 / 自启 / 停止契约）
+
+### 16.1 三层防护
+
+| 层 | 组件 | 能力 |
+| --- | --- | --- |
+| 窗口内 | `start_daemon_24x7.bat` while 循环 | python 子进程退出（非手动停止）→ 30 秒后自动重启；**窗口被关则一起死** |
+| 窗口外 | `QuantDaemon_Watchdog` 计划任务（每 10 分钟） | 心跳探活 → 企微告警 + 自动拉起（产生新控制台窗口） |
+| 重启后 | `QuantDaemon_AutoStart` 计划任务 | 交互式登录后 1 分钟自动拉起 `--unattended`（单实例锁防双开） |
+
+### 16.2 看门狗判定状态机（`tools/daemon_watchdog.py`）
+
+| 常量 | 值 | 含义 |
+| --- | --- | --- |
+| 心跳间隔 | 5 分钟 | daemon 侧写入节奏 |
+| `STALE_HEARTBEAT_MIN` | 20 | 心跳停 >20 分钟 → stale（先观察，按 dead 预案） |
+| `HUNG_HEARTBEAT_MIN` | 40 | 进程活着但心跳停 >40 分钟 → hung（卡死告警；VACUUM 可能合法阻塞 20+ 分钟，故阈值宽） |
+| `STARTUP_GRACE_MIN` | 15 | 启动宽限：刚启动 15 分钟内首拍心跳未落盘判 `starting`（不告警不拉起，防假 hung） |
+| `ALERT_COOLDOWN_MIN` | 60 | 同类告警 60 分钟冷却（防刷屏） |
+| `RESTART_COOLDOWN_MIN` | 20 | 自动拉起 20 分钟冷却（拉起失败不连弹窗口） |
+| 静默窗 | 20:25~21:20 | 避让 20:30 数据库安全压缩；`maintenance_mode` 期间同样静默 |
+
+**安全边界**：看门狗绝不打开 DuckDB（只读心跳文件 + sentinel JSON + 文件 mtime），绝不 kill 进程（`--kill-hung` 显式开启才会先杀再拉），拉起走 `start_daemon_24x7.bat`（自带 verify + UI 互斥检查），不绕过任何安全闸门。
+
+### 16.3 停止契约（Ctrl+C = 人停我停）
+
+- **Ctrl+C**：daemon 捕获取消 → 写 `data/runtime/state/user_manual_stop.json` 标记 → 看门狗与 `--unattended` 启动路径全部「人停我停」：**不告警、不拉起**；
+- **恢复**：人工双击 `start_daemon_24x7.bat`（非 unattended）自动清除标记并恢复自愈；
+- **其它死法**（进程崩溃/窗口被关/断电重启）→ 无停止标记 → 看门狗 ≤10 分钟发现、冷却允许时自动拉起；重启电脑 → 登录后 1 分钟自启任务拉起。
+
+### 16.4 管理命令
+
+```powershell
+# 安装 / 卸载两个计划任务（幂等，无需管理员）
+powershell -ExecutionPolicy Bypass -File tools\install_daemon_autostart.ps1
+powershell -ExecutionPolicy Bypass -File tools\install_daemon_autostart.ps1 -Uninstall
+
+# 只读诊断（不告警不拉起）
+python tools\daemon_watchdog.py --status
+
+# 立即执行一次完整看门狗（可能告警/拉起）
+python tools\daemon_watchdog.py
+
+# 纯逻辑自检
+python tools\daemon_watchdog.py --self-test
+```
+
+> 任务为「交互式登录」型（AtLogOn，无需管理员）：**只要机器处于登录状态即可自愈**；若重启后无人登录，任何任务都无法运行（笔记本常驻登录挂机即符合设计假设）。
+
+### 16.5 常见事故剧本
+
+| 事故 | 表现 | 处置 |
+| --- | --- | --- |
+| 晚间链被停机错过 | 次日 P0-11/P0-12 WARN→BLOCKED | `--skip-verify` 拉起，当晚链自愈（17.4） |
+| 看门狗反复拉起失败 | `daemon_watchdog.log` 连续 restart_failed | 查 `sniper.log` 末尾报错、DuckDB 锁、verify 是否 FAIL |
+| 疑似卡死 | hung 告警 | 先观察 40 分钟阈值是否误报（VACUUM 期合法），再 `--kill-hung` 手动清场 |
+| 想彻底停掉过夜 | Ctrl+C | 停止标记生效，看门狗/自启都不打扰 |
+
+---
+
+## 第十七章 健康门禁体系（启动体检 / 巡检 / 全量体检）
+
+### 17.1 三层体检
+
+| 工具 | 场景 | 口径 |
+| --- | --- | --- |
+| `verify_system.py` | daemon 启动前（bat 强制） | 15 项 P0 + 2 项 P1；0 FAIL 才放行；WARN 汇总为 READY-WARN |
+| `tools/system_health.py` | 运行中随时巡检 | OK/WARN/FAIL 速览；daemon 运行时读库项降级 WARN |
+| `full_health_check.bat` | 停机窗口全量体检 | 目标 0 FAIL（daemon 必须先停） |
+
+### 17.2 verify_system.py 检查项明细
+
+| 编号 | 检查项 | 判定要点 |
+| --- | --- | --- |
+| P0-1 | Python 版本 | ≥3.10（实测 3.11.9） |
+| P0-2 | 关键依赖包 | streamlit ≥1.28 / pandas ≥2.0 / numpy ≥1.24 / duckdb ≥0.9 / yaml ≥6 / tushare ≥1.2.89 / schedule / requests ≥2.28 / aiohttp ≥3.9 |
+| P0-3 | APP_VERSION | V32.0 |
+| P0-4 | config.yaml | 解析成功；Tushare token 已配置；**P1 选股闸 ≥120 亿**；strategy_scores 28 条；novice_guard 禁用行业 38 条 |
+| P0-5 | 核心模块导入 | 30+ 核心符号可导入（扫描引擎/战法/过滤器/风控/通知/数据层/UI 面板） |
+| P0-6 | DuckDB 主库 | 52 张表；关键表存在；`daily_data` ≥1 万行、`index_daily` ≥100、`signal_log` ≥1；字段分布校验（total_mv/circ_mv/adj_factor/close/vol 非 NULL 且无 0 值） |
+| P0-7 | 限流器 | TushareRateLimiter 常规 400/分 + 特色 250/分；HiThink 已启用 |
+| P0-8 | 企微 Webhook | 主 + 备均已配置 |
+| P0-9 | 时区锚定 | Asia/Shanghai，偏差 ≤5 秒 |
+| P0-10 | 数据新鲜度（硬门禁） | `daily_data` 最新交易日 ≥ 应到交易日；盘后口径 `is_eod=True` 时「盘后仍缺」= BLOCKED |
+| P0-11 | 流水线状态（硬门禁） | 行情同步 / P1 重建 / P5 盘后三个 `last_*_ok_bj_date` ≥ 应到下限 |
+| P0-12 | 大盘估值温度 | `dim_index_valuation` 最新日覆盖 6 核心指数、pe/pb/3 年分位无空值 |
+| P0-13 | 推送调用契约 | 全部生产 `push_markdown_async` 调用点与网关签名一致（单参 content） |
+| P0-14 | 信号落库闭环 | 最近交易日 P5 选中数 与 `signal_log` 当日 P5 落库条数闭环 |
+| P0-15 | 市值入库底线 | 库内全部行 ≥120 亿（total_mv 最小值检查） |
+| P1-AI | API Key | DeepSeek + HiThink Key 已配置 |
+| P1-锁 | Daemon 单例锁 | sentinel 存在且 pid 存活；陈旧 sentinel 仅 WARN（启动时自动清理） |
+
+### 17.3 结论口径
+
+- **READY**（0 FAIL 0 WARN）→ 自动/无人值守可启动；
+- **READY-WARN**（0 FAIL 有 WARN）→ 可观察启动；自动巡航/实盘推送需人工确认警告项；
+- **BLOCKED**（≥1 FAIL）→ 拒绝启动（exit 1）；手工强制需 `--skip-verify`。
+
+### 17.4 `--skip-verify` 的合法使用边界
+
+- **只用于「晚间链被停机错过、数据本身可自愈」的数据滞后场景**：晚间标记（P0-11）与估值标记（P0-12）停在上一交易日，当晚 19:45/19:55/20:05 晚间链会自愈；
+- **对本机 `--unattended`（自启/看门狗拉起）无效**——自动路径永远走完整体检；
+- 若 FAIL 项不是数据滞后（如表缺失/依赖损坏/token 失效），`--skip-verify` 只会掩盖故障，**禁止使用**。
+
+---
+
+## 第十八章 UI 使用说明
+
+### 18.1 盯盘大屏（`start_server.bat` → `ui/app.py`）
+
+- 与 daemon 互斥（单写者）；启动时自动检测 daemon sentinel，双开会被拒绝。
+- 顶栏含**数据健康徽章**（`ui/data_health_badge.py`）：数据新鲜度/覆盖率速览。
+- 支持手动触发扫描（走 `scan_async` pending 队列，daemon 持有消费锁时互斥保护）。
+
+### 18.2 一级页面（Streamlit multipage）
+
+| 页面 | 内容 |
+| --- | --- |
+| `pages/1_模拟盘.py` | 账户总览卡（总资产/现金/市值/盈亏/费用/实验进度）；当前持仓表（距止损/止盈%、持有天数）；已平仓记录；**战法排行榜**；日净值表 + 净值曲线；费用汇总 |
+| `pages/2_题材热度.py` | 行业/题材热度矩阵（热点轮动、拥挤度） |
+| `pages/3_情绪温度计.py` | 市场情绪温度（涨跌家数、成交额、涨停梯队等合成的情绪指标） |
+| 主页面 | 五池信号、复盘视图、策略效果面板（`strategy_effectiveness_panel`） |
+
+### 18.3 策略实验室（`streamlit run run_lab.py`）
+
+- 独立 Streamlit 进程，与盯盘大屏隔离（大屏 rerun 太重，实验室需要快速迭代）。
+- 功能：战法参数编辑（中文别名 ⇄ 拼音键 ⇄ YAML 序列化双向转换）、单票回测、批量 A/B、影子过滤器回放入口。
+
+---
+
+## 第十九章 运维工具、备份与换机
+
+### 19.1 常用工具速查（`tools/`，节选）
+
+| 工具 | 用途 |
+| --- | --- |
+| `system_health.py` | 运行中巡检 |
+| `daemon_watchdog.py` | 外置看门狗（见第十六章） |
+| `db_inspector.py` | 库体检/表结构与关键行数速查 |
+| `backup_snapshot.py` | 库快照备份（不含明文凭据，配 `test_backup_snapshot_no_secrets.py` 校验） |
+| `controlled_verify.py` | 受控体检（指定口径复跑 verify） |
+| `weekly_db_maintenance_orchestrated.py` | 每周 VACUUM 编排（避让交易时段） |
+| `replay_signal_filter.py` | 信号过滤器历史回放（切 enforce 前的必备动作） |
+| `run_stop_rule_backtest.py` | 止损规则回测（与模拟盘共用 `max_hold_days` 等配置） |
+| `event_study_car.py` | 事件研究（信号后 N 日收益分布） |
+| `reset_paper_experiment.py` | 重置模拟盘实验 |
+| `strategy_correlation_matrix.py` | 战法相关性矩阵（查重复押注） |
+| `_test_paper_trading.py` / `_run_regression.py` | 模拟盘回归 / 全量回归 |
+| `_test_p5_union_scan.py` | P3/P4 并扫 P5 名单回归 |
+
+### 19.2 每周维护与换机
+
+- **每周**：`weekly_maintenance.bat`（VACUUM 库收紧；或交给 03:00 自动 VACUUM）。
+- **换机部署**：`DEPLOY_NEW_MACHINE.md` + `deploy_new_machine.bat`；要点：Python 3.11 → `pip install -r requirements.lock` → 自备 `config.yaml`（凭据）→ 重建 `data/quant_data.duckdb`（130 个交易日冷启动口径，见第五章 5.6 常量说明）→ `verify_system.py` 通过 → 安装自启/看门狗任务。
+- **备份**：定期 `backup_snapshot.py`；库文件与 `data/runtime/` 不同步到任何对外通道。
+
+---
+
+## 第二十章 参数调优指南与不可动的硬约束
+
+### 20.1 常见调参场景
+
+| 想达到 | 改哪里 | 建议方向 |
+| --- | --- | --- |
+| 每日出票太少（主升/震荡档） | `strategies.p1.profiles.<档>.min_score` | 主升 56→52、震荡 48→45；已在用户「每日 ≥30 只」约束下标定过一轮，慎重复下调 |
+| 出票太杂、胜率下降 | 同上反向 + `signal_filter` 切 enforce（先 shadow 观察 3~5 天） | 先查 `signal_filter_stats` reject 分布，L2 拦太多再用 thresholds 放宽 |
+| P2 追高被埋 | `strategies.p2.auction_pct_chg_max`、`open_bias20_max_pct` | 4.5→4.0、6.0→5.0 收紧 |
+| P3 盘中误报多 | `strategies.p3.pct_hard_cap_pct`、`strict_mode.p3_intraday_vr` | 收紧涨幅带上限或抬量比闸 |
+| P4 尾盘信号过少 | `strategies.p4.tail_golden_start_min`（875→870）、`p4_min_score_for_entry` | 谨慎：14:30 前出的信号质量差，不建议大幅提前 |
+| P5 名单太长 | `winner_floor`（80→82）、`global_bias_high`（12→10） | 收紧 winner 或乖离 |
+| 模拟盘规则实验 | `paper_trading.*` | 阈值改动会重置可比性，建议跑完 100 日 cohort 再改 |
+| 过滤/告警噪音 | `daemon_alert_silence.silence_keywords` | 已静默 7 类已知噪音（限流/降级/去重等），新增前确认无害 |
+
+### 20.2 改动流程（必须遵守）
+
+1. 改 `config.yaml`（唯一事实源）→ 2. `python verify_system.py`（P0-4 会校验关键闸）→ 3. 跑相关回归（`tools/_run_regression.py` 或对应模块 `_test_*.py`）→ 4. 观察至少 3 个交易日的日志/效果榜再定论 → 5. 记录到 CHANGELOG。
+
+### 20.3 不可动的硬约束（改了就破坏系统底线）
+
+- **120 亿双闸**（取数 `DATA_FETCH_MIN_TOTAL_MV_WAN` / 选股 `STRATEGY_MIN_CIRC_MV_WAN`）与 P0-15 入库底线——用户硬约束；
+- **DuckDB 单写者**（UI 与 daemon 不双开、看门狗不连库、体检读库项允许降级 WARN）；
+- **时区锚定 Asia/Shanghai**（P0-9）；
+- **诚实报告悲观口径**（+0.5% 出场滑点必须计入；不许用乐观口径对外报数）；
+- **放行门禁 fail-closed**（报告不可用/异常 → 一律不放行）；
+- **防假成功守卫**（同步报成功但库内查不到 → 拒绝写标记，不许改宽）。
+
+---
+
+## 第二十一章 常见问题（FAQ）
+
+1. **体检时数据库相关项 FAIL？** —— 多半是 daemon 正在运行、独占 DuckDB（单写者设计）。停机窗口跑 `full_health_check.bat` 即可完整校验。
+2. **开机/停机一晚后启动被门禁拦住（P0-10/P0-11/P0-12 FAIL）？** —— 典型是机器关机错过晚间链，晚间状态标记与估值停在上一交易日。若数据可被晚间链自愈，用 `start_daemon_24x7.bat --skip-verify` 受控拉起（对 `--unattended` 自动启动无效），次日体检恢复通过。
+3. **UI 打不开 / 提示互斥？** —— 检查 daemon 是否在跑（`data/runtime/state/daemon.lock` sentinel）；按需停其一（Ctrl+C 有停止契约，见 16.3）。
+4. **守护进程昨晚自己死了，早上没信号？** —— 先看 `data/runtime/daemon_watchdog.log` 有没有告警/拉起记录；如果没有，说明自启/看门狗计划任务未安装或失效 → 重新安装（16.4）。
+5. **Ctrl+C 停了之后看门狗为什么不来拉？** —— 这是「人停我停」契约（`user_manual_stop.json`）；双击 bat 手动启动后恢复自愈。
+6. **推送没收到？** —— 查 `sniper.log` 推送段 → `data/push_history.json` 去重命中 → 企微 webhook 是否被防刷缓存清过（08:50 清理）→ 主备 webhook 配置。
+7. **代理报错但业务正常？** —— 网络体检 `direct_only` 属预期：代理失联走直连兜底，修代理即可。
+8. **模拟盘买了但排行榜没战法名？** —— 检查信号行是否带 `strategies` 标签；P5 名单次日结算的在榜口径见 14.4。
+9. **如何重置模拟盘实验？** —— `python tools\reset_paper_experiment.py`。
+10. **放行门禁一直是红色怎么办？** —— 它是负期望期唯一刹车：先看 `go_live_gate.json` 的 reasons 清单；红牌战法会被报表标注，等 100 日 cohort 与样本量达标后再谈放行。
+11. **想彻底停几天？** —— Ctrl+C（或开 `maintenance_mode`）；恢复时双击 bat。
+12. **数据里出现 <120 亿的票？** —— 不应该出现：查 `_mv_gate` / `enforce_mv_floor` 是否被改动，跑 P0-15。
+
+---
+
+## 附录 A：P3 战法旧编号 → 新编号对照
+
+| 旧编号 | 新编号 | 名称 |
+| --- | --- | --- |
+| 旧 01 | P3-01 | 右侧起爆 |
+| 旧 02 | P3-02 | 均线回踩低吸 |
+| 旧 03 | P3-03 | 单峰跃迁 |
+| 旧 04 | P3-04 | 巨头连贯发力 |
+| 旧 05 | P3-05 | 平台/二次确认 |
+| 旧 07 | P3-06 | 资金逆势托底 |
+| 旧 08 | P3-07 | 倍量启动延续 |
+| 旧 09 | P3-08 | 质量趋势底仓（V35 重新启用） |
+| 旧 10 | P3-09 | 缩量分歧低吸 |
+| 旧 15 | P3-10 | 均线粘合突破（B1 辅助子策略） |
+| 旧 18 | P3-11 | RSI 超跌反转（观察档） |
+| — | P3-12 / P3-13 | 单阳不破 / 碎步突破（V36 新增，观察档） |
+
+> P5 侧旧编号对照（来自 go_live 自检注释）：旧 05A→P5-07（趋势结构）、旧 13C→P5-19（均线发散确认）、旧 08→P5-13（超级中军点火）。历史 `signal_log` 复盘时按此对照。
+
+## 附录 B：config.yaml 顶层节点索引
+
+| 节点 | 内容 |
+| --- | --- |
+| `tushare` / `hithink` / `deepseek_analysis` | 数据源与 AI 凭据、限流与重试 |
+| `download` / `database` | 下载窗口（max_days_per_run: 150）、库文件 |
+| `notification` / `notify` | 企微主/备 webhook |
+| `daemon_alert_silence` | 告警静默关键词（7 类已知噪音） |
+| `server` | 自动更新时间 19:05、资源档 standard |
+| `scan_async` | 异步扫描（embed_worker_in_streamlit: false） |
+| `p34_union` | P3/P4 并扫 P5 观察名单开关 |
+| `regime` | 大盘环境阈值 |
+| `backtest` | 回测持有期（hold_days: 5） |
+| `strict_mode` | 各池量比闸 + 换手下限 |
+| `penalty_rules` | 分数封顶/及格线/形态乘子 |
+| `risk_control` | 风控层行为（ui_alert_only: true） |
+| `strategy_scores` / `strategy_winrate` | 战法权重表 / 胜率表（28 项） |
+| `strategies` | 五池全部参数（p1~p5 + golden_burst，数百项，见第六~十章） |
+| `novice_guard` | 新手保护（当前关闭） |
+| `sop_v11` | 大盘熔断与观察池放宽 |
+| `paper_trading` | 模拟盘全部规则（第十四章） |
+| `signal_filter` | 五层过滤器（shadow 模式 + 阈值覆盖） |
+
+## 附录 C：运行时状态文件与日志清单
+
+| 文件 | 写入者 | 用途 |
+| --- | --- | --- |
+| `data/runtime/sniper.log` | daemon（自动轮转） | 全量运行日志（脱敏） |
+| `data/runtime/daemon_watchdog.log` | 看门狗 | 探活/告警/拉起记录 |
+| `data/runtime/observability/daemon_heartbeat.jsonl` | daemon | 心跳（每 5 分钟，保留 2000 行） |
+| `data/runtime/state/daemon.lock` | daemon | 单例 sentinel（pid/started_at） |
+| `data/runtime/state/sniper_pipeline_state.json` | daemon | 流水线标记（晚间/早盘） |
+| `data/runtime/state/user_manual_stop.json` | daemon（Ctrl+C） | 人停我停标记 |
+| `data/runtime/state/go_live_gate.json` | 晚间链 | 放行门禁结论 |
+| `data/runtime/state/master_control.json` | 人工/UI | 维护模式开关 |
+| `data/runtime/state/daemon_watchdog_state.json` | 看门狗 | 冷却与最近状态 |
+| `data/runtime/state/daemon_public_meta.json` | daemon | 运维说明元数据 |
+| `data/runtime/verify_reports/` | verify_system | 体检报告归档 |
+| `data/push_history.json` | 推送层 | 防刷去重账本 |
+
+---
+
+*本文档随版本维护：参数口径以 `config.yaml` 为准；架构与机制描述对应 V32.0（2026-11-18）。不构成投资建议。*
