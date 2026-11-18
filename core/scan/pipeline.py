@@ -1018,6 +1018,28 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                     if p4_observation_only:
                         hits.append("👁️[尾盘数据不足]仅观察，不作正式买入信号")
 
+                    # 【V36】P3 观察档单发路径：仅 obs 命中时放行「观察信号」
+                    # （pipeline 打 👁️ 标签推送，并由模拟盘买入验证，2-4 周不达标即下线）
+                    p3_observation_only = bool(
+                        pool_key == "p3"
+                        and isinstance(hit_res, dict)
+                        and hit_res.get("p3_obs_only", False)
+                    )
+
+                    # 【V36】P4 观察档单发路径：仅观察档（P4-09/P4-10）命中时放行观察信号
+                    p4_obs_signal_only = bool(
+                        pool_key == "p4"
+                        and isinstance(hit_res, dict)
+                        and hit_res.get("p4_obs_only", False)
+                    )
+
+                    # 【V36】P5 观察档单发路径：仅观察档（P5-26/P5-27）命中时放行观察信号
+                    p5_obs_signal_only = bool(
+                        pool_key == "p5"
+                        and isinstance(hit_res, dict)
+                        and hit_res.get("p5_obs_only", False)
+                    )
+
                     # 金共振
                     if golden_engine is not None:
                         net_main_for_gold = _safe_float(rt.get("net_main_amount", hist.get("net_main_amount", 0.0)))
@@ -1048,10 +1070,22 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                     if pool_key == "p3" and isinstance(hit_res, dict) and hit_res.get("p3_core_screener_pass"):
                         gate_ok = True
                         core_screener_bypass = True
+                    if p3_observation_only:
+                        # 【V36】观察档单发：仅放行观察信号行，不独立于黄金门禁体系外的强信号
+                        gate_ok = True
+                        core_screener_bypass = True
                     if pool_key == "p4" and isinstance(hit_res, dict) and hit_res.get("p4_core_screener_pass"):
                         gate_ok = True
                         core_screener_bypass = True
+                    if p4_obs_signal_only:
+                        # 【V36】P4 观察档单发：放行观察信号行，不升级为强信号
+                        gate_ok = True
+                        core_screener_bypass = True
                     if pool_key == "p5" and isinstance(hit_res, dict) and hit_res.get("p5_core_screener_pass"):
+                        gate_ok = True
+                        core_screener_bypass = True
+                    if p5_obs_signal_only:
+                        # 【V36】P5 观察档单发：放行观察信号行，不升级为强信号
                         gate_ok = True
                         core_screener_bypass = True
                     relaxed_gate_applied = False
@@ -1422,11 +1456,34 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             if p5_hint:
                                 old_tip = str(b.get("操盘提示", "") or "").strip()
                                 b["操盘提示"] = f"{old_tip} | {p5_hint}" if old_tip and old_tip != "--" else p5_hint
+                            if p5_obs_signal_only:
+                                # 【V36】P5 观察档单发：主流池行 + 👁️ 打标（允许模拟盘买入验证）
+                                _p5_tip_now = str(b.get("操盘提示", "") or "").strip()
+                                _p5_obs_add = "👁️P5观察档命中，仅模拟盘买入验证"
+                                b["操盘提示"] = f"{_p5_tip_now} | {_p5_obs_add}" if _p5_tip_now and _p5_tip_now != "--" else _p5_obs_add
+                                _p5_tag_now = str(b.get("风险标签", "") or "").strip()
+                                b["风险标签"] = f"{_p5_tag_now} 【仅观察】" if _p5_tag_now and _p5_tag_now != "--" else "【仅观察】"
+                                b["p5_obs_only"] = True
                         b["pool_tier"] = "observation" if p4_observation_only else "main"
                         if p4_observation_only:
                             b["建议仓位"] = "0%（仅观察）"
                             b["_explicit_observation"] = True
                             b["风险标签"] = f"{str(b.get('风险标签', '') or '--').strip()} 【仅观察】".strip()
+                        # 【V36】P4 观察档单发：主流池行 + 👁️ 打标（允许模拟盘买入验证）
+                        if p4_obs_signal_only:
+                            _p4_tip_now = str(b.get("操盘提示", "") or "").strip()
+                            _p4_obs_add = "👁️P4观察档命中，仅模拟盘买入验证"
+                            b["操盘提示"] = f"{_p4_tip_now} | {_p4_obs_add}" if _p4_tip_now and _p4_tip_now != "--" else _p4_obs_add
+                            _p4_tag_now = str(b.get("风险标签", "") or "").strip()
+                            b["风险标签"] = f"{_p4_tag_now} 【仅观察】" if _p4_tag_now and _p4_tag_now != "--" else "【仅观察】"
+                            b["p4_obs_only"] = True
+                        if pool_key == "p3" and p3_observation_only:
+                            # 【V36】观察档信号：主流池行（模拟盘可买），但全程打 👁️ 标记便于统计
+                            _obs_tip = str(b.get("操盘提示", "") or "").strip()
+                            _obs_add = "👁️P3观察档命中，仅模拟盘买入验证"
+                            b["操盘提示"] = f"{_obs_tip} | {_obs_add}" if _obs_tip and _obs_tip != "--" else _obs_add
+                            _obs_tag = str(b.get("风险标签", "") or "").strip()
+                            b["风险标签"] = f"{_obs_tag} 【仅观察】" if _obs_tag and _obs_tag != "--" else "【仅观察】"
                         b["名称"] = normalize_stock_display_name(b.get("名称", ""))
                         b["股性"] = normalize_stock_display_name(b.get("股性", ""))
                         b["战法"] = normalize_stock_display_name(b.get("战法", ""))

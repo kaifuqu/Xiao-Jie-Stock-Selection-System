@@ -2,7 +2,7 @@
 """
 小杰AI选股系统 Pro V26.88 — P3 盘中选股池「物理胸甲」硬阈值筛选模块
 ================================================================================
-对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 11 个客观战法（满足任一即命中）。
+对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 13 个客观战法（11 条正选 + 2 条观察档）。
 【V35 战法编号重整 2026-11】原子战法重排为 P3-01~P3-11 连续编号，旧→新对照（供历史 signal_log 复盘）：
   旧01→P3-01 右侧起爆    旧02→P3-02 均线回踩低吸    旧03→P3-03 单峰跃迁
   旧04→P3-04 巨头连贯发力 旧05→P3-05 平台/二次确认   旧07→P3-06 资金逆势托底
@@ -10,6 +10,11 @@
   旧15→P3-10 均线粘合突破（B1 辅助子策略）   旧18→P3-11 RSI超跌反转（观察档）
   已从代码层彻底删除的旧编号：06 水上金叉 / 11 缩量加速 / 12·13·14 早盘三战法（依赖不存在的
   rt['intraday_5min']）/ 16·17 B4 两战法（与 05·08 重复且存在计算错误）。
+【V36 观察档新增 2026-11】P3-12 单阳不破 / P3-13 碎步突破（均为 obs 观察档）：
+  源自 D:\量化 策略档案（聚宽 post/35521《龙头战法之单阳不破》、post/45425
+  《分享一种K线小碎步后突破的分钟级打法》），按本系统「≥120亿底仓 + 120根日线 +
+  盘中快照」数据底座做了大票化/日线等价改造；单发命中只产生观察信号
+  （pipeline 打 👁️ 标签并进入模拟盘买入验证），不单独放行黄金门禁。
 
 【V26.88 防镰刀优化】
 ① 拥挤过热阈值收紧（ordinary 2.8 / strong 3.8 / leader 4.5）
@@ -230,6 +235,34 @@ class P3IntradayScreenerConfig:
     s18_close_off_low_pct: float = 1.0  # 现价须已脱离日内最低点 ≥1%（左侧底确认）
     s18_bias20_min: float = -12.0       # 防飞刀：偏离 20 日线过深（<-12%）视为下跌中继
     s18_winner_min: float = 0.0         # >0 时才校验 winner_rate（0=不启用，避免数据缺失误杀）
+    # ---------- 策略十二：单阳不破（观察档，源：聚宽 post/35521，大票化改造）----------
+    # 定位：放量大阳突破阶段新高后进入洗盘回调，回调不破单阳启动位 → 观察信号。
+    # 只登记 obs 观察档，单发命中不放行黄金门禁，仅进观察推送 + 模拟盘买入验证。
+    s19_lookback: int = 20              # 最大量日（单阳日）搜索窗（完整交易日）
+    s19_vol_mult_min: float = 1.6       # 单阳日量 ≥ 窗口其余日均量×此值
+    s19_four_day_gain_min: float = 0.10 # 单阳前 4 日累计涨幅下限（原帖 30% 为小市值口径，大票化下调）
+    s19_limit_pct: float = 9.3          # pct_chg ≥ 此值视为涨停K（单阳不能是涨停K）
+    s19_days_since_min: int = 3         # 单阳日之后至少 N 个完整交易日（原帖 ≥3）
+    s19_pullback_max_gain: float = 0.15 # 回调段最高收盘 ≤ 单阳收盘×(1+此值)，防再度爆炒
+    s19_no_limit_days: int = 2          # 近 N 日无涨停（确认为洗盘段而非加速段）
+    s19_breakout_window: int = 60       # 单阳须创前 N 日新高（原帖 150 日，库内日线约 120 根故收敛）
+    s19_pct_low: float = -1.5           # 与全局 pct_hard_floor 对齐（盘中走坏不入）
+    s19_pct_high: float = 4.0           # 洗盘段内低吸，不追高
+    s19_vr_min: float = 1.0             # 盘中量比区间（洗盘段温和放量即可）
+    s19_vr_max: float = 3.0
+    s19_start_hold_mult: float = 1.005  # 现价须站上启动位（单阳前收）×此系数
+    # ---------- 策略十三：碎步突破（观察档，源：聚宽 post/45425，日线等价改造）----------
+    # 定位：多日小实体碎步缩量横盘贴近均线，盘中放量突破平台高点 → 观察信号。
+    # 原帖为 15 分钟 K 线打法，实时管线无逐分钟全序列，故用日线碎步 + 盘中突破等效实现。
+    s20_days: int = 6                   # 碎步窗口（完整交易日）
+    s20_body_pct_max: float = 0.035     # 单日实体上限（|收-开|/开）
+    s20_range_pct_max: float = 0.05     # 单日振幅上限（(高-低)/前收）
+    s20_vol_relax_max: float = 1.25     # 碎步期均量 ≤ 20 日均量×此值（缩量横盘）
+    s20_breakout_window: int = 15       # 盘中突破基准：近 N 日高点（不含当日）
+    s20_pct_low: float = 0.8
+    s20_pct_high: float = 5.0
+    s20_vr_min: float = 1.5             # 突破日放量门槛
+    s20_bias_ma20_max: float = 8.0      # 防追高：偏离 20 日线上限
     # ---------- 环境与记忆增强 ----------
     regime_breaker_veto_score: float = 0.35
     regime_breaker_safety_mult: float = 0.82
@@ -1710,6 +1743,191 @@ def _strategy_rsi_reversal(
     return True, f"OK(RSI={rsi:.1f}, 脱离低点{off_low:.1f}%)"
 
 
+def _high_n_prev(df: pd.DataFrame, n: int) -> float:
+    """不含当日（实时行）的近 n 个完整交易日最高价（与 _high_20_prev 同口径，n 可调）。"""
+    need = int(n)
+    if df is None or len(df) < need + 1 or "high" not in df.columns:
+        return 0.0
+    try:
+        seg = pd.to_numeric(df["high"].iloc[-(need + 1):-1], errors="coerce")
+        v = seg.max()
+        return float(v) if pd.notna(v) else 0.0
+    except Exception:
+        return 0.0
+
+
+def _strategy_danyang_nopob(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    cfg: P3IntradayScreenerConfig,
+    pct: float,
+    now_px: float,
+) -> Tuple[bool, str]:
+    """策略十二：单阳不破（观察档，P3-12）。
+
+    来源：D:\\量化 档案《龙头战法之单阳不破》（聚宽 post/35521，游资小码哥）。
+    原帖为小市值连板语境（含 10-80 亿流通市值过滤），本系统底仓 ≥120 亿，故做「大票化」改造：
+      ① 单阳前 4 日起爆涨幅从 30% 下调；②「创前高」窗口从 150 日收敛为可配（默认 60 日，
+      库内单票日线约 120 根）；③ 涨停判定改用日线 pct_chg（无 high_limit 列）。
+    条件（全部满足才命中）：
+      1. 近 s19_lookback 个完整交易日最大量日（单阳日），其后 ≥ s19_days_since_min 个完整交易日；
+      2. 单阳日非涨停K、放量 ≥ 窗口其余日均量×s19_vol_mult_min；
+      3. 单阳日前 4 日累计涨幅 ≥ s19_four_day_gain_min（起爆动能）；
+      4. 单阳日最高价创前 s19_breakout_window 日新高（阶段突破）；
+      5. 单阳日至今回调：最低收盘不破启动位（单阳前一日收盘）、期间最高收盘 ≤
+         单阳收盘×(1+s19_pullback_max_gain)（未再爆炒）；
+      6. 近 s19_no_limit_days 日无涨停（洗盘段而非加速段）；
+      7. 盘中现价：涨幅 [s19_pct_low, s19_pct_high]、站上启动位×s19_start_hold_mult、
+         量比 [s19_vr_min, s19_vr_max]、站稳分时 VWAP。
+    """
+    lookback = int(cfg.s19_lookback)
+    if df is None or len(df) < lookback + 12:
+        return False, "历史不足(单阳不破需≥32根)"
+    if "close" not in df.columns or ("vol" not in df.columns and "volume" not in df.columns):
+        return False, "日线字段缺失"
+    hist = df.iloc[:-1].reset_index(drop=True)
+    if len(hist) < lookback + 8:
+        return False, "已收盘K线不足"
+    vcol = "vol" if "vol" in hist.columns else "volume"
+    win = hist.tail(lookback)
+    vols = pd.to_numeric(win[vcol], errors="coerce").fillna(0.0)
+    if float(vols.max()) <= 0:
+        return False, "量能数据无效"
+    idx = int(vols.values.argmax())
+    since = len(win) - idx - 1
+    if since < int(cfg.s19_days_since_min):
+        return False, f"单阳后仅{since}日(<{cfg.s19_days_since_min})"
+    g = len(hist) - lookback + idx  # 单阳日在 hist 中的绝对位置
+    if g < 5:
+        return False, "单阳前历史不足"
+    dy = hist.iloc[g]
+    dy_pct = _safe_float(dy.get("pct_chg"), 0.0)
+    if dy_pct >= float(cfg.s19_limit_pct):
+        return False, f"最大量日涨幅{dy_pct:.1f}%为涨停K(非单阳)"
+    others_v = pd.concat([vols.iloc[:idx], vols.iloc[idx + 1:]])
+    ov = _safe_float(others_v.mean(), 0.0)
+    dy_vol = _safe_float(dy.get(vcol), 0.0)
+    if ov <= 0 or dy_vol < ov * float(cfg.s19_vol_mult_min):
+        return False, "单阳放量不足"
+    closes = pd.to_numeric(hist["close"], errors="coerce").fillna(0.0)
+    c_4ago = _safe_float(closes.iloc[g - 4], 0.0)
+    c_dy = _safe_float(closes.iloc[g], 0.0)
+    if c_4ago <= 0 or c_dy <= 0:
+        return False, "起爆基准价缺失"
+    four_gain = c_dy / c_4ago - 1.0
+    if four_gain < float(cfg.s19_four_day_gain_min):
+        return False, f"起爆4日涨幅({four_gain:.1%})不足"
+    if "high" not in hist.columns:
+        return False, "日线 high 缺失"
+    highs = pd.to_numeric(hist["high"], errors="coerce").fillna(0.0)
+    bw = int(cfg.s19_breakout_window)
+    prev_high = _safe_float(highs.iloc[max(0, g - bw):g].max(), 0.0)
+    dy_high = _safe_float(dy.get("high"), 0.0)
+    if prev_high <= 0 or dy_high <= prev_high:
+        return False, "单阳未创阶段新高"
+    start_px = _safe_float(closes.iloc[g - 1], 0.0)  # 启动位 = 单阳前一日收盘
+    if start_px <= 0:
+        return False, "启动位缺失"
+    tail_close = pd.to_numeric(hist["close"].iloc[g + 1:], errors="coerce").dropna()
+    if tail_close.empty:
+        return False, "回调段缺失"
+    if float(tail_close.min()) < start_px * 0.998:
+        return False, "回调破单阳启动位"
+    max_gain = float(tail_close.max()) / c_dy - 1.0
+    if max_gain > float(cfg.s19_pullback_max_gain):
+        return False, f"回调段再涨{max_gain:.1%}(>{cfg.s19_pullback_max_gain:.0%}),过度"
+    if "pct_chg" in hist.columns:
+        n_nl = int(cfg.s19_no_limit_days)
+        last_n = pd.to_numeric(hist["pct_chg"], errors="coerce").fillna(0.0).tail(n_nl)
+        if len(last_n) >= n_nl and float(last_n.max()) >= float(cfg.s19_limit_pct):
+            return False, f"近{n_nl}日又见涨停(已入加速段)"
+    if not (cfg.s19_pct_low <= pct <= cfg.s19_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在[{cfg.s19_pct_low},{cfg.s19_pct_high}]%"
+    if now_px <= start_px * float(cfg.s19_start_hold_mult):
+        return False, "现价未站上单阳启动位"
+    vr = _safe_float(rt.get("vol_ratio"), _safe_float(y.get("vol_ratio"), 0.0))
+    if not (float(cfg.s19_vr_min) <= vr <= float(cfg.s19_vr_max)):
+        return False, f"量比({vr:.2f})不在[{cfg.s19_vr_min},{cfg.s19_vr_max}]"
+    if not _price_on_vwap_ok(rt, now_px, cfg.breakout_vwap_eps):
+        return False, "分时均价: 未站稳VWAP"
+    return True, f"OK(单阳{since}日前, 4日起爆{four_gain:.1%}, 回调不破启动位)"
+
+
+def _strategy_creep_breakout(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    cfg: P3IntradayScreenerConfig,
+    pct: float,
+    now_px: float,
+) -> Tuple[bool, str]:
+    """策略十三：碎步突破（观察档，P3-13）。
+
+    来源：D:\\量化 档案《分享一种K线小碎步后突破的分钟级打法》（聚宽 post/45425，画家）。
+    原帖为 15 分钟 K 线打法（60 根 15m 高点附近小碎步爬升、盘中放量突破即买）。
+    本系统实时管线无逐分钟全序列，做「日线碎步平台 + 盘中放量突破」等价改造（观察档）：
+      1. 近 s20_days 个完整交易日小实体（|收-开|/开 ≤ s20_body_pct_max）且窄幅
+         （(高-低)/前收 ≤ s20_range_pct_max）；
+      2. 碎步窗口横盘（最高/最低收盘比 ≤ 8%）且昨收 ≥ MA10×0.99（不破位）；
+      3. 碎步期缩量：窗口均量 ≤ 20 日均量×s20_vol_relax_max；
+      4. 盘中现价放量突破近 s20_breakout_window 日高点（不含当日）；
+      5. 涨幅 [s20_pct_low, s20_pct_high]、量比 ≥ s20_vr_min、bias_20 ≤ s20_bias_ma20_max、
+         站稳分时 VWAP。
+    """
+    days = int(cfg.s20_days)
+    if df is None or len(df) < max(20, days + 6):
+        return False, "历史不足(碎步突破需≥26根)"
+    for col in ("open", "close", "high", "low"):
+        if col not in df.columns:
+            return False, f"日线字段缺失({col})"
+    hist = df.iloc[:-1].reset_index(drop=True)
+    if len(hist) < days + 6:
+        return False, "已收盘K线不足"
+    win = hist.tail(days)
+    o = pd.to_numeric(win["open"], errors="coerce")
+    c = pd.to_numeric(win["close"], errors="coerce")
+    h = pd.to_numeric(win["high"], errors="coerce")
+    lo = pd.to_numeric(win["low"], errors="coerce")
+    if o.isna().any() or c.isna().any():
+        return False, "碎步窗口价格缺失"
+    body = ((c - o).abs() / o.replace(0, np.nan)).dropna()
+    if body.empty or float(body.max()) > float(cfg.s20_body_pct_max):
+        return False, f"碎步窗含大实体({float(body.max()) if not body.empty else 0.0:.1%})"
+    pre_close_series = pd.to_numeric(hist["close"], errors="coerce").shift(1).tail(days).replace(0, np.nan)
+    rng = ((h - lo) / pre_close_series).dropna()
+    if not rng.empty and float(rng.max()) > float(cfg.s20_range_pct_max):
+        return False, f"碎步窗振幅过大({float(rng.max()):.1%})"
+    cmin = float(c.min())
+    if cmin <= 0 or (float(c.max()) - cmin) / cmin > 0.08:
+        return False, "碎步窗非横盘"
+    vcol = "vol" if "vol" in hist.columns else ("volume" if "volume" in hist.columns else None)
+    if vcol is None:
+        return False, "量能字段缺失"
+    v = pd.to_numeric(hist[vcol], errors="coerce")
+    v20 = _safe_float(v.tail(20).mean(), 0.0)
+    vw = _safe_float(v.tail(days).mean(), 0.0)
+    if v20 <= 0 or vw > v20 * float(cfg.s20_vol_relax_max):
+        return False, "碎步期未明显缩量"
+    ma10 = _safe_float(y.get("ma10"), 0.0)
+    if ma10 > 0 and float(c.iloc[-1]) < ma10 * 0.99:
+        return False, "碎步尾段跌破MA10"
+    platform_high = _high_n_prev(df, int(cfg.s20_breakout_window))
+    if platform_high <= 0 or now_px <= platform_high:
+        return False, "未突破碎步平台高点"
+    if not (cfg.s20_pct_low <= pct <= cfg.s20_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在[{cfg.s20_pct_low},{cfg.s20_pct_high}]%"
+    vr = _safe_float(rt.get("vol_ratio"), _safe_float(y.get("vol_ratio"), 0.0))
+    if vr < float(cfg.s20_vr_min):
+        return False, f"量比({vr:.2f})不足"
+    bias20 = _safe_float(y.get("bias_20"), 0.0)
+    if bias20 > float(cfg.s20_bias_ma20_max):
+        return False, f"防追高: bias_20({bias20:.1f}%)过高"
+    if not _price_on_vwap_ok(rt, now_px, cfg.breakout_vwap_eps):
+        return False, "分时均价: 未站稳VWAP"
+    return True, f"OK(碎步{days}日, 突破平台高{platform_high:.2f})"
+
+
 def _p3_hit_tier_cn(hit: str) -> str:
     """P3 命中分档（与 strat_p3_intraday._p3_strategy_tier 保持一致）。
     core=主战法 / aux=辅助 / obs=观察项。
@@ -1720,7 +1938,7 @@ def _p3_hit_tier_cn(hit: str) -> str:
         return "core"
     if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破"]):
         return "aux"
-    if "缩量分歧低吸" in s or "RSI超跌反转" in s:
+    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步平台突破"]):
         return "obs"
     return "aux"
 
@@ -1731,11 +1949,11 @@ def evaluate_p3_intraday_screener(
     cfg: Optional[P3IntradayScreenerConfig] = None,
 ) -> Dict[str, Any]:
     """
-    单票单次评估：全局否决 + 11 个客观战法；仅使用 O(1) 尾部字段与 rt 快照。
+    单票单次评估：全局否决 + 13 个客观战法；仅使用 O(1) 尾部字段与 rt 快照。
 
     返回:
         veto_pass, veto_reason, strategies, strategy_checks,
-        p3_core_screener_pass, detail
+        p3_core_screener_pass, p3_obs_only, detail
     """
     cfg = _resolve_p3_cfg(cfg)
     out: Dict[str, Any] = {
@@ -1793,6 +2011,9 @@ def evaluate_p3_intraday_screener(
         ("P3-09·★缩量分歧低吸", lambda: _strategy_shrink_divergence_dip(df, rt, cfg)),
         # 【V34+ 新增】源自 ai_quant_trade RSI 均值回归示例 → 观察档低吸，不单独放行金门禁
         ("P3-11·★RSI超跌反转", lambda: _strategy_rsi_reversal(df, rt, y, cfg, pct, now_px, low_px)),
+        # 【V36 观察档新增】D:\量化 档案两条大票化/日线等价改造战法（单发不放行黄金门禁）
+        ("P3-12·★单阳不破", lambda: _strategy_danyang_nopob(df, rt, y, cfg, pct, now_px)),
+        ("P3-13·★碎步突破", lambda: _strategy_creep_breakout(df, rt, y, cfg, pct, now_px)),
     ]
 
     # === V27 B1 辅助子策略（B4 两战法已随 V29 精简彻底删除） ===
@@ -1829,7 +2050,11 @@ def evaluate_p3_intraday_screener(
     for h in hits:
         tier_map[_p3_hit_tier_cn(h)] += 1
     gate_ok = tier_map["core"] > 0 or tier_map["aux"] >= 2
+    # 【V36】观察档单发路径：仅 obs 命中时不放行黄金门禁，但放行「观察信号」——
+    # pipeline 对 p3_obs_only 行打 👁️ 标签并送入模拟盘买入验证（2-4 周不达标即下线）。
+    obs_only = (not gate_ok) and tier_map["obs"] > 0
     out["p3_core_screener_pass"] = bool(gate_ok)
+    out["p3_obs_only"] = bool(obs_only)
     out["p3_strategy_tier_counts"] = tier_map
     # 【V26.88 P3 优化①/③/④】量化横行预警透传
     quant_warnings = list(rt.get("_quant_warnings", []) or [])

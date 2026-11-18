@@ -25,6 +25,8 @@ tools/_test_paper_trading.py — 模拟盘端到端回归（隔离 DuckDB，不�
   T13 板块涨跌停幅度（主板10% / 创业板科创板20% / ST 5%）
   T11b 排行榜边界：仅当前持仓 / 空输入不报错
   T14 build_snapshot 字段完整（UI 只读面板依赖）
+  T15 P2 竞价池当日买入（V36 接入，pool 标记正确）
+  T16 P5 排队 → 次日竞价价近似结算（V36 接入 + 防前视，含入队幂等/👁️标记）
 """
 from __future__ import annotations
 
@@ -730,6 +732,65 @@ def main():
                       "take_profit_price", "dist_to_stop_pct", "dist_to_take_pct", "weight_pct"):
                 assert k in p, f"持仓缺字段 {k}"
 
+    # ------------------------------------------------ T15 P2 竞价池接入（V36）
+    def t15():
+        _reset_account()
+        out = on_signals("p2", [_sig("P2-04·竞价点火", "600801", 10.00)], cfg=cfg)
+        assert int(out["bought"]) == 1, out
+        p = _r(lambda con: store.load_position(con, "600801"))
+        assert p is not None and str(p["pool"]) == "p2", p
+        orders = _r(lambda con: store.load_orders(con, side="BUY"))
+        assert any(str(o["code"]) == "600801" and str(o["pool"]) == "p2" for o in orders), orders
+        _reset_account()
+
+    # ------------------------------------------------ T16 P5 排队→次日竞价价结算（V36）
+    def t16():
+        def _clear_pending():
+            def _fn(con):
+                con.execute("DELETE FROM paper_pending_signal")
+                return True
+            return _w(_fn)
+
+        _reset_account()
+        _clear_pending()
+        obs_row = dict(
+            _sig("P5-26·首板低开候补", "600802", 10.50, pool="p5"),
+            **{"操盘提示": "【仅观察】👁️P5观察档命中", "p5_obs_only": True},
+        )
+        # 1) P5 盘后行 → 入队，不当日成交；👁️ 观察标记保留
+        out_q = on_signals("p5", [obs_row], cfg=cfg)
+        assert int(out_q.get("pending") or 0) == 1, out_q
+        assert _r(lambda con: store.load_position(con, "600802")) is None
+        pend = _r(lambda con: store.load_pending_signals(con, status="PENDING"))
+        assert len(pend) == 1 and str(pend[0]["code"]) == "600802", pend
+        assert bool(pend[0]["is_obs"]) is True, pend
+        # 重复入队幂等
+        out_q2 = on_signals("p5", [obs_row], cfg=cfg)
+        assert int(out_q2.get("pending") or 0) == 0, out_q2
+        # 2) 把信号日改成昨日，模拟「次日 P2 时刻」结算：
+        #    次日竞价价（10.80）≈ 开盘价成交，昨日收盘信号价（10.50）不用于成交
+        _w(lambda con: con.execute(
+            "UPDATE paper_pending_signal SET signal_date = ? WHERE code = ?", [_yesterday(), "600802"]
+        ) and True)
+        out_p2 = on_signals(
+            "p2",
+            [_sig("P2-01·主升浪", "600803", 11.00), _sig("P2-02·竞价确认", "600802", 10.80)],
+            cfg=cfg,
+        )
+        pp = out_p2.get("pending_p5") or {}
+        assert int(pp.get("executed") or 0) == 1, out_p2
+        assert int(out_p2["bought"]) == 1, out_p2  # 600803 正常买入；600802 已持仓被跳过
+        p5pos = _r(lambda con: store.load_position(con, "600802"))
+        assert p5pos is not None and str(p5pos["pool"]) == "p5", p5pos
+        _assert_close(float(p5pos["buy_price_raw"]), 10.80, msg="P5 应按次日竞价价近似成交")
+        ex = _r(lambda con: store.load_pending_signals(con, status="EXECUTED"))
+        assert len(ex) == 1 and str(ex[0]["code"]) == "600802", ex
+        from core.paper_trading.fees import apply_slippage
+        expected_exec = apply_slippage(10.80, "BUY", cfg.slippage_pct)
+        _assert_close(float(ex[0]["executed_price"]), expected_exec, msg="队列应记录执行价(含滑点)")
+        _reset_account()
+        _clear_pending()
+
     for name, fn in [
         ("T1 建表+账户初始化幂等", t1),
         ("T2 买入整手/费用/现金扣减", t2),
@@ -749,6 +810,8 @@ def main():
         ("T12 开关关闭+重放幂等", t12),
         ("T13 板块涨跌停幅度", t13),
         ("T14 UI 快照字段完整", t14),
+        ("T15 P2 竞价池当日买入", t15),
+        ("T16 P5 排队→次日竞价价结算", t16),
     ]:
         _run(name, fn)
 

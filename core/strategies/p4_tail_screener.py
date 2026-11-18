@@ -14,11 +14,16 @@
 【V26.88 资金口径】主力/特大单/机构净买门槛 = max(流通市值(元)×比例, 市值阶梯地板)，禁止单一绝对金额一刀切。
 【V26.88 换手口径】100% 使用真实自由换手 turnover_rate_f；缺失时用 vol(手)×close/circ_mv(万) 反算，禁止 turnover_rate。
 
-对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 8 个客观战法（满足任一即打标签）。
+对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 10 个客观战法（8 正选 + 2 观察档；满足任一即打标签）。
 【V35 战法编号重整 2026-11】原子战法重排为 P4-01~P4-08 连续编号，旧→新对照（供历史 signal_log 复盘）：
   旧01→P4-01 光头阳线抢筹   旧02→P4-02 筹码锁死创新高   旧04→P4-03 均线缩量低吸
   旧05→P4-04 强势洗盘承接   旧06→P4-05 动能突破共振     旧07→P4-06 底仓趋势延续
   旧12→P4-07 连板缩量整理   旧13→P4-08 双均线金叉确认
+【V36 观察档新增 2026-11】P4-09 两点半加速 / P4-10 水位突破确认（均为 obs 观察档）：
+  源自 D:\量化 策略档案（2024《两点半后超短高频小仓位》、2021《日内交易策略R-breaker》
+  聚宽 post/26397）；本系统无逐笔高频通道，按「尾盘 14:30–15:00 窗口」改造为确认型观察：
+  单发命中只产生观察信号（pipeline 打 👁️ 标签并进入模拟盘买入验证），
+  不独占 p4_core_screener_pass 豁免，模拟盘 2-4 周达标后再考虑升档。
 已从代码层彻底删除的旧编号：03 机构尾盘潜伏（北向下线后恒假）/ 08·09·10·11（函数存在但
 从未进注册表的死实现，V26.88 清理时连同 cfg 字段与专属辅助函数一并删除）。
 ================================================================================
@@ -232,6 +237,24 @@ class P4TailScreenerConfig:
     s13_vr_min: float = 1.1          # 量比确认（缩量金叉不追）
     s13_winner_min: float = 78.0     # winner_rate 地板（与 P5-06 口径一致）
     s13_require_macd_positive: bool = True  # MACD 柱为正（与均线多头共振，防诱多金叉）
+    # ---------- 策略十二（P4-09）：两点半加速（观察档，源：2024《两点半后超短高频小仓位》）----------
+    # 原帖为「14:30 后动量加速买入、次日开盘卖出」的超短高频打法；本系统无逐笔通道且有
+    # T+1 约束，故改造为尾盘确认型观察信号（P4 引擎运行窗本身即 14:30–15:00）。
+    s14_pct_low: float = 2.0
+    s14_pct_high: float = 6.0
+    s14_near_high_ratio: float = 0.992    # 现价 ≥ 日内高点×此值视为「贴顶加速」
+    s14_rebound_from_low_pct: float = 1.5  # 现价较日内低点回升幅度（日内单边上行确认）
+    s14_vr_min: float = 1.5
+    s14_upper_shadow_max: float = 0.02     # 上影 ≤ 2%（冲高未回落）
+    s14_turnover_f_max: float = 25.0       # 真实换手上限（不接高位爆量）
+    # ---------- 策略十三（P4-10）：水位突破确认（观察档，源：2021《R-breaker》post/26397）----------
+    # 原帖偏高频：突破 R3 买、破 S2 卖；本系统降级为「站稳昨日区间上沿 R1 的确认单」，
+    # 并把 Pivot/R1/S1 写入 detail 作为止损/加仓水位参考（不构成独立高频信号）。
+    s15_pct_low: float = 1.5
+    s15_pct_high: float = 6.0
+    s15_vr_min: float = 1.0
+    s15_upper_shadow_max: float = 0.025
+    s15_require_above_pivot: bool = True   # 高开跳空护栏：现价须 ≥ Pivot 才对确认信号放行
 
     def __post_init__(self):
         """【V26.88+ 9-30 第9项落地】P4 放量阈值从 constants 统一读取。
@@ -1208,6 +1231,110 @@ def _strategy_ma_cross_confirmed(
     return True, f"OK(金叉于{cross_days_ago}日前, 站稳MA5)"
 
 
+def _rbreaker_levels(prev_row: pd.Series) -> Dict[str, float]:
+    """R-breaker 水位（源：聚宽 post/26397《日内交易策略R-breaker》。
+    P=(H+L+C)/3；R1=2P−L；R2=P+(H−L)；R3=H+2(P−L)；S1=2P−H；S2=P−(H−L)。
+    本系统口径：水位是参考位——现价站上 R1 视为突破昨日区间上沿的确认；
+    P/S1 透传 detail 供止损/减仓参考，不构成独立高频入场信号。
+    """
+    h = _safe_float(prev_row.get("high"), 0.0)
+    l = _safe_float(prev_row.get("low"), 0.0)
+    c = _safe_float(prev_row.get("close"), 0.0)
+    if min(h, l, c) <= 0 or h < l:
+        return {}
+    p = (h + l + c) / 3.0
+    return {
+        "pivot": p,
+        "r1": 2.0 * p - l,
+        "r2": p + (h - l),
+        "r3": h + 2.0 * (p - l),
+        "s1": 2.0 * p - h,
+        "s2": p - (h - l),
+    }
+
+
+def _strategy_half_past_accel(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    cfg: P4TailScreenerConfig,
+    close_live: float,
+    pct: float,
+    low_d: float,
+) -> Tuple[bool, str]:
+    """策略十二：两点半加速（观察档，P4-09）。
+
+    来源：2024 档案《两点半后超短高频小仓位》（14:30 后动量加速、小仓位高频、
+    次日早盘了结）。本系统 P4 引擎仅在 14:30–15:00 运行，时间条件天然满足；
+    改造为尾盘确认型观察信号（命中不独占门禁豁免，需模拟盘验证）：
+      1. 涨幅在 [s14_pct_low, s14_pct_high]；
+      2. 现价 ≥ 日内高点×s14_near_high_ratio（贴顶加速形态）；
+      3. 现价较日内低点回升 ≥ s14_rebound_from_low_pct（日内单边上行）；
+      4. 上影 ≤ s14_upper_shadow_max（冲高未回落）；
+      5. 量比 ≥ s14_vr_min；真实换手 ≤ s14_turnover_f_max（不接高位爆量）；
+      6. 现价 ≥ 当日开盘价（绿翻红或高开走强）。
+    """
+    if not (cfg.s14_pct_low <= pct <= cfg.s14_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在[{cfg.s14_pct_low},{cfg.s14_pct_high}]%"
+    day_high = _field_rt_or_y(rt, y, "high")
+    if day_high <= 0:
+        return False, "日内高点缺失"
+    if close_live < day_high * float(cfg.s14_near_high_ratio):
+        return False, f"未贴顶(距日内高{(day_high / close_live - 1) * 100 if close_live > 0 else 99:.2f}%)"
+    if low_d > 0 and (close_live / low_d - 1.0) * 100.0 < float(cfg.s14_rebound_from_low_pct):
+        return False, f"较日低回升不足(<{cfg.s14_rebound_from_low_pct}%)"
+    if (day_high - close_live) / max(close_live, 1e-6) > float(cfg.s14_upper_shadow_max):
+        return False, "冲高回落(上影过长)"
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < float(cfg.s14_vr_min):
+        return False, f"量比({vr:.2f})<{cfg.s14_vr_min}"
+    if _trf(rt, y, close_live) > float(cfg.s14_turnover_f_max):
+        return False, f"真实换手({_trf(rt, y, close_live):.1f}%)过高"
+    day_open = _field_rt_or_y(rt, y, "open")
+    if day_open > 0 and close_live < day_open:
+        return False, "现价低于当日开盘(尚未翻红)"
+    rebound = ((close_live / low_d - 1.0) * 100.0) if low_d > 0 else 0.0
+    return True, f"OK(贴顶, 较日低+{rebound:.1f}%, vr={vr:.2f})"
+
+
+def _strategy_rbreaker_confirm(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    cfg: P4TailScreenerConfig,
+    close_live: float,
+    pct: float,
+    _low_d: float,
+) -> Tuple[bool, str]:
+    """策略十三：水位突破确认（观察档，P4-10）。
+
+    来源：2021 档案《日内交易策略R-breaker》（post/26397）。原帖按昨日 H/L/C 计算
+    R-breaker 水位，突破 R3 入场；本系统无逐笔高频通道，降级为尾盘确认单：
+      1. 需 ≥ 2 根完整日线（取昨日 H/L/C 算水位）；
+      2. 现价 ≥ R1（2P−L，突破昨日区间上沿）；s15_require_above_pivot 时须 ≥ Pivot；
+      3. 涨幅 [s15_pct_low, s15_pct_high]、量比 ≥ s15_vr_min、上影 ≤ s15_upper_shadow_max；
+      4. 命中后 Pivot/R1/S1 写入 detail：跌破 Pivot 视为水位失效（风险位参考）。
+    """
+    if df is None or len(df) < 3:
+        return False, "日线不足(R-breaker需≥2根完整)"
+    lv = _rbreaker_levels(df.iloc[-2])
+    if not lv:
+        return False, "昨日水位计算失败"
+    if close_live < lv["r1"]:
+        return False, f"未站上R1({lv['r1']:.2f})"
+    if cfg.s15_require_above_pivot and close_live < lv["pivot"]:
+        return False, f"未站上Pivot({lv['pivot']:.2f})"
+    if not (cfg.s15_pct_low <= pct <= cfg.s15_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在[{cfg.s15_pct_low},{cfg.s15_pct_high}]%"
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < float(cfg.s15_vr_min):
+        return False, f"量比({vr:.2f})<{cfg.s15_vr_min}"
+    day_high = _field_rt_or_y(rt, y, "high")
+    if day_high > 0 and (day_high - close_live) / max(close_live, 1e-6) > float(cfg.s15_upper_shadow_max):
+        return False, "冲高回落(上影过长)"
+    return True, f"OK(站上R1={lv['r1']:.2f}, Pivot={lv['pivot']:.2f}视为失效线)"
+
+
 def evaluate_p4_tail_screener(
     df: pd.DataFrame,
     rt: Dict[str, Any],
@@ -1251,21 +1378,34 @@ def evaluate_p4_tail_screener(
         ("P4-08·★双均线金叉确认", lambda: _strategy_ma_cross_confirmed(df, rt, y, close_live, pct, cfg)),
     ]
 
+    # 【V36 观察档新增】来自 D:\量化 档案的两条改造确认战法：
+    # 仅产生观察信号（pipeline 👁️ 打标 → 模拟盘买入验证），不独占正选门禁豁免。
+    obs_strats = [
+        ("P4-09·★两点半加速", lambda: _strategy_half_past_accel(df, rt, y, cfg, close_live, pct, low_d)),
+        ("P4-10·★水位突破确认", lambda: _strategy_rbreaker_confirm(df, rt, y, cfg, close_live, pct, low_d)),
+    ]
+
     hits: List[str] = []
     checks: Dict[str, str] = {}
-    for name, fn in strats:
-        try:
-            passed, msg = fn()
-        except Exception as ex:
-            logger.debug("P4 策略 %s 异常: %s", name, ex)
-            passed, msg = False, f"异常:{ex}"
-        checks[name] = msg
-        if passed:
-            hits.append(name)
+    main_hits: List[str] = []
+    obs_hits: List[str] = []
+    for bucket, group in ((main_hits, strats), (obs_hits, obs_strats)):
+        for name, fn in group:
+            try:
+                passed, msg = fn()
+            except Exception as ex:
+                logger.debug("P4 策略 %s 异常: %s", name, ex)
+                passed, msg = False, f"异常:{ex}"
+            checks[name] = msg
+            if passed:
+                bucket.append(name)
+    hits = main_hits + obs_hits
 
     out["strategies"] = hits
     out["strategy_checks"] = checks
-    out["p4_core_screener_pass"] = len(hits) > 0
+    out["p4_core_screener_pass"] = len(main_hits) > 0
+    # 【V36】观察档单发：仅观察战法命中（无任何正选）时才置位，pipeline 据此放行观察行。
+    out["p4_obs_only"] = bool(len(main_hits) == 0 and len(obs_hits) > 0)
     cmw = circ_mv_wan_from(y, rt)
     # 【上线前修复 2026-10-18】北向资金 3 日评分已移除（hk_vol 全库恒为 0，已退役）。
     ind = str(rt.get("industry", "") or y.get("industry", ""))
@@ -1278,6 +1418,9 @@ def evaluate_p4_tail_screener(
         "circ_mv_wan": round(cmw, 2),
         "turnover_f_eff_pct": round(_trf(rt, y, close_live), 3),
         "is_strategic_industry": is_strategic,         # 是否战略赛道
+        # 【V36】R-breaker 水位（P4-10 参考位；跌破 pivot 视为水位失效，作止损参考）
+        "rbreaker": {k: round(v, 4) for k, v in (_rbreaker_levels(df.iloc[-2]) if len(df) >= 3 else {}).items()},
+        "p4_obs_hits": obs_hits,
     }
     # 【V26.88 P4 优化】winner_rate 机构地板：若通过任一策略但 winner_rate 偏低，否决。
     # 【V33.1 审计修复 · P1】原实现只把 p4_core_screener_pass 置 False，strategies 仍原样保留、

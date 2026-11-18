@@ -7,7 +7,7 @@ core/paper_trading/__init__.py — 模拟盘公开 API
 公开 API：
   is_enabled()                 模拟盘是否启用
   load_config()                读配置
-  on_signals(pool, rows)       消费 P3/P4 正式信号 → 买入
+  on_signals(pool, rows)       消费 P2–P5 正式信号 → 买入 / 排队（P5 次日竞价价近似成交）
   on_tick(quotes=None)         持仓阈值监控一帧 → 卖出
   daily_settle(trade_date)     收盘写日净值
   snapshot()                   UI 只读汇总（账户 + 持仓 + 净值 + 排行榜）

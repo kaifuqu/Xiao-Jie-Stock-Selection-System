@@ -2263,6 +2263,8 @@ def _run_scan_push_p2() -> None:
         regime = _resolve_regime_name()
         res = run_scan_engine(["p2"], base, regime=regime, progress_callback=None)
         rows = res.get("p2") or []
+        # 【模拟盘·V36】P2 竞价行 → 当日模拟买入；并在此结算昨日 P5 待执行队列
+        _paper_on_signals_safe("p2", rows)
         # V29 可观测：把「P2 今日命中/观察数」写入心跳，回答「09:25 有几条命中」
         try:
             from data.daemon_observability import write_heartbeat
@@ -2494,6 +2496,8 @@ def _run_scan_push_p5() -> Tuple[bool, int]:
         regime = _resolve_regime_name()
         res = run_scan_engine(["p5"], base, regime=regime, progress_callback=None)
         rows = res.get("p5") or []
+        # 【模拟盘·V36】P5 盘后行 → 待执行队列（次日按 P2 集合竞价价近似成交）
+        _paper_on_signals_safe("p5", rows)
         filtered_rows = []
         if isinstance(rows, list):
             for row in rows:
@@ -4661,14 +4665,17 @@ def _signal_backfill_pipeline() -> None:
                     save_verdict as _gate_save,
                 )
 
-                # 【P0 修复 2026-11-13】先算放行门禁，再把结论嵌进体检报告：
-                # 「-2.01%/笔 = 不许上实盘」这句话必须每天由机器说一遍，
+                # 【P0 修复 2026-11-13】放行门禁结论必须每天嵌进体检报告一起推送：
+                # 「-2.01%/笔 = 不许上实盘」这句话要每天由机器说一遍，
                 # 而不是躺在某份文档里等人想起来。
-                _gate = _gate_eval(con)
+                # 【2026-11-17 修复】一次回测两用：先出体检报告，门禁复用同一份数据。
+                # 旧写法把 gate 当作参数传给 build_honest_report（函数并无此参数），
+                # TypeError 导致整段诚实报告每晚静默失败。
+                _rep = build_honest_report(con)
+                _gate = _gate_eval(con, report=_rep)
+                _rep["gate"] = _gate
                 _gate_prev = _gate_load()
                 _gate_save(_gate)
-
-                _rep = build_honest_report(con, gate=_gate)
                 if _rep.get("available"):
                     _sm = _rep.get("summary") or {}
                     result["honest_summary"] = {

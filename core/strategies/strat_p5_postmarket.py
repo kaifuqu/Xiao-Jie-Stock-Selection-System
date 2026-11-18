@@ -879,6 +879,9 @@ class P5Postmarket:
             # 判定委托给 screener 的 p5_hits_are_actionable：对清单外战法名一律放行，
             # 避免「新增策略忘了登记动作清单 → 静默不进池」。
             res["p5_core_screener_pass"] = bool(p5_hits_are_actionable(hits))
+            # 【V36】观察档单发标记：hits 非空且全部落在「观察」档 ⇒ 仅观察信号
+            # （pipeline 👁️ 打标放行 → 模拟盘买入验证；不改变本池进池口径）
+            res["p5_obs_only"] = bool(hits) and not res["p5_core_screener_pass"]
             res["detail"]["主动作"] = primary_action
             res["detail"]["次级动作"] = "|".join(secondary_actions) if secondary_actions else ""
             res["detail"]["市场状态"] = market_status
@@ -902,6 +905,10 @@ class P5Postmarket:
                 entry_reason = "放量创20日新高，突破有效"
             elif any("P5-25" in h for h in hits):
                 entry_reason = "MACD金叉上攻，动能确认"
+            elif any("P5-26" in h for h in hits):
+                entry_reason = "首板封板质量好，观察次日低开承接"
+            elif any("P5-27" in h for h in hits):
+                entry_reason = "龙头冲高回落首阴，观察低吸承接"
             elif any("P5-14" in h for h in hits):
                 entry_reason = "欧奈尔趋势模板成立，趋势股配置"
             elif res.get("burst_score", 0.0) >= 85.0 and "假强" not in "|".join(res["risk_tags"]):

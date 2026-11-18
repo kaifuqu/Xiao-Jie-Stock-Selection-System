@@ -26,8 +26,12 @@ TABLE_ACCOUNT = "paper_account"
 TABLE_POSITION = "paper_position"
 TABLE_ORDER = "paper_order"
 TABLE_EQUITY = "paper_equity_daily"
+# 【V36 P2+P5 接入】P5 盘后行的「次日待执行队列」：
+# P5 在收盘后才出信号，按收盘价当日成交存在前视偏差；
+# 因此 P5 行先入队，次日 P2 集合竞价行到达时按集合竞价价（≈开盘价）近似成交。
+TABLE_PENDING_SIGNAL = "paper_pending_signal"
 
-ALL_TABLES = (TABLE_ACCOUNT, TABLE_POSITION, TABLE_ORDER, TABLE_EQUITY)
+ALL_TABLES = (TABLE_ACCOUNT, TABLE_POSITION, TABLE_ORDER, TABLE_EQUITY, TABLE_PENDING_SIGNAL)
 
 _DDL_ACCOUNT = f"""
 CREATE TABLE IF NOT EXISTS {TABLE_ACCOUNT} (
@@ -137,9 +141,31 @@ CREATE TABLE IF NOT EXISTS {TABLE_EQUITY} (
 )
 """
 
+_DDL_PENDING_SIGNAL = f"""
+CREATE TABLE IF NOT EXISTS {TABLE_PENDING_SIGNAL} (
+    pending_id VARCHAR PRIMARY KEY,
+    account_id VARCHAR,
+    signal_date VARCHAR,
+    pool VARCHAR,
+    code VARCHAR,
+    name VARCHAR,
+    price_raw DOUBLE,
+    score DOUBLE,
+    strategy_ids VARCHAR,
+    strategy_names VARCHAR,
+    is_obs BOOLEAN,
+    status VARCHAR,
+    created_ts VARCHAR,
+    executed_trade_date VARCHAR,
+    executed_price DOUBLE,
+    drop_reason VARCHAR,
+    updated_at TIMESTAMP
+)
+"""
+
 
 def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
-    """建四张表 + 幂等索引。DDL 幂等，可重复调用。
+    """建五张表 + 幂等索引。DDL 幂等，可重复调用。
 
     migrate=True（仅在写连接上）时额外执行向后兼容的列迁移：
     老库的 paper_position / paper_order 没有 sizing_scheme 列，
@@ -149,6 +175,7 @@ def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
     con.execute(_DDL_POSITION)
     con.execute(_DDL_ORDER)
     con.execute(_DDL_EQUITY)
+    con.execute(_DDL_PENDING_SIGNAL)
     if migrate:
         _migrate_columns(con)
     con.execute(
@@ -162,6 +189,10 @@ def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
     con.execute(
         f"CREATE INDEX IF NOT EXISTS idx_paper_position_pool "
         f"ON {TABLE_POSITION}(pool)"
+    )
+    con.execute(
+        f"CREATE INDEX IF NOT EXISTS idx_paper_pending_status "
+        f"ON {TABLE_PENDING_SIGNAL}(status, signal_date)"
     )
 
 
@@ -217,7 +248,7 @@ def _self_test() -> None:
     row = _rows(con, f"SELECT order_id, side, code, shares FROM {TABLE_ORDER}")
     assert row and row[0]["order_id"] == "o1", row
     con.close()
-    print("[schema] self-test OK | 4 tables + unique index verified")
+    print("[schema] self-test OK | 5 tables + unique index verified")
 
 
 if __name__ == "__main__":

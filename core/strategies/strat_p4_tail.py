@@ -1047,6 +1047,8 @@ class P4Tail:
                 logger.debug("P4 大盘温度注入失败: %s", _e_oh_p4)
             ev = evaluate_p4_tail_screener(df, rt, self._cfg)
             res["p4_core_screener_pass"] = bool(ev.get("p4_core_screener_pass"))
+            # 【V36】观察档单发标记透传（pipeline 据此放行观察信号行 → 模拟盘买入验证）
+            res["p4_obs_only"] = bool(ev.get("p4_obs_only", False))
             res["p4_veto_reason"] = str(ev.get("veto_reason", "") or "")
             res["p4_strategy_checks"] = dict(ev.get("strategy_checks") or {})
 
@@ -1680,7 +1682,8 @@ class P4Tail:
             # 两者一旦不同步（历史上 winner_floor 那次就是），就会出现「落库了但从未推送」的样本。
             # 现在把这一位显式记下来，标定工具据此剔除。
             try:
-                _gate_tag = "pass" if bool(res.get("p4_core_screener_pass")) else "block"
+                # 【V36】观察档单发时 pipeline 同样豁免金门禁，故 entry_basis 的 gate 位同步为 pass
+                _gate_tag = "pass" if (bool(res.get("p4_core_screener_pass")) or bool(res.get("p4_obs_only"))) else "block"
                 res["entry_basis"] = (
                     f"p4_tail|phase={getattr(phase, 'key', '')}|min={curr_min}"
                     f"|pen={float(res.get('penalty', 0.0) or 0.0):.1f}"

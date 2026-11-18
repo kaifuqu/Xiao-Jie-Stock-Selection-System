@@ -20,6 +20,10 @@
   旧19 →P5-25 MACD金叉趋势
   旧02/03/05/12/13 聚合别名（与档位 mask 重复）删除；旧07 外资连续建仓（北向数据源下线、
   hk_vol 恒 0，自上线起命中恒 0）删除。
+【V36 观察档新增 2026-11】P5-26 首板低开候补 / P5-27 龙头首阴低吸（均为「观察」档）：
+  源自 D:\量化 策略档案（2024《首板低开策略》post/44901 wywy1995、202402《龙头首阴战法改版二》
+  post/36382 游资小码哥）；盘后日线向量化改造，单发只出观察信息（不进池），
+  由 pipeline 👁️ 观察路径进模拟盘买入验证，2-4 周达标后再考虑登记进「低吸/追涨」档。
 ================================================================================
 """
 from __future__ import annotations
@@ -244,6 +248,25 @@ class P5PostmarketConfig:
     strategic_bias_loosen: bool = True
     strategic_bias_high_loose: float = 14.0
     strategic_trend_loosen: bool = True
+    # ---------- 策略廿六（P5-26）：首板低开候补（观察档，源：2024《首板低开策略》post/44901）----------
+    # 原帖：昨日首板涨停（非连板）+ 60 日相对位置 ≤ 0.5 + 次日低开 3–4% 买入、11:28/14:50 了结。
+    # 本系统盘后化：今日收盘识别「首板涨停 + 位置不高 + 封板质量好」→ 次日低开观察计划。
+    s26_limit_pct: float = 9.3            # 今日涨停阈（大票 10cm；20cm 票同样覆盖）
+    s26_pct_prev_max: float = 9.0         # 昨日 pct < 此值 ⇒ 首板（非连板）；昨日缺数据视为不满足
+    s26_close_near_high: float = 0.995    # 收盘 ≥ 当日最高×此值（封板质量）
+    s26_run20_max: float = 0.15           # 20 日动量上限（替代原 rp60 ≤ 0.5 的等价改造）
+    s26_to_low: float = 3.0               # 真实换手下限（%）
+    s26_to_high: float = 18.0             # 真实换手上限（%）
+    s26_vr_min: float = 1.0
+    s26_circ_mv_min_wan: float = 200000.0 # 流通市值 ≥ 20 亿（大票化底线，单位万元）
+    # ---------- 策略廿七（P5-27）：龙头首阴低吸（观察档，源：202402 post/36382 游资小码哥）----------
+    # 原帖主分支（L241）：近有连板（≥2）且涨停总数不过多（8 日 ≤6）+ 当日「开盘即最高、
+    # 收盘回落 ≥2.4% 但仍收平/收红」的首阴形态 + 收盘贴近 250 日新高。
+    s27_near_high250_mult: float = 0.92   # 收盘 ≥ high_250w×此值（250 日新高附近，放宽版）
+    s27_limit_cnt10_min: float = 2.0      # 过去 10 交易日（不含当日）涨停次数 ≥ 2（龙头底色）
+    s27_limit_cnt8_max: float = 6.0       # 过去 8 交易日涨停次数 ≤ 6（连板过多拦截）
+    s27_open_high_mult: float = 0.995     # 开盘 ≥ 当日最高×此值（开盘即最高）
+    s27_close_shadow_mult: float = 0.976  # 收盘 ≤ 当日最高×此值（回落 ≥2.4%，原帖口径）
 
 
 def _resolve_p5_cfg(cfg: Optional[P5PostmarketConfig]) -> P5PostmarketConfig:
@@ -434,6 +457,28 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         _bs = _gc.transform(lambda s: s.rolling(20, min_periods=20).std(ddof=0))
         out["boll_mid"] = _bm
         out["boll_up"] = _bm + 2.0 * _bs
+
+    # ---------------------------------------------------------------------
+    # 【V36 观察档新增】P5-26 / P5-27 所需滞后列
+    #   pct_lag1                   : 昨日 pct_chg（首板判定：今日涨停 + 昨日非涨停）
+    #   close_lag20                : 20 个交易日前收盘（20 日动量 = close/close_lag20 − 1）
+    #   limit_cnt_8 / limit_cnt_10 : 过去 8/10 个交易日（不含当日）涨停次数
+    #                                （龙头首阴的「连板底色 / 连板过多拦截」）
+    #   涨停口径与全系统一致：pct_chg ≥ 9.3（大票 10cm；20cm 票同样覆盖）。
+    # ---------------------------------------------------------------------
+    if "pct_chg" in out.columns:
+        out["pct_lag1"] = g["pct_chg"].shift(1)
+        out["_p5_is_limit"] = pd.to_numeric(out["pct_chg"], errors="coerce") >= 9.3
+        _gl = out.groupby("ts_code", sort=False)
+        out["limit_cnt_8"] = _gl["_p5_is_limit"].transform(
+            lambda s: s.shift(1).rolling(8, min_periods=8).sum()
+        )
+        out["limit_cnt_10"] = _gl["_p5_is_limit"].transform(
+            lambda s: s.shift(1).rolling(10, min_periods=10).sum()
+        )
+        del out["_p5_is_limit"]
+    if "close" in out.columns:
+        out["close_lag20"] = g["close"].shift(20)
 
     out["_bias_live"] = _bias_20_series(out)
 
@@ -816,6 +861,9 @@ _P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
         ("P5-18·★均线发散起点", "追涨"),
         ("P5-17·★均线粘合", "观察"),
         ("P5-21·★高位旗形蓄势", "观察"),
+        # 【V36 观察档新增】盘后确认型：单发只出信息（不独占进池），👁️ 观察路径 → 模拟盘验证
+        ("P5-26·★首板低开候补", "观察"),
+        ("P5-27·★龙头首阴低吸", "观察"),
         ("P5-20·★缩量分歧低吸", "低吸"),
         # 【V35+ 新增】外部策略移植：结构性突破/趋势确认均为追涨档，与源策略「右侧买入」语义一致
         ("P5-22·★双均线金叉", "追涨"),
@@ -970,6 +1018,91 @@ def evaluate_shrink_divergence_mask_p5(
         return False
 
     return True
+
+
+def _p5_mask_first_board_low_open(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
+    """P5-26 首板低开候补（观察档）。源：2024《首板低开策略》(post/44901, wywy1995)。
+
+    原帖条件：昨日首板涨停（非连板）＋60 日相对位置 ≤ 0.5 ＋ 次日低开 3–4% 买入、
+    11:28/14:50 了结。盘后化改造：今日收盘识别「首板 + 位置不高 + 封板质量好」的票，
+    作为次日低开观察计划（👁️ 观察行 → 模拟盘买入验证），不单独进池。
+    等价改造说明：high60 不在数据栈内，原 rp60 ≤ 0.5 用「20 日动量 ≤ s26_run20_max」
+    替代（两者对「位置不高」单调同向）。
+    """
+    close = pd.to_numeric(df["close"], errors="coerce")
+    high = pd.to_numeric(df["high"], errors="coerce")
+    pct = pd.to_numeric(df["pct_chg"], errors="coerce")
+    vr = pd.to_numeric(df["vol_ratio"], errors="coerce")
+    ma20 = pd.to_numeric(df["ma20"], errors="coerce")
+    cm = pd.to_numeric(df["circ_mv"], errors="coerce")
+    to_eff = pd.to_numeric(df["_turnover_f_eff"], errors="coerce")
+    pct_lag1 = (
+        pd.to_numeric(df["pct_lag1"], errors="coerce")
+        if "pct_lag1" in df.columns
+        else pd.Series(np.nan, index=df.index)
+    )
+    close_lag20 = (
+        pd.to_numeric(df["close_lag20"], errors="coerce")
+        if "close_lag20" in df.columns
+        else pd.Series(np.nan, index=df.index)
+    )
+
+    cond = (
+        (pct >= cfg.s26_limit_pct)                                  # 今日涨停
+        & (pct_lag1 < cfg.s26_pct_prev_max)                          # 昨日非涨停 ⇒ 首板（NaN→False）
+        & (close >= high * cfg.s26_close_near_high)                 # 封板质量：收盘贴当日最高
+        & ((close / close_lag20 - 1.0) <= cfg.s26_run20_max)        # 位置不高（20 日动量上限）
+        & (to_eff >= cfg.s26_to_low) & (to_eff <= cfg.s26_to_high)  # 真实换手带
+        & (vr >= cfg.s26_vr_min)
+        & (cm >= cfg.s26_circ_mv_min_wan)                            # 大票化底线
+        & (close > ma20)
+    )
+    return cond.fillna(False)
+
+
+def _p5_mask_dragon_first_yin(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
+    """P5-27 龙头首阴低吸（观察档）。源：202402《龙头首阴战法改版二》(post/36382, 游资小码哥)。
+
+    原帖主分支（源文件 L241）：近有连板（count_limit ≥ 2）且涨停总数不过多（8 日 ≤ 6），
+    当日出现「开盘即最高、收盘回落 ≥ 2.4%、但仍收平/收红」的首阴 K 线，且收盘贴近
+    250 日新高 → 视为龙头首阴低吸点。
+    盘后化：全部条件用日线向量化（涨停口径 pct_chg ≥ 9.3）；250 日新高因数据栈口径
+    放宽为「close ≥ high_250w × s27_near_high250_mult」。仅观察，不单独进池。
+    """
+    open_ = pd.to_numeric(df["open"], errors="coerce")
+    high = pd.to_numeric(df["high"], errors="coerce")
+    close = pd.to_numeric(df["close"], errors="coerce")
+    pre_close = (
+        pd.to_numeric(df["pre_close"], errors="coerce")
+        if "pre_close" in df.columns
+        else pd.Series(np.nan, index=df.index)
+    )
+    h250 = (
+        pd.to_numeric(df["high_250w"], errors="coerce")
+        if "high_250w" in df.columns
+        else pd.Series(np.nan, index=df.index)
+    )
+    lc8 = (
+        pd.to_numeric(df["limit_cnt_8"], errors="coerce")
+        if "limit_cnt_8" in df.columns
+        else pd.Series(np.nan, index=df.index)
+    )
+    lc10 = (
+        pd.to_numeric(df["limit_cnt_10"], errors="coerce")
+        if "limit_cnt_10" in df.columns
+        else pd.Series(np.nan, index=df.index)
+    )
+
+    cond = (
+        (h250 > 0)
+        & (close >= h250 * cfg.s27_near_high250_mult)   # 250 日新高附近
+        & (lc10 >= cfg.s27_limit_cnt10_min)              # 龙头底色：近 10 日 ≥2 板（NaN→False）
+        & (lc8 <= cfg.s27_limit_cnt8_max)                # 连板过多拦截（NaN→False）
+        & (open_ >= high * cfg.s27_open_high_mult)       # 开盘即最高
+        & (close <= high * cfg.s27_close_shadow_mult)    # 收盘自最高回落 ≥2.4%
+        & (close >= pre_close)                           # 仍收平/收红（原帖口径）
+    )
+    return cond.fillna(False)
 
 
 def strategy_masks_p5(
@@ -1380,6 +1513,12 @@ def strategy_masks_p5(
         )
     else:
         masks["P5-21·★高位旗形蓄势"] = pd.Series(False, index=df.index)
+
+    # ---------- 【V36 观察档新增 2026-11】 ----------
+    # 两条盘后观察战法：单发只出「观察」信息（p5_hits_are_actionable=False ⇒ 不自证进池），
+    # pipeline 走 👁️ 观察路径 → 模拟盘买入验证。
+    masks["P5-26·★首板低开候补"] = _p5_mask_first_board_low_open(df, cfg) & _base_ok(df)
+    masks["P5-27·★龙头首阴低吸"] = _p5_mask_dragon_first_yin(df, cfg) & _base_ok(df)
 
     return masks
 

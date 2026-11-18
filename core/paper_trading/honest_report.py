@@ -56,11 +56,16 @@ def build_honest_report(
     slippage_pct: Optional[float] = None,
     lookback_days: int = 180,
     pool: Optional[str] = None,
+    poll_lag_slippage_pct: float = 0.5,
 ) -> Dict[str, Any]:
     """跑真实止损规则回测并汇总成报告数据。
 
     参数留空时**自动取自模拟盘配置**（config.yaml paper_trading），
     保证报告口径与模拟盘/实盘实际执行的规则一致。
+
+    返回的 ``pessimistic`` 是悲观口径汇总（slippage 追加 poll_lag_slippage_pct
+    的出场轮询滞后成本），放行门禁优先使用它；``gate`` 不在本函数内计算，
+    由调用方拿到门禁结论后挂到返回值字典上（避免与 go_live_gate 循环依赖）。
     """
     try:
         from core.stop_rule_backtest import StopRuleConfig, run_stop_rule_backtest
@@ -104,12 +109,35 @@ def build_honest_report(
         strong = [r for r in rows if r["n"] >= STRONG_SAMPLE]
         best = strong[0] if strong else None
         losing = [r for r in rows if r["n"] >= MIN_SAMPLE and r["avg_pnl_pct"] < 0]
+        # 悲观口径：出场监控 30s 一拍，真实成交劣于回测假设价，追加轮询滞后滑点重算一遍。
+        # 放行门禁按悲观口径判（go_live_gate），乐观口径只用于和历史数字对齐。
+        pess: Optional[Dict[str, Any]] = None
+        pess_slippage = float(slippage_pct) + float(poll_lag_slippage_pct)
+        try:
+            pess_cfg = StopRuleConfig(
+                take_profit_pct=float(take_profit_pct),
+                stop_loss_pct=float(stop_loss_pct),
+                day_drop_exit_pct=float(-3.0 if day_drop_pct is None else day_drop_pct),
+                day_rise_exit_pct=float(6.0 if day_rise_pct is None else day_rise_pct),
+                max_hold_days=int(max_hold_days),
+                slippage_pct=pess_slippage,
+            )
+            pres = run_stop_rule_backtest(con, cfg=pess_cfg, pool=pool, lookback_days=lookback_days)
+            if pres.get("available"):
+                pess = {
+                    "summary": pres.get("summary") or {},
+                    "poll_lag_slippage_pct": float(poll_lag_slippage_pct),
+                    "slippage_pct": pess_slippage,
+                }
+        except Exception as e:  # noqa: BLE001
+            _log.warning("[诚实报告] 悲观口径回测失败（已跳过）: %s", e)
         return {
             "available": True,
             "rows": rows,
             "summary": s,
             "best": best,
             "losing": losing,
+            "pessimistic": pess,
             "pending_count": int(res.get("pending_count") or 0),
             "config": {
                 "take_profit_pct": take_profit_pct,
@@ -160,6 +188,15 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
     )
     lines.append("")
 
+    gate = rep.get("gate")
+    if gate:
+        _g_ok = bool(gate.get("allowed"))
+        lines.append(f"{'🟢' if _g_ok else '🔴'} **实盘放行门禁：{'已放行' if _g_ok else '未放行'}**")
+        if not _g_ok:
+            for _gr in [str(x) for x in (gate.get("reasons") or []) if str(x)][:3]:
+                lines.append(f"　· {_gr}")
+        lines.append("")
+
     if n == 0:
         lines.append("暂无可评估成交（信号刚产生或样本不足），继续积累。")
         lines.append("")
@@ -174,6 +211,16 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
         f"　胜率 {wr:.1f}% | 盈利因子 {pf_s} | "
         f"累计净盈亏 ¥{float(s.get('total_pnl_amt') or 0.0):,.0f}（按每笔10万名义本金折算）"
     )
+    pess = rep.get("pessimistic") or {}
+    _p_sum = pess.get("summary") or {}
+    if _p_sum:
+        _p_pf = _p_sum.get("profit_factor")
+        _p_pf_s = ("∞" if _p_pf == float("inf") else ("%.2f" % _p_pf)) if _p_pf is not None else "—"
+        lines.append(
+            f"　悲观口径（+{float(pess.get('poll_lag_slippage_pct') or 0.0):.1f}% 轮询滞后滑点）："
+            f"期望 {float(_p_sum.get('avg_pnl_pct') or 0.0):+.2f}% / 笔 | 盈利因子 {_p_pf_s}"
+            f"（放行门禁按此口径判定）"
+        )
     lines.append("")
     lines.append(
         "　判读：期望>0 才有长期赚钱可能；盈利因子 >1.5 健康、>2 优秀；<1 意味着每笔平均亏。"
@@ -316,6 +363,12 @@ def _self_test() -> None:
                     "take_rate": 20.0, "stop_rate": 70.0, "avg_hold_days": 2.1,
                     "profit_factor": 0.55, "sample_ok": True, "sample_label": "样本充足"}],
         "pending_count": 12,
+        "pessimistic": {"summary": {"n_trades": 99, "win_rate": 40.4, "avg_pnl_pct": -1.62,
+                                    "profit_factor": 0.84, "total_pnl_amt": -16000.0},
+                        "poll_lag_slippage_pct": 0.5, "slippage_pct": 0.6},
+        "gate": {"allowed": False, "checked_at": "2026-11-17 18:30:00",
+                 "reasons": ["期望值为负：-1.62%/笔（悲观口径），数学上必亏",
+                             "盈利因子 0.84 < 1.2（总亏损大于总盈利）"]},
         "config": {"take_profit_pct": 6.0, "stop_loss_pct": -3.0,
                    "day_drop_exit_pct": -3.0, "day_rise_exit_pct": 6.0,
                    "max_hold_days": 10,
@@ -333,7 +386,11 @@ def _self_test() -> None:
     assert "样本不足" in body
     # 口径说明必须出现
     assert "滑点" in body and "次日开盘买入" in body
-    print("[honest_report] self-test OK | 期望为负时正确告警 + 亏损战法被披露")
+    # 门禁结论必须嵌入报告（「不许上实盘」每天由机器复述一遍）
+    assert "实盘放行门禁" in body and "未放行" in body
+    # 悲观口径必须展示（放行门禁按它判定）
+    assert "悲观口径" in body and "-1.62%" in body
+    print("[honest_report] self-test OK | 期望为负时正确告警 + 亏损战法被披露 + 门禁/悲观口径已嵌入")
 
 
 if __name__ == "__main__":

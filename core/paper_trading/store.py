@@ -24,6 +24,7 @@ from core.paper_trading.schema import (
     TABLE_ACCOUNT,
     TABLE_EQUITY,
     TABLE_ORDER,
+    TABLE_PENDING_SIGNAL,
     TABLE_POSITION,
     ensure_paper_tables,
 )
@@ -229,6 +230,83 @@ def order_exists(con: Any, client_order_id: str) -> bool:
         [str(client_order_id)],
     )
     return bool(r)
+
+
+def find_order_by_code(
+    con: Any,
+    code: str,
+    trade_date: str,
+    *,
+    side: str,
+) -> Optional[Dict[str, Any]]:
+    """查某只票某交易日某一方向的最新订单流水（用于待执行队列结算回查）。"""
+    return _row(
+        con,
+        f"SELECT * FROM {TABLE_ORDER} WHERE account_id = ? AND code = ? "
+        f"AND trade_date = ? AND side = ? ORDER BY order_ts DESC LIMIT 1",
+        [ACCOUNT_ID, str(code), str(trade_date), str(side).upper()],
+    )
+
+
+_PENDING_COLS = [
+    "pending_id", "account_id", "signal_date", "pool", "code", "name",
+    "price_raw", "score", "strategy_ids", "strategy_names", "is_obs", "status",
+    "created_ts", "executed_trade_date", "executed_price", "drop_reason", "updated_at",
+]
+
+
+def insert_pending_signal(con: Any, row: Dict[str, Any]) -> None:
+    """插入一条「待执行队列」信号（P5 盘后行 → 次日竞价价近似成交）。"""
+    data = dict(row)
+    data.setdefault("account_id", ACCOUNT_ID)
+    data.setdefault("updated_at", datetime.now())
+    payload = [data.get(c) for c in _PENDING_COLS]
+    ph = ", ".join(["?"] * len(_PENDING_COLS))
+    con.execute(
+        f"INSERT INTO {TABLE_PENDING_SIGNAL} ({', '.join(_PENDING_COLS)}) VALUES ({ph})",
+        payload,
+    )
+
+
+def pending_exists(con: Any, pending_id: str) -> bool:
+    r = _row(
+        con,
+        f"SELECT 1 AS x FROM {TABLE_PENDING_SIGNAL} WHERE pending_id = ? LIMIT 1",
+        [str(pending_id)],
+    )
+    return bool(r)
+
+
+def load_pending_signals(con: Any, *, status: str = "PENDING", limit: int = 500) -> List[Dict[str, Any]]:
+    return _rows(
+        con,
+        f"SELECT * FROM {TABLE_PENDING_SIGNAL} WHERE account_id = ? AND status = ? "
+        f"ORDER BY signal_date ASC, score DESC LIMIT ?",
+        [ACCOUNT_ID, str(status), int(limit)],
+    )
+
+
+def update_pending_signal(
+    con: Any,
+    pending_id: str,
+    *,
+    status: str,
+    executed_trade_date: Optional[str] = None,
+    executed_price: Optional[float] = None,
+    drop_reason: Optional[str] = None,
+) -> None:
+    con.execute(
+        f"UPDATE {TABLE_PENDING_SIGNAL} SET status = ?, executed_trade_date = ?, "
+        f"executed_price = ?, drop_reason = ?, updated_at = ? WHERE pending_id = ?",
+        [
+            str(status),
+            executed_trade_date,
+            None if executed_price is None else float(executed_price),
+            drop_reason,
+            datetime.now(),
+            str(pending_id),
+        ],
+    )
 
 
 def load_orders(

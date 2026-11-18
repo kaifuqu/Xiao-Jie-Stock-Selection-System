@@ -7,10 +7,12 @@ core/paper_trading/daemon_hooks.py — 守护进程挂钩层
 这样模拟盘的任何异常都不会波及 P3/P4 扫描与企微推送主链路。
 
 挂钩点：
-  1. P3/P4 扫描出正式行之后 → paper_on_signals_safe(pool, rows)
-  2. 每 monitor_interval_sec 一拍（交易时段） → paper_tick_job()
-  3. 15:05 收盘 → paper_settle_job()
-  4. 08:40 建表初始化 → paper_init_job()
+  1. P2/P3/P4 扫描出正式行之后 → paper_on_signals_safe(pool, rows)（当日买入）
+     · P2 时刻额外结算「昨日 P5 待执行队列」（V36：P5 盘后行 → 次日竞价价近似成交）
+  2. P5 盘后扫描出正式行之后 → paper_on_signals_safe("p5", rows)（仅入队，不当日成交）
+  3. 每 monitor_interval_sec 一拍（交易时段） → paper_tick_job()
+  4. 15:05 收盘 → paper_settle_job()
+  5. 08:40 建表初始化 → paper_init_job()
 
 【交易时段】
   09:15-11:30 / 13:00-15:00（含 14:57-15:00 收盘集合竞价尾段）。

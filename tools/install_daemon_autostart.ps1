@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+﻿# -*- coding: utf-8 -*-
 <#
 .SYNOPSIS
     安装 / 卸载「守护进程自启」与「外置看门狗」两个 Windows 计划任务（P0 修复）。

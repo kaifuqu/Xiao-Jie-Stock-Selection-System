@@ -1120,6 +1120,171 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
     return {"pool": pool_key, "bought": bought, "skipped": skipped, "details": results, "cash": cash}
 
 
+# ==================== 【V36·P2+P5 接入】P5 待执行队列 ====================
+# P5 在 20:05 盘后出信号，按当晚收盘价「当日成交」存在前视偏差；
+# 因此 P5 行只入队，等次日 P2 集合竞价行到达时按竞价价（≈开盘价）近似成交。
+
+_PENDING_MAX_CALENDAR_DAYS = 5
+
+
+def _pending_id(signal_date: str, code: str) -> str:
+    return f"{ACCOUNT_ID}|p5|{signal_date}|{code}"
+
+
+def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Dict[str, Any]:
+    """P5 盘后正式行 → 待执行队列（同一 (信号日, 代码) 幂等去重）。"""
+    if not sigs:
+        return {"pool": "p5", "bought": 0, "skipped": 0, "pending": 0, "reason": "NO_SIGNAL"}
+
+    @store.write_transaction
+    def _tx(con: Any) -> int:
+        signal_date = store.today_yyyymmdd()
+        created = store.now_bj().strftime("%Y-%m-%d %H:%M:%S")
+        store.ensure_account(con, initial_capital=cfg.initial_capital)
+        queued = 0
+        for sig in sigs:
+            pid = _pending_id(signal_date, sig["code"])
+            if store.pending_exists(con, pid):
+                continue
+            raw = sig.get("signal_raw") or {}
+            is_obs = bool(raw.get("p5_obs_only")) or any(
+                "👁️" in str(raw.get(k) or "") for k in ("操盘提示", "风险标签")
+            )
+            store.insert_pending_signal(
+                con,
+                {
+                    "pending_id": pid,
+                    "signal_date": signal_date,
+                    "pool": "p5",
+                    "code": sig["code"],
+                    "name": sig["name"],
+                    "price_raw": float(sig["price"]),
+                    "score": float(sig.get("score") or 0.0),
+                    "strategy_ids": ",".join(sig.get("strategy_ids") or []),
+                    "strategy_names": ",".join(sig.get("strategy_names") or []),
+                    "is_obs": is_obs,
+                    "status": "PENDING",
+                    "created_ts": created,
+                },
+            )
+            queued += 1
+        return queued
+
+    queued = _tx()
+    return {
+        "pool": "p5",
+        "bought": 0,
+        "skipped": 0,
+        "pending": queued,
+        "reason": "QUEUED" if queued else "NO_NEW",
+    }
+
+
+def _execute_pending_p5(price_map: Dict[str, float], cfg: PaperTradingConfig) -> Dict[str, Any]:
+    """次日 P2 竞价行到达时结算 P5 待执行队列。
+
+    price_map: 当日 P2 快照的 {代码: 集合竞价参考价}（≈开盘价，防前视）。
+    覆盖不到的代码留在队列里等下一次；超过 N 个自然日未成交的作废（EXPIRED）。
+    """
+    from datetime import datetime as _dt
+
+    trade_date = store.today_yyyymmdd()
+
+    def _age_days(sd: str) -> Optional[int]:
+        try:
+            return (_dt.strptime(trade_date, "%Y%m%d") - _dt.strptime(sd, "%Y%m%d")).days
+        except (TypeError, ValueError):
+            return None
+
+    @store.write_transaction
+    def _prep(con: Any) -> Dict[str, Any]:
+        items: List[Dict[str, Any]] = []
+        expired = 0
+        for it in store.load_pending_signals(con, status="PENDING"):
+            sd = str(it.get("signal_date") or "")
+            age = _age_days(sd)
+            if age is None or age > _PENDING_MAX_CALENDAR_DAYS:
+                store.update_pending_signal(
+                    con, str(it["pending_id"]), status="EXPIRED", drop_reason="STALE_OVER_N_DAYS"
+                )
+                expired += 1
+                continue
+            if sd >= trade_date:
+                continue
+            price = float(price_map.get(str(it.get("code") or "")) or 0.0)
+            if price <= 0:
+                continue
+            items.append({**it, "exec_price_hint": price})
+        return {"items": items, "expired": expired}
+
+    prep = _prep()
+    items = prep["items"]
+    if not items:
+        return {"executed": 0, "dropped": 0, "expired": prep["expired"], "reason": "NONE_READY"}
+
+    sigs: List[Dict[str, Any]] = []
+    for it in items:
+        ids = [x for x in str(it.get("strategy_ids") or "").split(",") if x]
+        names = [x for x in str(it.get("strategy_names") or "").split(",") if x]
+        sigs.append(
+            {
+                "code": str(it["code"]),
+                "name": str(it.get("name") or it["code"]),
+                "price": float(it["exec_price_hint"]),
+                "score": float(it.get("score") or 0.0),
+                "strategy_ids": ids,
+                "strategy_names": names,
+                "signal_raw": {
+                    "pending_from": str(it.get("signal_date") or ""),
+                    "p5_obs_only": bool(it.get("is_obs")),
+                    "price_raw_prev": float(it.get("price_raw") or 0.0),
+                },
+            }
+        )
+
+    out = _on_signals_tx("p5", sigs, cfg, allow_new=True)
+    details = list(out.get("details") or [])
+    try:
+        _notify_paper_buys_safe("p5", details, cfg)
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘][p5→次日] 买入推送异常（已吞）: %s", e)
+    bought_codes = {str(d.get("code")) for d in details}
+    price_by_code = {str(d.get("code")): d.get("price") for d in details}
+
+    @store.write_transaction
+    def _mark(con: Any) -> Dict[str, int]:
+        executed = dropped = 0
+        for it in items:
+            code = str(it["code"])
+            pid = str(it["pending_id"])
+            if code in bought_codes:
+                store.update_pending_signal(
+                    con, pid, status="EXECUTED", executed_trade_date=trade_date,
+                    executed_price=price_by_code.get(code),
+                )
+                executed += 1
+                continue
+            skip = store.find_order_by_code(con, code, trade_date, side="SKIP")
+            if skip:
+                store.update_pending_signal(
+                    con, pid, status="DROPPED", drop_reason=str(skip.get("skip_reason") or "SKIP")
+                )
+                dropped += 1
+        return {"executed": executed, "dropped": dropped}
+
+    marked = _mark()
+    _log.info(
+        "[模拟盘][p5→次日] 待执行=%d 成交=%d 放弃=%d 过期=%d",
+        len(items), marked["executed"], marked["dropped"], prep["expired"],
+    )
+    return {
+        "executed": marked["executed"],
+        "dropped": marked["dropped"],
+        "expired": prep["expired"],
+        "candidates": len(items),
+    }
+
+
 def load_today_buy_orders(trade_date: Optional[str] = None) -> List[Dict[str, Any]]:
     """读取指定交易日的全部 BUY 订单（用于补推历史买入通知）。
 
@@ -1290,15 +1455,19 @@ def _notify_paper_buys_safe(pool_key: str, buys: List[Dict[str, Any]], cfg: Pape
 
 
 def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = None, allow_new: bool = True) -> Dict[str, Any]:
-    """消费扫描结果：过滤 → 排序 → 买入。永不抛出。
+    """消费扫描结果：过滤 → 排序 → 买入/排队。永不抛出。
 
-    pool_key: 'p3' / 'p4'
+    pool_key: 'p2' / 'p3' / 'p4' / 'p5'
+      · p2/p3/p4（分时可用池）：正式行 → 当日按行内现价模拟买入；
+        p2 额外承担「昨日 P5 待执行队列」的结算（用今日集合竞价价 ≈ 开盘价）
+      · p5（盘后池）：正式行 → 入「待执行队列」，次日结算，
+        避免盘后按收盘价成交的前视偏差
     rows: run_scan_engine 返回的正式行 list
     """
     c = cfg or load_config()
     pk = str(pool_key or "").strip().lower()
     try:
-        if pk not in ("p3", "p4"):
+        if pk not in ("p2", "p3", "p4", "p5"):
             return {"pool": pk, "bought": 0, "skipped": 0, "reason": "INVALID_POOL"}
         if not c.enabled or not allow_new:
             return {"pool": pk, "bought": 0, "skipped": 0, "reason": SKIP_DISABLED}
@@ -1308,9 +1477,32 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
             if sig is not None:
                 sig["pool"] = pk
                 sigs.append(sig)
+        if pk == "p5":
+            out = _queue_pending_p5(sigs, c)
+            _log.info("[模拟盘][p5] 入队=%d（次日按集合竞价价近似成交）", int(out.get("pending") or 0))
+            return out
+        pre: Optional[Dict[str, Any]] = None
+        if pk == "p2":
+            # 先结算昨日 P5 待执行队列（用今日集合竞价价），再处理 P2 自身信号
+            price_map: Dict[str, float] = {}
+            for sig in sigs:
+                try:
+                    price_map[sig["code"]] = float(sig["price"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+            try:
+                pre = _execute_pending_p5(price_map, c)
+            except Exception as e:  # noqa: BLE001
+                _log.warning("[模拟盘][p5→次日] 待执行队列结算异常（已吞）: %s", e, exc_info=True)
+                pre = None
         if not sigs:
-            return {"pool": pk, "bought": 0, "skipped": 0, "reason": "NO_SIGNAL"}
+            out = {"pool": pk, "bought": 0, "skipped": 0, "reason": "NO_SIGNAL"}
+            if pre is not None:
+                out["pending_p5"] = pre
+            return out
         out = _on_signals_tx(pk, sigs, c, allow_new=True)
+        if pre is not None:
+            out["pending_p5"] = pre
         _log.info(
             "[模拟盘][%s] 候选=%d 买入=%d 跳过=%d 现金=%.2f",
             pk, len(sigs), int(out.get("bought") or 0), int(out.get("skipped") or 0), _f(out.get("cash"), 0.0),

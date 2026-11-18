@@ -272,7 +272,7 @@ def _p3_strategy_tier(hit: str) -> str:
         return "core"
     if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破"]):
         return "aux"
-    if "缩量分歧低吸" in s or "RSI超跌反转" in s:
+    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步平台突破"]):
         return "obs"
     return "aux"
 
@@ -557,8 +557,8 @@ class P3Intraday:
                 # 【V26.88 新增】移动止损提示
                 "trailing_stop": "浮盈>5%时止损上调至成本价；浮盈>8%时止损上调至今日最低价*0.97",
             }
-        # 连板股策略
-        if any("P4-07" in h or "连板" in h for h in core_hits):
+        # 连板股策略（V36 审计：原条件混有跨池旧编号 "P4-07"（P3 命中名不含该 ID，纯死串），已删除，保留关键词判断）
+        if any("连板" in h for h in core_hits):
             return {
                 "aggressive": "回踩MA5-1%止损",
                 "moderate": "回踩VWAP-0.5%止损",
@@ -918,6 +918,8 @@ class P3Intraday:
             # ================= 物理胸甲：硬阈值筛选（流式友好，仅尾部 + rt）=================
             ev = evaluate_p3_intraday_screener(df, rt, self._cfg)
             res["p3_core_screener_pass"] = bool(ev.get("p3_core_screener_pass"))
+            # 【V36】观察档单发标记透传（pipeline 据此放行 👁️ 观察信号行并送模拟盘验证）
+            res["p3_obs_only"] = bool(ev.get("p3_obs_only", False))
             res["p3_veto_reason"] = str(ev.get("veto_reason", "") or "")
             res["p3_strategy_checks"] = dict(ev.get("strategy_checks") or {})
 

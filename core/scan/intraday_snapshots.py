@@ -280,11 +280,11 @@ def _format_p4_trade_language(hits, stock_memory_score=0.0, sector_beta=1.0, clo
 
 def _p3_hit_tier(hit: str) -> str:
     s = str(hit or "")
-    if any(k in s for k in ["右侧起爆", "均线回踩低吸", "巨头连贯发力", "倍量启动延续"]):
+    if any(k in s for k in ["右侧起爆", "均线回踩低吸", "巨头连贯发力", "倍量启动延续", "质量趋势底仓"]):
         return "主战法"
     if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破"]):
         return "辅助标签"
-    if "缩量分歧低吸" in s:
+    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步突破"]):
         return "观察项"
     return "辅助标签"
 
