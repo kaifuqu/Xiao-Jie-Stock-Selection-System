@@ -36,6 +36,8 @@
 - [附录 A：P3 战法旧编号 → 新编号对照](#附录-ap3-战法旧编号--新编号对照)
 - [附录 B：config.yaml 顶层节点索引](#附录-bconfigyaml-顶层节点索引)
 - [附录 C：运行时状态文件与日志清单](#附录-c运行时状态文件与日志清单)
+- [附录 D：故障排查剧本（现象 → 根因 → 处置）](#附录-d故障排查剧本现象--根因--处置)
+- [附录 E：首次部署配置清单（脱敏）](#附录-e首次部署配置清单脱敏)
 
 ---
 
@@ -50,7 +52,7 @@
 | 阶段 | 中文定位 | 触发时点 | 票源 | 输出 |
 | --- | --- | --- | --- | --- |
 | **P1** | 底仓重建（候选池） | 19:55（晚间链）＋早盘补位 | 全市场（≥120 亿流通） | 主池 ≤120 只，供 P2~P4 扫描 |
-| **P2** | 竞价突袭 | 09:26 | P1 主池 ∪ 昨日 P5 名单 | 竞价正式信号 + 昨日 P5 队列按竞价价成交（模拟盘） |
+| **P2** | 竞价突袭 | 09:26 | P1 主池 ∪ 昨日 P5 名单 | 竞价正式信号 + 昨日 P5 队列按竞价价成交（模拟盘；P2 零正式信号也结算） |
 | **P3** | 盘中信号 | 交易时段每 150 秒 | P1 主池 ∪ 昨日 P5 观察名单（并扫） | 盘中正式信号（模拟盘实时买入） |
 | **P4** | 盘尾信号 | 14:31/36/41/46/51 共五拍 | 同 P3 票源 | 尾盘正式信号（模拟盘买入） |
 | **P5** | 盘后真龙（次日验证） | 20:05（晚间链）＋09:35 早盘验证 | 全市场（≥120 亿流通） | 盘后名单 → 入待执行队列 → 次日 09:26 竞价价成交 |
@@ -545,7 +547,7 @@ P1 打分由「多维平滑评分（score_calibration）+ 组合乘数 + 周线�
 
 ### 7.7 昨日的 P5 待执行队列（V36 新增）
 
-P5（昨日 20:05）的正式名单不直接按昨日收盘买入，而是**入待执行队列**；次日 09:26 P2 扫描时刻，按**竞价价**近似成交（模拟盘），确保「P5 的次日验证」在模拟盘账本可复现。日志特征：`[模拟盘][p5] 入队=N`（昨日晚间）与 `[模拟盘][p5→次日] 待执行=… 成交=…`（次日 09:26 后）。
+P5（昨日 20:05）的正式名单不直接按昨日收盘买入，而是**入待执行队列**；次日 09:26 P2 扫描时刻，按**竞价价**近似成交（模拟盘），确保「P5 的次日验证」在模拟盘账本可复现。日志特征：`[模拟盘][p5] 入队=N`（昨日晚间）与 `[模拟盘][p5→次日] 待执行=… 成交=…`（次日 09:26 后）。**2026-11-18 起结算挂在独立钩子：即使 P2 当日零正式信号，09:26 也会无条件结算队列（旧逻辑在零信号日会滞留一天，已修复）。**
 
 ---
 
@@ -964,7 +966,8 @@ P5（昨日 20:05）的正式名单不直接按昨日收盘买入，而是**入�
 
 | 项目 | 取值 | 说明 |
 | --- | --- | --- |
-| 买入来源 | P3 / P4 正式信号 + P5 次日队列 | P1/P2 当日不参与 |
+| 买入来源 | P3 / P4 正式信号 + P5 次日队列 | P1/P2 当日不参与；P5 次日队列在 09:26 **无条件结算**（P2 当日零正式信号也照常成交，2026-11-18 修复） |
+| 初始资金 | **300 万**（`initial_capital: 3000000.0`） | 原 100 万（20 只×5 万敞口）＋2026-11-18 追加 200 万缓冲；中途加资后净值基线按 300 万重算（操作见 14.6.1） |
 | 排除对象 | 观察池、执行层级 C、建议仓位 0%、现价 ≤0、非法 pool | 与五池扫描过滤口径一致 |
 | 买入价 | 信号现价 + 0.1% 滑点上浮 | 模拟盘报价偏离上一现价 >20%（`quote_stale_deviation_pct`）视为无效报价不动 |
 | 单票仓位 | **固定 5 万/只**（`position_mode: fixed_amount`，整手 100 股） | 与总资产脱钩，20 只总敞口恰 100%，横向可比 |
@@ -1025,7 +1028,27 @@ paper_trading:
 
 - 与主库同库，遵守单写者约束；所有 daemon 挂钩点 try/except 全吞，模拟盘异常不会打断扫描与推送。
 - 重置实验：`python tools\reset_paper_experiment.py`（清空账户与流水，重新 100 日）。
-- 回归测试：`python tools\_test_paper_trading.py`（隔离临时 DuckDB，17+ 项断言，不碰主库）。
+- 回归测试：`python tools\_test_paper_trading.py`（隔离临时 DuckDB，20 项断言 T1~T16，不碰主库）。
+
+#### 14.6.1 增资 / 调整账户资金的标准流程
+
+**注意**：账户初始化（`ensure_account`）只在 `paper_account` 行不存在时生效——**改 `config.yaml` 的 `initial_capital` 不会给存量账户加钱**。中途加资必须按下面四步操作（DuckDB 单写者，先停 daemon）：
+
+```powershell
+# ① 写"人停"标记：维护窗口内看门狗不会把 daemon 拉起来
+'{"reason":"capital_topup"}' | Out-File data\runtime\state\user_manual_stop.json -Encoding utf8
+# ② 停掉守护进程树（等价于关掉 start_daemon 窗口；窗口 PID 可在任务管理器看）
+taskkill /T /F /PID <start_daemon_24x7.bat 窗口对应的 PID>
+# ③ 加资：cash 直接加增量；initial_capital / start_cash 同步为新基线（示例 = 原 100 万 + 200 万）
+python -c "import duckdb;c=duckdb.connect(r'data\quant_data.duckdb');c.execute('UPDATE paper_account SET cash=cash+2000000, initial_capital=3000000, start_cash=3000000, updated_at=CURRENT_TIMESTAMP WHERE account_id=''PAPER_MAIN''');c.close()"
+# ④ 删标记并手动重启（手动路径自带完整体检 gate）
+Remove-Item data\runtime\state\user_manual_stop.json; .\start_daemon_24x7.bat
+```
+
+- 同步改 `config.yaml`：`paper_trading.initial_capital` 改为同一数值，保证日后重建账户口径一致；
+- **口径提醒**：`initial_capital` / `start_cash` 是净值曲线基线，中途调整会让「累计收益率」从新基线起算；**逐笔盈亏、战法归因、已有 `paper_equity_daily` 历史行不受影响**（不重算）；
+- 单票 5 万口径（`position_mode: fixed_amount` + `fixed_amount_per_position: 50000`）不随加资变化——加资只解除"现金买不进"的瓶颈，不改风险敞口；
+- 2026-11-18 实操记录：100 万 → 300 万（cash 87,151.56 → 2,087,151.56，day=11 持仓与流水原样保留）。
 
 ---
 
@@ -1043,7 +1066,7 @@ paper_trading:
 | 09:05 | 战法榜早盘推送 | — |
 | 09:18 | 早盘合并简报 | 企微一条 Markdown（独立线程，预检） |
 | 09:20（每周一） | 每周心跳 | 每周 1 条，证明系统活着 |
-| 09:26 | **P2 竞价突袭扫描** | 同时结算昨日 P5 待执行队列（竞价价成交） |
+| 09:26 | **P2 竞价突袭扫描** | **同时无条件结算**昨日 P5 待执行队列（竞价价成交；P2 当日零正式信号也照常结算，2026-11-18 修复） |
 | 09:30 / 10:30 / 13:30 / 14:30 | HiThink 盘中轮询 | 4 时点特色数据 |
 | 09:35 | P5 早盘验证快照 | 昨日名单次日表现验证 |
 | 交易时段每 150 秒 | **P3 盘中扫描** | 14:31 起降频让路 P4 |
@@ -1287,6 +1310,9 @@ python tools\daemon_watchdog.py --self-test
 10. **放行门禁一直是红色怎么办？** —— 它是负期望期唯一刹车：先看 `go_live_gate.json` 的 reasons 清单；红牌战法会被报表标注，等 100 日 cohort 与样本量达标后再谈放行。
 11. **想彻底停几天？** —— Ctrl+C（或开 `maintenance_mode`）；恢复时双击 bat。
 12. **数据里出现 <120 亿的票？** —— 不应该出现：查 `_mv_gate` / `enforce_mv_floor` 是否被改动，跑 P0-15。
+13. **`trade_cal 调用失败` / 增量同步反复失败（DNS）？** —— 报错里出现 `getaddrinfo failed / NameResolutionError` 时，根因是**本机域名解析**，不是 tushare 侧。排查：先 `nslookup api.waditu.com 223.5.5.5`（能秒解析即说明默认 DNS 路径有问题）；常见元凶是某块适配器（**尤其是 VPN 虚拟网卡**）首选 DNS 被设成 `8.8.8.8` → 改用 `223.5.5.5` + `119.29.29.29` 并 `ipconfig /flushdns`。若 `LOOP_GAP` 告警与这些重试落在同一时间窗，属同一根因（重试把主循环卡住）。
+14. **09:26 没看到 `[模拟盘][p5→次日]` 结算日志？** —— 2026-11-18 之前的老逻辑挂在 P2 信号处理内，P2 零正式信号的日子不会结算（已改为独立钩子：09:26 无条件结算）。若仍缺失：查 `paper_pending_signal` 是否有 PENDING 堆积、当日是否交易日、报价是否被判无效（`quote_stale_deviation_pct: 20`）。
+15. **`wash_metrics_history.json` 报「拒绝访问 [WinError 5]」？** —— 原子替换 `.tmp → .json` 时目标文件被占用（杀软扫描/并发读），只影响「扫描归因快照」，不影响扫描与交易；偶发可忽略，频发再排查杀软或加锁重试。
 
 ---
 
@@ -1349,6 +1375,46 @@ python tools\daemon_watchdog.py --self-test
 | `data/runtime/verify_reports/` | verify_system | 体检报告归档 |
 | `data/push_history.json` | 推送层 | 防刷去重账本 |
 
+## 附录 D：故障排查剧本（现象 → 根因 → 处置）
+
+| # | 现象（日志/体检特征） | 根因 | 处置 |
+| --- | --- | --- | --- |
+| D1 | P0-10 `WARN`：库内最新交易日 < 应到 | 盘中口径（`盘后口径=False`）只警告；**若收盘后仍缺则转 BLOCKED** | 等 19:45 晚间链自愈；仍缺则按第 21 章第 2 条 `--skip-verify` 受控拉起，次日体检复核 |
+| D2 | P0-11 流水线标记停在上一交易日 | 机器关机/停机错过晚间链 | 查 `sniper_pipeline_state.json` → 等晚间链或受控拉起（同上） |
+| D3 | 09:18 `早盘合并简报：预检未通过`（P1 底仓未就绪） | 08:50 早盘补位同步失败（当日 `p1_cache` 未生成、`last_p1_ok` 非当日） | 先修网络/DNS（见 D4），晚间 P1 全量重建兜底；简报当日缺席属可接受损失 |
+| D4 | `trade_cal 调用失败` / `增量同步失败`：`getaddrinfo failed`、`NameResolutionError` | **本机 DNS 解析**问题（常见：VPN 虚拟网卡把 8.8.8.8/8.8.4.4 塞进解析链） | 适配器 DNS 统一为 `223.5.5.5` + `119.29.29.29`（含 VPN 网卡）→ `ipconfig /flushdns` → `nslookup api.waditu.com 223.5.5.5` 秒解析即修复；VPN 客户端重连可能写回旧 DNS，请在其配置里改 |
+| D5 | `[LOOP_GAP] 主循环中断 10~40s` | 与同步/网络重试同时间窗（DNS 超时把主循环卡住）；也可能是 schedule 同步任务阻塞 | 先按 D4 修 DNS；若与限流相关，查 TushareLimiter 计数与窗口配额 |
+| D6 | `[P3] 未获取全局串行锁 _SCAN_BUSY（None），跳过本次` | 分时快照 / 其它扫描持有全局串行锁 | **设计内行为**：让路一拍，下一个 150s 节拍自动补跑；勿手动干预 |
+| D7 | `wash_metrics_history.json [WinError 5] 拒绝访问` | 原子替换 `.tmp → .json` 时目标被句柄占用（杀软扫描/并发读） | 仅影响扫描归因快照，偶发可忽略；频发再排查杀软或加锁重试 |
+| D8 | 重启时体检报「Daemon 锁为陈旧 sentinel（PID 已不存在）」 | 上轮进程被强杀/重启前体检，sentinel 尚未清理 | 启动时自动清理（日志 `已清理陈旧 sentinel`），属预期；零动作 |
+| D9 | 守护自己停了、看门狗没拉起 | 人停契约（`user_manual_stop.json`）、静默窗口 20:25–21:20、或计划任务未安装 | 见 16.3 / 16.4；双击 bat 手动恢复 |
+| D10 | 到点没收到企微推送 | 去重命中 / 08:50 防刷缓存清空 / webhook 失效 | 依次查 `push_history.json`、`sniper.log` 推送段、主备 webhook（P0-8） |
+| D11 | 09:26 没有 `[模拟盘][p5→次日]` 结算行 | 2026-11-18 前：结算挂在 P2 信号处理内，P2 零正式信号日不结算（**已修复为独立钩子**）；修复后仍缺 = `paper_pending_signal` 堆积或报价无效 | 查待执行表状态、`quote_stale_deviation_pct`（20%）判无效、当日是否交易日 |
+| D12 | `涨停上下文 注入完成: 0/N 只命中` | P1 主池与 HiThink 涨停池不重合（两套口径不同源） | 正常现象，不做处置；命中率异常低时核对 HiThink 拉取时段（09:30/10:30/13:30/14:30） |
+
+**处置原则**：① 先分清「阻塞 / WARN」——体检结论是唯一权威分级；② 用时间锚把日志特征串起来（同一分钟内的报错通常是同一根因的连锁反应）；③ 修完必须 `verify_system.py` + 观察一个完整链路（早盘 08:50→09:26 或晚间 19:45→20:05）；④ daemon 在跑时对主库的读写诊断项一律降级处理（单写者约束）。
+
+## 附录 E：首次部署配置清单（脱敏）
+
+`config.yaml` 含凭据、**不入库**（`.gitignore` 已排除）；新机器 clone 后须自建。以下为必须项与对应校验点（字段结构以仓库内现行文件为模板，缺失项按第六~十五章补齐）：
+
+| 项 | 要求 | 校验 |
+| --- | --- | --- |
+| `tushare.token` | 平台 token 有效 | P0-4 `Tushare token 已配置` |
+| `hithink`（启用 + key） | 启停 + API Key | P0-7 / P1-AI |
+| `deepseek_analysis.api_key` + model | `deepseek-v4-pro` | P1-AI |
+| `notification` 主/备 webhook | 至少主 webhook 可用 | P0-8 |
+| `download.max_days_per_run` | `150`（冷启动一次性拉满，见第四章） | 第四章 / 首次同步 |
+| `database` | 库路径默认 `data/quant_data.duckdb` | P0-6 |
+| 120 亿闸 | `STRATEGY_MIN_CIRC_MV_WAN = 1_200_000`（万元）不可改宽 | P0-4 / P0-15 |
+| `strategies` / `strategy_scores` | 五池参数 + 28 条战法权重表完整 | P0-4 `strategy_scores: 28 条` |
+| `paper_trading` | `enabled: true`、`initial_capital: 3000000.0`、`position_mode: fixed_amount`、`fixed_amount_per_position: 50000`、`max_positions: 20` | 第十四章 |
+| `server.resource_profile` | `standard`（P3 150s / P4 五拍） | 第十五章 |
+| `scan_async.embed_worker_in_streamlit` | `false`（守护与 UI 互斥，避免双 worker） | 第三章 / 16.1 |
+| `daemon_alert_silence` | 可选；7 类已知噪音静默 | 20.1 |
+
+**部署顺序**：安装依赖（`_pyenv` 或 requirements）→ 首次冷启动同步（≥130 个交易日，见 4.9）→ `python verify_system.py`（须无阻塞项）→ `start_daemon_24x7.bat` 常驻 → 按 16.4 安装看门狗与登录自启。
+
 ---
 
-*本文档随版本维护：参数口径以 `config.yaml` 为准；架构与机制描述对应 V32.0（2026-11-18）。不构成投资建议。*
+*本文档随版本维护：参数口径以 `config.yaml` 为准；架构与机制描述对应 V32.0（2026-11-18，含模拟盘 300 万加资与 09:26 队列无条件结算口径）。不构成投资建议。*

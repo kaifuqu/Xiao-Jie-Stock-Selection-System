@@ -88,7 +88,7 @@ pip install -r requirements.lock
 
 ### 2. 配置
 
-`config.yaml` 含 Tushare token、HiThink / DeepSeek API Key、企微 Webhook 等**明文凭据**，出于安全考虑**不入版本库**。新环境需要自行准备（字段结构可参考说明书第四章），并确保：
+`config.yaml` 含 Tushare token、HiThink / DeepSeek API Key、企微 Webhook 等**明文凭据**，出于安全考虑**不入版本库**。新环境需要自行准备（字段结构可参考说明书第四章与附录 E 部署清单），并确保：
 
 - `data_fetch` 相关市值门槛不低于 120 亿（`DATA_FETCH_MIN_TOTAL_MV_WAN`）
 - 企微 Webhook 至少配置一条（主 + 备）
@@ -162,7 +162,7 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | **最详细版使用说明书（参数字典）**，V32.0，2026-11-18：全阶段（P1~P5/模拟盘/守护调度/风控/门禁）战法清单与参数构成逐项说明 |
+| [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | **最详细版使用说明书（21 章 + 5 附录）**，V32.0，2026-11-18：全阶段（P1~P5/模拟盘/守护调度/风控/门禁）战法清单与参数构成逐项说明；附录含战法编号对照、参数索引、状态文件清单、**故障排查剧本（附录 D）**、**首次部署配置清单（附录 E）** |
 | [docs/SYSTEM_OVERVIEW.md](docs/SYSTEM_OVERVIEW.md) | **系统说明书（总纲）**，V32.0，含架构/数据模型/战法库/运维/审计记录（第十一章为 2026-11-17 全量审计） |
 | [DEPLOY_NEW_MACHINE.md](DEPLOY_NEW_MACHINE.md) | 换机部署指南（配套 `deploy_new_machine.bat`） |
 | [docs/TRADER_DAILY_WORKFLOW.md](docs/TRADER_DAILY_WORKFLOW.md) | 交易员每日工作流（人工操作清单） |
