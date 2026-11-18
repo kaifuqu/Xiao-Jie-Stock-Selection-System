@@ -65,8 +65,11 @@ def _run(name, fn):
         RESULTS.append((name, "PASS", ""))
         print(f"  [PASS] {name}")
     except AssertionError as e:
-        RESULTS.append((name, "FAIL", str(e)))
-        print(f"  [FAIL] {name}: {e}")
+        # 带上断言行号：只有空断言消息时也能立刻定位（路由到本文件里的具体行）
+        tb = traceback.extract_tb(e.__traceback__)
+        loc = f" @L{tb[-1].lineno}" if tb else ""
+        RESULTS.append((name, "FAIL", f"{e}{loc}"))
+        print(f"  [FAIL] {name}: {e}{loc}")
     except Exception as e:  # noqa: BLE001
         RESULTS.append((name, "ERROR", f"{type(e).__name__}: {e}"))
         print(f"  [ERROR] {name}: {type(e).__name__}: {e}")
@@ -389,6 +392,102 @@ def main():
         cfg_off = _cfg(enabled=True, day_rise_exit_pct=0.0)
         r3 = on_tick(quotes={"600512": {"price": 10.08, "pre_close": 9.50, "volume": 100000}}, cfg=cfg_off)
         assert int(r3["sold"]) == 0, f"规则关闭后不应卖: {r3}"
+        _clear_positions()
+
+    # ------------------------------------------------ T5d/T5e 破均线离场
+    # 【2026-11-18 用户抛出要求】① 破 20 日线立即清仓（涨跌都卖）；
+    #   ② 破 10 日线容忍到 14:55，仍未拉回均线上方才强制清仓。
+    def _seed_daily(code: str, closes_near_to_far, end_yyyymmdd: str):
+        """往隔离库 daily_data 写入收盘序列（近→远），供均线规则查询。"""
+        from datetime import datetime as _dtn, timedelta as _tdd
+
+        d0 = _dtn.strptime(end_yyyymmdd, "%Y%m%d").date()
+
+        def _fn(con):
+            con.execute(
+                "CREATE TABLE IF NOT EXISTS daily_data (code VARCHAR, trade_date VARCHAR, close DOUBLE)"
+            )
+            for i, px in enumerate(closes_near_to_far):
+                con.execute(
+                    "INSERT INTO daily_data VALUES (?, ?, ?)",
+                    [code, (d0 - _tdd(days=i)).strftime("%Y%m%d"), float(px)],
+                )
+            return True
+
+        _w(_fn)
+
+    def _age_position(code: str):
+        def _fn(con):
+            con.execute("UPDATE paper_position SET buy_date = ? WHERE code = ?", [_yesterday(), code])
+            return True
+
+        _w(_fn)
+
+    def t5d():
+        from core.paper_trading.engine import EXIT_MA20_BREAK
+
+        _clear_positions()
+        _seed_daily("600601", [12.0] * 20, _yesterday())  # MA20 = 12.00
+        out = on_signals("p3", [_sig("P3-07·破20日线", "600601", 11.90)], cfg=cfg)
+        assert int(out["bought"]) == 1, out
+        _age_position("600601")
+        # 现价 12.05 ≥ MA20(12.00)：不卖（当日仅 +0.42%，其它阈值均未触发）
+        r1 = on_tick(quotes={"600601": {"price": 12.05, "pre_close": 12.00, "volume": 100000}}, cfg=cfg)
+        assert int(r1["sold"]) == 0, f"MA20 上方不应卖: {r1}"
+        # 现价 11.95 < MA20(12.00)：破线立即清仓；相对买入价 11.90 仍是浮盈（验证「不论盈亏」）
+        r2 = on_tick(quotes={"600601": {"price": 11.95, "pre_close": 12.00, "volume": 100000}}, cfg=cfg)
+        assert int(r2["sold"]) == 1, f"破 20 日线应卖: {r2}"
+        t = [x for x in _r(lambda con: store.load_closed_positions(con)) if x["code"] == "600601"]
+        assert len(t) == 1 and t[0]["exit_reason"] == EXIT_MA20_BREAK, t
+        assert "ma20=12.000" in str(t[0].get("note") or ""), t[0]
+        # 总开关关闭 → 同一破线报价不应卖
+        _seed_daily("600604", [12.0] * 20, _yesterday())
+        out2 = on_signals("p3", [_sig("P3-07·均线关闭", "600604", 11.90)], cfg=cfg)
+        assert int(out2["bought"]) == 1, out2
+        _age_position("600604")
+        cfg_off = _cfg(enabled=True, ma_exit_enabled=False)
+        r3 = on_tick(quotes={"600604": {"price": 11.95, "pre_close": 12.00, "volume": 100000}}, cfg=cfg_off)
+        assert int(r3["sold"]) == 0, f"均线规则关闭后不应卖: {r3}"
+        _clear_positions()
+
+    def t5e():
+        from datetime import datetime as _dtn
+
+        from core.paper_trading.engine import EXIT_MA10_LATE_BREAK
+
+        _clear_positions()
+        _seed_daily("600602", [11.0] * 10, _yesterday())  # MA10 = 11.00（仅 10 根，MA20 规则不参与）
+        out = on_signals("p3", [_sig("P3-08·破10日线", "600602", 11.00)], cfg=cfg)
+        assert int(out["bought"]) == 1, out
+        _age_position("600602")
+        # 14:30 破 10 日线：容忍，不卖（给日内拉回机会）
+        r1 = on_tick(
+            quotes={"600602": {"price": 10.90, "pre_close": 11.00, "volume": 100000}},
+            cfg=cfg,
+            now_bj=_dtn(2026, 11, 18, 14, 30, 0),
+        )
+        assert int(r1["sold"]) == 0, f"14:30 破线应容忍: {r1}"
+        # 14:56 仍低于 10 日线 → 强制清仓
+        r2 = on_tick(
+            quotes={"600602": {"price": 10.85, "pre_close": 11.00, "volume": 100000}},
+            cfg=cfg,
+            now_bj=_dtn(2026, 11, 18, 14, 56, 0),
+        )
+        assert int(r2["sold"]) == 1, f"14:55 未拉回应强平: {r2}"
+        t = [x for x in _r(lambda con: store.load_closed_positions(con)) if x["code"] == "600602"]
+        assert len(t) == 1 and t[0]["exit_reason"] == EXIT_MA10_LATE_BREAK, t
+        assert "ma10=11.000" in str(t[0].get("note") or ""), t[0]
+        # 尾段已站回 10 日线 → 不卖
+        _seed_daily("600603", [11.0] * 10, _yesterday())
+        out2 = on_signals("p3", [_sig("P3-08·拉回", "600603", 11.00)], cfg=cfg)
+        assert int(out2["bought"]) == 1, out2
+        _age_position("600603")
+        r3 = on_tick(
+            quotes={"600603": {"price": 11.02, "pre_close": 11.00, "volume": 100000}},
+            cfg=cfg,
+            now_bj=_dtn(2026, 11, 18, 14, 56, 0),
+        )
+        assert int(r3["sold"]) == 0, f"站回均线不应卖: {r3}"
         _clear_positions()
 
     # ------------------------------------------------ T6
@@ -799,6 +898,8 @@ def main():
         ("T5 阈值边界 -3%/+6%", t5),
         ("T5b 当日跌幅 -3% 无条件离场", t5b),
         ("T5c 当日涨幅 +6% 无条件离场", t5c),
+        ("T5d 破20日线立即清仓（浮盈也卖）", t5d),
+        ("T5e 破10日线14:55未拉回强制清仓", t5e),
         ("T6 T+1 当日不卖", t6),
         ("T7 停牌/跌停不卖", t7),
         ("T7b 涨停买入过滤生产链集成", t7b),

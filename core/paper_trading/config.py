@@ -50,6 +50,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     #   与 take_profit_pct 的区别：止盈看的是「买入价」，这条看的是「今天的涨幅」。
     #   正数 = 启用（6.0 = 当日涨 6% 就跑）；0 = 关闭。
     "day_rise_exit_pct": 6.0,
+    # 【2026-11-18 用户抛出要求】破均线离场（两条，均与持仓盈亏无关，涨跌都卖）：
+    #   ① 现价 < MA20（截至昨日收盘的 20 日均线）→ 立即 100% 清仓；
+    #   ② 现价 < MA10 且时间 ≥ 14:55 仍未拉回均线上方 → 强制清仓
+    #      （14:55 前破 10 日线不卖，给日内拉回机会）。
+    "ma_exit_enabled": True,
+    "ma_break_exit_period": 20,
+    "ma10_late_exit_period": 10,
+    "ma_late_check_time": "14:55",
     "stop_loss_by_board": {
         "main": -3.0,
         "chi_next": -3.0,
@@ -80,6 +88,18 @@ DEFAULT_CONFIG: Dict[str, Any] = {
         "transfer_fee_rate": 0.00001,
     },
 }
+
+
+def _parse_hhmm(text: Any, default: int) -> int:
+    """把 "HH:MM" 解析为当日分钟数；非法输入回落 default。"""
+    try:
+        parts = str(text or "").strip().split(":")
+        h, m = int(parts[0]), int(parts[1])
+        if 0 <= h <= 23 and 0 <= m <= 59:
+            return h * 60 + m
+    except (IndexError, TypeError, ValueError):
+        pass
+    return default
 
 
 def _load_yaml_section() -> Dict[str, Any]:
@@ -143,6 +163,12 @@ class PaperTradingConfig:
     day_drop_exit_pct: float = -3.0
     # 【2026-11-17】当日涨幅离场阈值（正数；0=关闭）。相对昨收，与持仓盈亏无关（止盈性质）。
     day_rise_exit_pct: float = 6.0
+    # 【2026-11-18】破均线离场：MA20 立即清仓；MA10 需 ≥14:55 仍未拉回才清仓（涨跌都卖）
+    ma_exit_enabled: bool = True
+    ma_break_exit_period: int = 20
+    ma10_late_exit_period: int = 10
+    ma_late_check_time: str = "14:55"
+    ma_late_check_minute: int = field(default=895, init=False)
     # 【P0 修复 2026-10-19】按板止损 dict（key=main/chi_next/star，value=负百分比）
     stop_loss_by_board: Dict[str, float] = field(default_factory=lambda: {"main": -3.0, "chi_next": -5.0, "star": -5.0})
     enforce_t_plus_1: bool = True
@@ -184,6 +210,8 @@ class PaperTradingConfig:
             board: 1.0 + float(pct) / 100.0
             for board, pct in (self.stop_loss_by_board or {}).items()
         }
+        # 【2026-11-18】破均线尾段检查时点解析（"HH:MM" → 当日分钟数，默认 14:55=895）
+        self.ma_late_check_minute = _parse_hhmm(self.ma_late_check_time, 895)
 
     def resolve_stop_loss_pct(self, ts_code: str) -> float:
         """返回止损百分比（负数）。
@@ -280,6 +308,17 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
         )
         safe_day_rise_pct = float(DEFAULT_CONFIG["day_rise_exit_pct"])
 
+    # 【2026-11-18】破均线周期校验（2~120，越界/非法回落默认；均线周期写错不能静默生效）
+    def _safe_ma_period(v: Any, default: int) -> int:
+        try:
+            iv = int(v)
+        except (TypeError, ValueError):
+            return default
+        return iv if 2 <= iv <= 120 else default
+
+    safe_ma20_period = _safe_ma_period(merged.get("ma_break_exit_period", 20), 20)
+    safe_ma10_period = _safe_ma_period(merged.get("ma10_late_exit_period", 10), 10)
+
     try:
         return PaperTradingConfig(
             enabled=bool(merged.get("enabled")),
@@ -292,6 +331,10 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             take_profit_pct=float(merged.get("take_profit_pct", 6.0)),
             day_drop_exit_pct=safe_day_drop_pct,
             day_rise_exit_pct=safe_day_rise_pct,
+            ma_exit_enabled=bool(merged.get("ma_exit_enabled", True)),
+            ma_break_exit_period=safe_ma20_period,
+            ma10_late_exit_period=safe_ma10_period,
+            ma_late_check_time=str(merged.get("ma_late_check_time", "14:55") or "14:55").strip(),
             stop_loss_by_board=safe_board,
             enforce_t_plus_1=bool(merged.get("enforce_t_plus_1")),
             lot_size=int(merged.get("lot_size", 100)),

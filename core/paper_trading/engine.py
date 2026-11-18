@@ -4,7 +4,7 @@ core/paper_trading/engine.py — 模拟盘交易引擎
 
 【职责】
   · on_signals(pool_key, rows)：消费 P3/P4 正式候选行，按信号价买入。
-  · on_tick()：交易时段轮询持仓，按 止损 / 当日跌幅 / 止盈 / 当日涨幅 / 到期 五类规则 100% 清仓。
+  · on_tick()：交易时段轮询持仓，按 止损 / 当日跌幅 / 止盈 / 当日涨幅 / 破20日线 / 破10日线(14:55) / 到期 七类规则 100% 清仓。
   · daily_settle()：收盘后写 paper_equity_daily 日净值。
 
 【交易规则（A 股真实约束）】
@@ -15,7 +15,11 @@ core/paper_trading/engine.py — 模拟盘交易引擎
     只要「今天这只票跌了 3%」就卖，不管这笔持仓是浮盈还是浮亏。
   · 当日涨幅离场 = 现价 ≥ 昨收 × (1 + day_rise_exit_pct/100)，默认 +6%：
     只要「今天这只票涨了 6%」就卖，不管这笔持仓整体是浮盈还是浮亏（2026-11-17 用户新增）。
-  · 多条件同时触发时按 止损 > 当日跌幅 > 止盈 > 当日涨幅 > 到期 取原因（风险事件优先记录）。
+  · 破20日线离场 = 现价 < MA20（近 20 个交易日收盘均线，不含当日）→ 无条件 100% 清仓，
+    涨跌都卖（2026-11-18 用户新增）。
+  · 破10日线尾段离场 = 现价 < MA10 且时间 ≥ 14:55 仍未拉回均线 → 强制清仓
+    （14:55 前破线容忍，给日内拉回机会；2026-11-18 用户新增）。
+  · 多条件同时触发时按 止损 > 当日跌幅 > 止盈 > 当日涨幅 > 破20日线 > 破10日线(14:55) > 到期 取原因（风险事件优先记录）。
   · T+1：当日买入次日才可卖（enforce_t_plus_1=True 时）。
   · 100 股整手：不足 1 手直接放弃该信号。
   · 现金不足 / 已持仓 / 停牌 / 跌停封板 / 报价无效 → 跳过并记录 skip_reason。
@@ -64,6 +68,12 @@ EXIT_DAY_DROP = "DAY_DROP"
 #   TAKE_PROFIT = 相对「买入价」整体浮盈 +6%（看这笔持仓赚没赚）
 #   DAY_RISE    = 相对「昨收」当日涨 +6%（不看持仓盈亏，今天涨太猛先锁定）
 EXIT_DAY_RISE = "DAY_RISE"
+# 【2026-11-18 用户抛出要求】破均线离场（两条，与持仓盈亏无关，涨跌都卖）：
+#   MA20_BREAK      = 现价跌破 20 日线（截至昨日收盘口径）→ 立即 100% 清仓（趋势破坏不等尾段）；
+#   MA10_LATE_BREAK = 现价跌破 10 日线且时间 ≥ 14:55 仍未拉回 → 强制清仓
+#                     （14:55 前破线容忍，给日内拉回机会；收盘前收不回均线才卖）。
+EXIT_MA20_BREAK = "MA20_BREAK"
+EXIT_MA10_LATE_BREAK = "MA10_LATE_BREAK"
 # 【P0-3 修复 2026-11-04】到期强平：持有交易日数达到 max_hold_days 仍未被止损/止盈触发时，
 # 按当时价格强制平仓。此前模拟盘完全没有超期逻辑 —— 只要没碰到 ±3%/8% 就无限期持有，
 # 与回测「T+10 收盘强平」口径不一致，导致两套结果永远对不上。
@@ -167,16 +177,12 @@ def has_no_limit_window(list_date: Any, trade_date: Any, board: str) -> bool:
         return False
     idx = _trade_day_index_since(ld, td)
     if idx is None:
-        # 交易日历不可用时的保守降级：按自然日估算（仅上市首周内可能命中）
-        try:
-            d_list = datetime.strptime(ld, "%Y%m%d").date()
-            d_trade = datetime.strptime(td, "%Y%m%d").date()
-        except ValueError:
+        # 交易日历不可用（或目标日早于日历覆盖起点）时的保守降级：
+        # 用「周一至周五」计数代替自然日差——自然日把周末也算作交易日，
+        # 会把新股的 5 日无涨跌幅窗口算短、提前套用涨跌停价（2026-11-18 修复）。
+        idx = _weekday_index_since(ld, td)
+        if idx is None:
             return False
-        if d_trade < d_list:
-            return False
-        gap = (d_trade - d_list).days
-        return gap <= 0 if board == "bse" else gap < NO_LIMIT_DAYS
     if board == "bse":
         return idx <= 0
     return idx < NO_LIMIT_DAYS
@@ -1629,12 +1635,90 @@ def _is_limit_up_locked(
     return float(price) >= _limit_up_price(pre_close, code, name, no_limit=no_limit)
 
 
+def _ma_avg(closes: List[float], period: int) -> float:
+    """近 period 个收盘的简单均值；有效样本不足 period 根返回 0.0（规则不适用——宁可不卖，不误卖）。"""
+    vals: List[float] = []
+    for x in (closes or []):
+        try:
+            fv = float(x or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if fv > 0.0:
+            vals.append(fv)
+    if period <= 0 or len(vals) < int(period):
+        return 0.0
+    return sum(vals[: int(period)]) / float(int(period))
+
+
+def _load_ma_map(con: Any, codes: List[str], today: str, period: int) -> Dict[str, float]:
+    """批量取 {code: MA(period)}（截至昨日收盘口径，不含当日未完成 K 线）。
+
+    daily_data.trade_date 为 'YYYYMMDD' 且随日期有序；取 trade_date < today 的最近 period 根收盘。
+    次新（不足 period 根）或查库失败 → 该码不参与均线规则（降级跳过，绝不阻断其它卖出规则）。
+    """
+    if not codes or int(period) <= 0:
+        return {}
+    # 先探表：daily_data 不存在时绝不发查询（DuckDB 事务内任意语句报错会把整个
+    # write_transaction 置为 aborted，一条降级查询会把本拍其它卖出规则全部带挂）。
+    try:
+        has_tbl = con.execute(
+            "SELECT 1 FROM information_schema.tables WHERE table_name = 'daily_data' LIMIT 1"
+        ).fetchone()
+    except Exception:  # noqa: BLE001
+        return {}
+    if not has_tbl:
+        return {}
+    try:
+        ph = ",".join(["?"] * len(codes))
+        rows = con.execute(
+            "SELECT code, close FROM ("
+            "  SELECT code, close, ROW_NUMBER() OVER (PARTITION BY code ORDER BY trade_date DESC) rn"
+            f"  FROM daily_data WHERE code IN ({ph}) AND trade_date < ?"
+            ") t WHERE rn <= ?",
+            [*[str(x) for x in codes], str(today), int(period)],
+        ).fetchall()
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] 均线取数失败（本次跳过均线规则）: %s", e)
+        return {}
+    agg: Dict[str, List[float]] = {}
+    for code, close in rows:
+        try:
+            v = float(close or 0.0)
+        except (TypeError, ValueError):
+            v = 0.0
+        if v > 0.0:
+            agg.setdefault(str(code), []).append(v)
+    out: Dict[str, float] = {}
+    for c, vals in agg.items():
+        ma = _ma_avg(vals, int(period))
+        if ma > 0.0:
+            out[c] = ma
+    return out
+
+
 @store.write_transaction
-def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: PaperTradingConfig) -> Dict[str, Any]:
-    order_ts = store.now_bj().strftime("%Y-%m-%d %H:%M:%S")
+def _on_tick_tx(
+    con: Any,
+    quotes: Dict[str, Dict[str, Any]],
+    today: str,
+    cfg: PaperTradingConfig,
+    now_bj: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    now = now_bj or store.now_bj()
+    order_ts = now.strftime("%Y-%m-%d %H:%M:%S")
     positions = store.load_positions(con)
     if not positions:
         return {"checked": 0, "sold": 0, "held": 0, "skipped": []}
+    # 【2026-11-18】破均线离场：批量取 MA20 / MA10（截至昨日收盘口径；每拍一次，20 只量级开销可忽略）
+    ma_enabled = bool(getattr(cfg, "ma_exit_enabled", False))
+    ma20_map: Dict[str, float] = {}
+    ma10_map: Dict[str, float] = {}
+    if ma_enabled:
+        _pos_codes = [str(p.get("code") or "") for p in positions if p.get("code")]
+        ma20_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma_break_exit_period", 20) or 20))
+        ma10_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma10_late_exit_period", 10) or 10))
+    late_minute = int(getattr(cfg, "ma_late_check_minute", 895) or 895)
+    now_minute = int(now.hour * 60 + now.minute)
     sold = 0
     held = 0
     skipped: List[Dict[str, str]] = []
@@ -1712,13 +1796,20 @@ def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: Pa
             if rise_ref_close > 0:
                 rise_px = round_price(rise_ref_close * rise_ratio)
         hit_day_rise = rise_px > 0 and price >= rise_px - 1e-9
+        # 【2026-11-18 用户抛出要求】破均线离场（两条，涨跌都卖，与持仓盈亏无关）：
+        #   ① 现价 < MA20 → 立即清仓（趋势破坏，不等尾段）；
+        #   ② 现价 < MA10 且时间 ≥ 14:55 仍未拉回 → 强制清仓（14:55 前破线容忍，给日内拉回机会）。
+        ma20 = _f(ma20_map.get(code), 0.0)
+        hit_ma20 = ma_enabled and ma20 > 0.0 and price < ma20
+        ma10 = _f(ma10_map.get(code), 0.0)
+        hit_ma10_late = ma_enabled and now_minute >= late_minute and ma10 > 0.0 and price < ma10
         # 【P0-3 修复】到期强平判定（交易日口径，非自然日）。
         # 语义：持有交易日数 >= max_hold_days 即强制平仓；max_hold_days<=0 表示不启用。
         # 判定逻辑抽在 _should_force_timeout（纯函数，可单测）。
         hit_timeout = _should_force_timeout(
             str(pos.get("buy_date") or ""), today, getattr(cfg, "max_hold_days", 0)
         )
-        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise):
+        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise or hit_ma20 or hit_ma10_late):
             held += 1
             store.update_position_quote(con, code, last_price=price, price_ts=order_ts)
             continue
@@ -1745,13 +1836,21 @@ def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: Pa
         # 需要被单独记成 DAY_DROP 才能统计这条规则的真实效果。
         # 【2026-11-17】当日涨幅离场（DAY_RISE）放在止盈之后、到期之前：
         # 盈利事件里止盈（看买入价）是主口径，DAY_RISE（看昨收）作为补充口径单独记录。
+        # 【2026-11-18】破均线离场（MA20 立即 / MA10 尾段）插在当日涨幅之后、到期之前：
+        # 阈值类（价差）规则优先记录幅度口径，均线破位作为趋势口径单独记录、单独统计。
         reason = (
             EXIT_STOP_LOSS if hit_stop
             else (
                 EXIT_DAY_DROP if hit_day_drop
                 else (
                     EXIT_TAKE_PROFIT if hit_take
-                    else (EXIT_DAY_RISE if hit_day_rise else EXIT_TIMEOUT)
+                    else (
+                        EXIT_DAY_RISE if hit_day_rise
+                        else (
+                            EXIT_MA20_BREAK if hit_ma20
+                            else (EXIT_MA10_LATE_BREAK if hit_ma10_late else EXIT_TIMEOUT)
+                        )
+                    )
                 )
             )
         )
@@ -1763,6 +1862,11 @@ def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: Pa
         note = f"last={price:.3f} exec={exec_price:.3f}"
         if pre_close > 0:
             note += f" dchg={(price / pre_close - 1.0) * 100.0:.2f}%"
+        # 复盘可读性：破均线卖出时把当时的均线值写进备注（哪条线、离多近一目了然）
+        if ma20 > 0.0:
+            note += f" ma20={ma20:.3f}"
+        if ma10 > 0.0:
+            note += f" ma10={ma10:.3f}"
         cash += fee.cash_delta
         seq = _next_seq(con, today, code)
         store.insert_order(
@@ -1806,10 +1910,11 @@ def _on_tick_tx(con: Any, quotes: Dict[str, Dict[str, Any]], today: str, cfg: Pa
     return {"checked": len(positions), "sold": sold, "held": held, "skipped": skipped, "cash": cash}
 
 
-def on_tick(*, quotes: Optional[Dict[str, Dict[str, Any]]] = None, today: Optional[str] = None, cfg: Optional[PaperTradingConfig] = None) -> Dict[str, Any]:
+def on_tick(*, quotes: Optional[Dict[str, Dict[str, Any]]] = None, today: Optional[str] = None, cfg: Optional[PaperTradingConfig] = None, now_bj: Optional[datetime] = None) -> Dict[str, Any]:
     """持仓阈值监控一帧。永不抛出。
 
     quotes: {code: {'price': float, 'pre_close': float, 'volume': float}}；为 None 时自动抓实时。
+    now_bj: 仅供测试注入「当前北京时间」（破10日线尾段判定依赖时刻）；正常调用留空。
     """
     c = cfg or load_config()
     try:
@@ -1819,7 +1924,7 @@ def on_tick(*, quotes: Optional[Dict[str, Dict[str, Any]]] = None, today: Option
         if not qmap:
             return {"checked": 0, "sold": 0, "held": 0, "reason": "NO_POSITIONS_OR_QUOTES"}
         td = today or store.today_yyyymmdd()
-        out = _on_tick_tx(qmap, td, c)
+        out = _on_tick_tx(qmap, td, c, now_bj=now_bj)
         return out
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘] on_tick 异常（已吞）: %s", e, exc_info=True)

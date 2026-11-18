@@ -1115,7 +1115,9 @@ class CalendarCache:
             }
 
     def persist(self, today: str) -> None:
-        if self.source == "api":
+        # 【2026-11-18 修复】仅在「确认开市」时落盘：限流下的空响应/误判（is_open=False）
+        # 绝不覆盖早间已确认的 is_open=True（当日曾被 1040 限流的空响应污染成「休市」）。
+        if self.source == "api" and self.is_open:
             _save_cal_file(today, self.is_open)
 
 
@@ -1150,6 +1152,15 @@ def is_today_trading_day_sse() -> bool:
             return bool(_local)
     except Exception as _e_local:
         logger.debug("本地交易日历查询失败（继续走在线链路）: %s", _e_local)
+
+    # 【2026-11-18 修复】当日文件缓存命中 is_open=True 直接返回：
+    #   今天开没开，早上首次在线确认后即定档——此后不再为每次 TTL 过期去撞在线
+    #   trade_cal（限流风暴曾把主循环拖成 LOOP_GAP，且限流下的「空响应」会误判休市）。
+    _f_cached = _load_cal_file_for_today(today)
+    if _f_cached is True:
+        result = CalendarCache(date=today, is_open=True, source="file", mono=now_m)
+        result.store()
+        return True
 
     for attempt in range(_CAL_API_MAX_RETRIES):
         try:

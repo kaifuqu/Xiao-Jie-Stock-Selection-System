@@ -35,6 +35,8 @@ _EXIT_CN = {
     "TAKE_PROFIT": "止盈 +6%",
     "DAY_DROP": "当日跌幅 -3%",
     "DAY_RISE": "当日涨幅 +6%",
+    "MA20_BREAK": "破20日线",
+    "MA10_LATE_BREAK": "破10日线(14:55未收回)",
     "TIMEOUT": "到期强平",
     "END_OF_EXPERIMENT": "实验结束",
 }
