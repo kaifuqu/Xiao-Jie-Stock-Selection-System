@@ -27,6 +27,18 @@ tools/_q*.txt
 tools/_*_result.txt
 /redirect
 /the
+# [2026-11-22] 运行时锁与更全面的临时文件（filelock 是 daemon 互斥用，属状态不属代码）
+*.filelock
+*.lock
+*.log.tmp
+*.orig
+*.rej
+*.swp
+*.swo
+~$*
+.DS_Store
+Thumbs.db
+desktop.ini
 # [2026-11-17] 外部参考库（含 4 个内嵌 git 仓库，不入本库）
 _ext_repos/
 parent-meal-signup/

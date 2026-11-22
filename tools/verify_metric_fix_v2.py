@@ -93,6 +93,11 @@ def main() -> int:
     ap.add_argument("--with-index", action="store_true",
                     help="额外建立 UNIQUE(ts_code, log_date, pool)（默认不建：PK 已是幂等键）")
     args = ap.parse_args()
+    if not os.path.exists(AUDIT_COPY):
+        print(f"[ERROR] 审计副本不存在: {AUDIT_COPY}\n"
+              f"        该副本已于 2026-11-22 清理释放空间。需要复现时，请先从主库复制一份：\n"
+              f"        copy data\\quant_data.duckdb data\\_audit_<日期>.duckdb，再改 AUDIT_COPY 或重跑。")
+        return 2
     print(f"[source] {AUDIT_COPY}")
     probe_units(AUDIT_COPY)
     if args.db:
