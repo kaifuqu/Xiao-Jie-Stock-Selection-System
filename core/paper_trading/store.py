@@ -22,6 +22,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from core.paper_trading.schema import (
     ACCOUNT_ID,
     TABLE_ACCOUNT,
+    TABLE_CAPITAL_EVENT,
     TABLE_EQUITY,
     TABLE_ORDER,
     TABLE_PENDING_SIGNAL,
@@ -163,6 +164,7 @@ def insert_position(con: Any, pos: Dict[str, Any]) -> None:
         "shares", "buy_amount", "buy_commission", "buy_stamp_tax", "buy_transfer_fee",
         "net_cost", "stop_loss_price", "take_profit_price", "last_price", "price_ts",
         "unrealized_pnl", "unrealized_pnl_pct", "entry_signal_json", "sizing_scheme",
+        "max_price_since_buy", "min_price_since_buy", "rule_version",
         "created_at", "updated_at",
     ]
     ts = datetime.now()
@@ -178,8 +180,21 @@ def insert_position(con: Any, pos: Dict[str, Any]) -> None:
     )
 
 
-def update_position_quote(con: Any, code: str, *, last_price: float, price_ts: str) -> None:
-    """只更新最新价与浮动盈亏（不改动成本与阈值字段）。"""
+def update_position_quote(
+    con: Any,
+    code: str,
+    *,
+    last_price: float,
+    price_ts: str,
+    extreme_high: Optional[float] = None,
+    extreme_low: Optional[float] = None,
+) -> None:
+    """只更新最新价、浮动盈亏与持有期极值（不改动成本与阈值字段）。
+
+    【2026-11-19 审计修复】extreme_high/extreme_low 传报价的日内最高/最低
+    （通常 30 秒采样看不见瞬时冲高，但 quote.high/low 覆盖了采样间隙），
+    用于 MFE/MAE 统计与「日内触及即成交」的止盈语义。
+    """
     pos = load_position(con, code)
     if not pos:
         return
@@ -187,10 +202,15 @@ def update_position_quote(con: Any, code: str, *, last_price: float, price_ts: s
     net_cost = float(pos.get("net_cost") or 0.0)
     pnl = (float(last_price) * shares) - net_cost
     pnl_pct = (pnl / net_cost) if net_cost > 0 else 0.0
+    hi = float(extreme_high if extreme_high and extreme_high > 0 else last_price)
+    lo = float(extreme_low if extreme_low and extreme_low > 0 else last_price)
     con.execute(
         f"UPDATE {TABLE_POSITION} SET last_price = ?, price_ts = ?, unrealized_pnl = ?, "
-        f"unrealized_pnl_pct = ?, updated_at = ? WHERE account_id = ? AND code = ?",
-        [float(last_price), str(price_ts), pnl, pnl_pct, datetime.now(), ACCOUNT_ID, str(code)],
+        f"unrealized_pnl_pct = ?, updated_at = ?, "
+        f"max_price_since_buy = GREATEST(COALESCE(max_price_since_buy, ?), ?), "
+        f"min_price_since_buy = LEAST(COALESCE(min_price_since_buy, ?), ?) "
+        f"WHERE account_id = ? AND code = ?",
+        [float(last_price), str(price_ts), pnl, pnl_pct, datetime.now(), hi, hi, lo, lo, ACCOUNT_ID, str(code)],
     )
 
 
@@ -210,7 +230,9 @@ def insert_order(con: Any, order: Dict[str, Any]) -> None:
         "pool", "code", "name", "strategy_ids", "strategy_names", "signal_score",
         "exec_price", "shares", "gross_amount", "commission", "stamp_tax", "transfer_fee",
         "total_fee", "cash_delta", "buy_price_raw", "pnl", "pnl_pct", "holding_days",
-        "exit_reason", "skip_reason", "note", "sizing_scheme", "created_at",
+        "exit_reason", "skip_reason", "note", "sizing_scheme", "mfe_pct", "mae_pct",
+        "both_touched", "rule_version",
+        "created_at",
     ]
     data = dict(order)
     data.setdefault("account_id", ACCOUNT_ID)
@@ -416,7 +438,8 @@ def insert_or_update_equity(con: Any, row: Dict[str, Any]) -> None:
     cols = [
         "account_id", "trade_date", "cash", "market_value", "total_asset",
         "daily_pnl", "daily_pnl_pct", "cum_pnl", "cum_return", "drawdown_pct",
-        "position_count", "trade_count", "total_fee", "created_at",
+        "position_count", "trade_count", "total_fee", "rule_version", "cohort_start",
+        "created_at",
     ]
     data = dict(row)
     data.setdefault("account_id", ACCOUNT_ID)
@@ -442,6 +465,49 @@ def latest_equity(con: Any) -> Optional[Dict[str, Any]]:
         con,
         f"SELECT * FROM {TABLE_EQUITY} WHERE account_id = ? ORDER BY trade_date DESC LIMIT 1",
         [ACCOUNT_ID],
+    )
+
+
+# ==================== 资金事件（TWR 的唯一 flow 来源）====================
+# 【2026-11-19 审计补丁B·B1】口径钉死：买入/卖出不是 flow（现金↔持仓转移，NAV 不变）；
+# 只有外部注资(INJECT)/撤资(WITHDRAW)计入 capital_event。主键 (event_date, event_type, amount)
+# 保证重放/重跑不会重复入账。
+
+# 已知的历史注资（retro 补录，来源：11-17→11-18 NAV 差 2,962,004 − 961,979 = 2,000,025）
+KNOWN_CAPITAL_EVENTS = (
+    ("20261118", "INJECT", 2000025.0,
+     "retro: NAV delta 11-17(961,979) -> 11-18(2,962,004)，原始 100 万本金之外的外部注资"),
+)
+
+
+def insert_capital_event(
+    con: Any,
+    event_date: str,
+    event_type: str,
+    amount: float,
+    note: str = "",
+) -> None:
+    """幂等写入一条资金事件（PK 拦截重复）。"""
+    con.execute(
+        f"INSERT OR IGNORE INTO {TABLE_CAPITAL_EVENT} "
+        "(event_date, event_type, amount, note, created_at) "
+        "VALUES (?, ?, ?, ?, ?)",
+        [str(event_date), str(event_type).upper(), float(amount), str(note), datetime.now()],
+    )
+
+
+def ensure_known_capital_events(con: Any) -> None:
+    """幂等补录已知历史资金事件（settle 时调用，成本可忽略）。"""
+    for d, t, amt, note in KNOWN_CAPITAL_EVENTS:
+        insert_capital_event(con, d, t, amt, note)
+
+
+def load_capital_events(con: Any) -> List[Dict[str, Any]]:
+    """按日期升序返回全部资金事件。"""
+    return _rows(
+        con,
+        f"SELECT event_date, event_type, amount, note FROM {TABLE_CAPITAL_EVENT} "
+        "ORDER BY event_date, event_type",
     )
 
 

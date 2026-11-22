@@ -82,16 +82,23 @@ def build_honest_report(
                 take_profit_pct = pc.take_profit_pct if take_profit_pct is None else take_profit_pct
                 stop_loss_pct = pc.stop_loss_pct if stop_loss_pct is None else stop_loss_pct
                 slippage_pct = pc.slippage_pct if slippage_pct is None else slippage_pct
-                max_hold_days = int(getattr(pc, "max_hold_days", 10)) if max_hold_days is None else max_hold_days
+                max_hold_days = int(getattr(pc, "max_hold_days", 0)) if max_hold_days is None else max_hold_days
                 day_drop_pct = float(getattr(pc, "day_drop_exit_pct", -3.0))
                 day_rise_pct = float(getattr(pc, "day_rise_exit_pct", 6.0))
+                # 【2026-11-19 审计修复·双锚点冲突】当日两条线在模拟盘是 shadow（只记录不执行）时，
+                # 回测也必须按 0 处理：保证「测的和跑的是同一套规则」，否则回测会系统性地
+                # 假设两条噪声线存在，持续低估/歪曲所有战法表现。
+                if str(getattr(pc, "day_exit_mode", "shadow") or "shadow").strip().lower() != "enforce":
+                    day_drop_pct = 0.0
+                    day_rise_pct = 0.0
             except Exception:  # noqa: BLE001
                 take_profit_pct = 6.0 if take_profit_pct is None else take_profit_pct
                 stop_loss_pct = -3.0 if stop_loss_pct is None else stop_loss_pct
                 slippage_pct = 0.1 if slippage_pct is None else slippage_pct
-                max_hold_days = 10 if max_hold_days is None else max_hold_days
-                day_drop_pct = -3.0 if day_drop_pct is None else day_drop_pct
-                day_rise_pct = 6.0 if day_rise_pct is None else day_rise_pct
+                max_hold_days = 0 if max_hold_days is None else max_hold_days
+                # 配置不可读 → 与引擎默认口径一致：当日两条线按 shadow（0）处理
+                day_drop_pct = 0.0
+                day_rise_pct = 0.0
 
         cfg = StopRuleConfig(
             take_profit_pct=float(take_profit_pct),
@@ -177,10 +184,19 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
 
     lines: List[str] = ["## 📋 策略诚实体检（按真实交易规则重算）"]
     lines.append("")
+    _hold_cfg = int(cfg.get("max_hold_days") or 0)
+    _hold_txt = f"最多持有{_hold_cfg}日 / " if _hold_cfg > 0 else "到期强平已关闭（持有不限，仅按原规则卖出） / "
+    _dd = float(cfg.get("day_drop_exit_pct") or 0.0)
+    _dr = float(cfg.get("day_rise_exit_pct") or 0.0)
+    if _dd < 0 or _dr > 0:
+        _day_txt = f"当日跌幅{_dd}%离场 / 当日涨幅+{_dr}%离场 / "
+    else:
+        # 【2026-11-19 审计修复】当日两条线处于影子模式：回测不再模拟它们
+        _day_txt = "当日涨跌线：影子模式（仅记录不执行） / "
     lines.append(
         f"> 规则：+{cfg.get('take_profit_pct')}%止盈 / {cfg.get('stop_loss_pct')}%止损 / "
-        f"当日跌幅{cfg.get('day_drop_exit_pct')}%离场 / 当日涨幅+{cfg.get('day_rise_exit_pct')}%离场 / "
-        f"最多持有{cfg.get('max_hold_days')}日 / 滑点{cfg.get('slippage_pct')}% / "
+        f"{_day_txt}"
+        f"{_hold_txt}滑点{cfg.get('slippage_pct')}% / "
         f"次日开盘买入 / 全部费用已扣（净口径）"
     )
     lines.append(

@@ -144,7 +144,7 @@ def _render_risk_card(stock_dict):
                 seg += (" / " if tp_half is not None else "") + "清仓 " + _fmt_num(tp_full)
             bits.append(seg)
         if hold is not None:
-            bits.append("最长持有 " + str(int(hold)) + "日")
+            bits.append("最长持有 " + ("不限" if int(hold) <= 0 else str(int(hold)) + "日"))
 
         lines = ['> <font color="warning">**📌 风控执行卡**</font>']
         lines.append('> <font color="comment">' + _esc(" · ".join(bits)) + "</font>")

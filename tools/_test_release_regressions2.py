@@ -366,8 +366,8 @@ def r20() -> None:
               str(cfg.position_mode) == "fixed_amount", f"mode={cfg.position_mode}")
         check("R20 每笔固定金额 5 万", abs(float(cfg.fixed_amount_per_position) - 50000.0) < 1e-9)
         check("R20 最大持仓 20 只", cfg.max_positions == 20, f"max={cfg.max_positions}")
-        check("R20 最长持有 10 交易日（P0-3 已实装到期强平）", int(cfg.max_hold_days) == 10,
-              f"max_hold_days={cfg.max_hold_days}")
+        check("R20 到期强平已关闭（2026-11-19 用户要求：0=不启用，卖出只按原有规则）",
+              int(cfg.max_hold_days) == 0, f"max_hold_days={cfg.max_hold_days}")
 
         f = pf.compute_fee(
             price=10.0,

@@ -272,7 +272,7 @@ def _p3_strategy_tier(hit: str) -> str:
         return "core"
     if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破"]):
         return "aux"
-    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步平台突破"]):
+    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步突破"]):
         return "obs"
     return "aux"
 

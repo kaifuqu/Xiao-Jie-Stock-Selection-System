@@ -90,6 +90,39 @@ def _color(s: str, c: str) -> str:
 _PASS = 0
 _FAIL = 0
 _WARN = 0
+# 【2026-11-19】FAIL 分级（供 start_daemon_24x7.bat 的 unattended 自愈策略使用）：
+#   hard    = 结构性 / 环境问题 —— 任何启动方式都必须拦（exit=1）。
+#   datalag = 数据滞后类（新鲜度 / 流水线标记 / 估值表）—— 由 19:45/19:55/20:05
+#             晚间链路重跑自愈；unattended（看门狗）拉起时允许放行（exit=3）。
+_HARD_FAIL = 0
+_DATALAG_FAIL = 0
+_CURRENT_FAIL_TAG = "hard"
+# 环境级级联阻断：关键库的 DLL 被其他进程独占（Windows 共享冲突）时置位，
+# main() 会立即中止剩余检查并以 exit=4 退出 —— 避免 2026-11-19 实测的「31 连红假 FAIL」。
+_ENV_BLOCK = 0
+
+
+def _set_fail_tag(tag: str) -> None:
+    global _CURRENT_FAIL_TAG
+    _CURRENT_FAIL_TAG = tag
+
+
+def _is_db_lock_error(msg: object) -> bool:
+    """DuckDB 被其他进程独占（Windows 共享冲突 / DB 文件锁）的统一识别。
+
+    【2026-11-19 事故】daemon 在跑时人工重跑体检，三处 DB 检查把「打不开库」
+    误报成硬 FAIL，甚至误报出「行情底座为空」这种吓人的假结论 ——
+    「暂时读不到」绝不能被当成「数据没了」。与 check_mv_floor_gate 同口径降级。
+    """
+    m = str(msg).lower()
+    return (
+        "another program" in m
+        or "being used" in m
+        or "cannot open file" in m
+        or "另一个程序正在使用此文件" in str(msg)
+        or "进程无法访问" in str(msg)
+        or "lock" in m
+    )
 
 
 def p_ok(msg: str) -> None:
@@ -99,8 +132,12 @@ def p_ok(msg: str) -> None:
 
 
 def p_fail(msg: str) -> None:
-    global _FAIL
+    global _FAIL, _HARD_FAIL, _DATALAG_FAIL
     _FAIL += 1
+    if _CURRENT_FAIL_TAG == "datalag":
+        _DATALAG_FAIL += 1
+    else:
+        _HARD_FAIL += 1
     print(_color(f"[FAIL] {msg}", Colors.FAIL))
 
 
@@ -181,13 +218,26 @@ def check_required_packages() -> None:
         ("requests", "2.28.0"),
         ("aiohttp", "3.9.0"),
     ]
+    # 【2026-11-19】Windows 共享冲突与「缺包」必须区分：DLL 被占用时显示
+    # 「未安装」会误导排查方向（实测 11:03 仅 pandas_parser .pyd 被某进程独占，
+    # 被报成 2 个包"未安装" + 级联 29 个模块 FAIL）。命中锁类错误即置 _ENV_BLOCK，
+    # main() 将立即中止剩余检查并以 exit=4 退出。
+    _LOCK_SIGNS = ("另一个程序正在使用此文件", "进程无法访问", "DLL load failed", "WinError 32")
     for pkg, min_ver in REQUIRED:
         try:
             mod = __import__(pkg)
             ver = getattr(mod, "__version__", "?")
             p_ok(f"{pkg}=={ver} (要求 >={min_ver})")
         except ImportError as e:
-            p_fail(f"{pkg} 未安装: {e}")
+            _msg = str(e)
+            if any(s in _msg for s in _LOCK_SIGNS):
+                global _ENV_BLOCK
+                _ENV_BLOCK = 1
+                p_fail(
+                    f"{pkg} 导入被 Windows 文件锁阻断（不是缺包！其他进程在独占其 .pyd）: {_msg}"
+                )
+            else:
+                p_fail(f"{pkg} 未安装: {e}")
 
 
 def check_app_version() -> None:
@@ -450,6 +500,9 @@ def check_duckdb() -> None:
                     except Exception as _e3:
                         p_warn(f"daily_data.{_col} 退化检测执行失败（跳过）: {_e3}")
     except Exception as e:
+        if _is_db_lock_error(e):
+            p_warn("数据库被其他进程持有（daemon 运行中），跳过 DuckDB 深度检查 —— 停机后重跑可完整校验")
+            return
         p_fail(f"DuckDB 检查失败: {e}")
 
 
@@ -756,6 +809,7 @@ def check_data_freshness() -> None:
 
         latest = str(get_latest_daily_data_trade_date_yyyymmdd() or "").strip()
         raw_dates = get_existing_trade_dates()
+        _ro_err = ""
         # 【2026-11-03 修复】db_core 单例取不到（无写权限/被占库）时，退化原生只读直查，
         # 避免把「连接方式不可用」误报成「行情底座为空」的双重假 P0。
         if not latest or not isinstance(raw_dates, (list, tuple, set)):
@@ -774,8 +828,14 @@ def check_data_freshness() -> None:
                         ).fetchall()
                     ]
             except Exception as _e_ro:
+                _ro_err = str(_e_ro)
                 p_info(f"原生只读兜底查询失败: {_e_ro}")
         if not latest:
+            if _ro_err and _is_db_lock_error(_ro_err):
+                # 【2026-11-19】daemon 在跑时只读连接也打不开主库：
+                # 「暂时读不到」≠「底座为空」，降级 WARN（与市值底线检查同口径）。
+                p_warn("数据库被其他进程持有（daemon 运行中），无法判定行情新鲜度 —— 停机后重跑可完整校验")
+                return
             p_fail("daily_data 无任何交易日数据（行情底座为空，禁止上线）")
             return
         if not isinstance(raw_dates, (list, tuple, set)):
@@ -839,6 +899,9 @@ def check_data_freshness() -> None:
             else:
                 p_warn(f"数据新鲜度偏低：最新 {latest}，距今 {day_gap} 天（未取到官方交易日历）")
     except Exception as e:
+        if _is_db_lock_error(e):
+            p_warn("数据库被其他进程持有（daemon 运行中），无法判定行情新鲜度 —— 停机后重跑可完整校验")
+            return
         p_fail(f"数据新鲜度检查失败: {e}")
 
 
@@ -994,6 +1057,9 @@ def check_index_valuation_gate() -> None:
             elif expected_latest:
                 p_ok(f"dim_index_valuation 新鲜度合格（{max_date_str} >= 应到 {expected_latest}）")
     except Exception as e:
+        if _is_db_lock_error(e):
+            p_warn("数据库被其他进程持有（daemon 运行中），无法校验估值温度 —— 停机后重跑可完整校验")
+            return
         p_fail(f"大盘估值表检查失败: {e}")
 
 
@@ -1379,6 +1445,13 @@ def main() -> int:
 
     check_python_version()
     check_required_packages()
+    if _ENV_BLOCK:
+        print()
+        print(_color("=" * 60, Colors.BOLD))
+        print(_color("[ABORT] 环境级阻断：关键库 DLL 被其他进程独占（Windows 共享冲突）。", Colors.FAIL))
+        print(_color("        这不是缺包，也不是数据问题；后续检查全部依赖这些库，继续只会产生级联假 FAIL。", Colors.FAIL))
+        print(_color("        处理：结束占用 .pyd 的进程（杀软扫描/崩溃转储采集/残留 python）或等待片刻，再重跑体检。", Colors.FAIL))
+        return 4
     check_app_version()
     check_config_yaml()
     check_core_modules()
@@ -1386,9 +1459,12 @@ def main() -> int:
     check_rate_limiter()
     check_wechat_webhook()
     check_timezone()
+    # 以下三项属于「数据滞后类」：其 FAIL 可由当晚间链路重跑自愈，unattended 自愈允许放行（exit=3）
+    _set_fail_tag("datalag")
     check_data_freshness()
     check_pipeline_state()
     check_index_valuation_gate()
+    _set_fail_tag("hard")
     check_push_contract()
     check_signal_log_landed()
     check_mv_floor_gate()
@@ -1402,11 +1478,26 @@ def main() -> int:
 
     if _FAIL > 0:
         print()
-        print(_color(f"[BLOCKED] 系统存在 {_FAIL} 个 P0 问题，禁止启动 daemon。", Colors.FAIL))
-        print(_color("          请按上方 [FAIL] 行修复后重新执行体检。", Colors.FAIL))
+        if _HARD_FAIL > 0:
+            print(_color(
+                f"[BLOCKED] 系统存在 {_FAIL} 个 P0 问题（硬性失败 {_HARD_FAIL} 个 / 数据滞后 {_DATALAG_FAIL} 个），禁止启动 daemon。",
+                Colors.FAIL,
+            ))
+            print(_color("          请按上方 [FAIL] 行修复后重新执行体检。", Colors.FAIL))
+            print()
+            print(_color("【上线判定】不可上线。请先修复全部 [FAIL] 项。", Colors.FAIL))
+            return 1
+        # 仅数据滞后类：手动启动默认仍拦（需人工 --skip-verify 确认）；看门狗自愈放行（exit=3）
+        print(_color(
+            f"[BLOCKED-DATA-LAG] {_FAIL} 个 FAIL 全部属于「数据滞后类」（新鲜度 / 流水线标记 / 估值表）。",
+            Colors.WARN,
+        ))
+        print(_color("          这些标记在 19:45/19:55/20:05 晚间链路重跑后自愈，不涉及代码或环境损坏。", Colors.WARN))
+        print(_color("          手动启动：确认滞后已知后，用  start_daemon_24x7.bat --skip-verify", Colors.WARN))
+        print(_color("          看门狗自愈：--unattended 拉起时 exit=3 自动放行（仅此白名单类）。", Colors.WARN))
         print()
-        print(_color("【上线判定】不可上线。请先修复全部 [FAIL] 项。", Colors.FAIL))
-        return 1
+        print(_color("【上线判定】暂缓——数据滞后待晚间链路自愈（exit=3）。", Colors.WARN))
+        return 3
     if _WARN > 0:
         print()
         print(_color(f"[READY-WARN] 无阻塞项，但有 {_WARN} 条警告。", Colors.WARN))

@@ -30,8 +30,15 @@ TABLE_EQUITY = "paper_equity_daily"
 # P5 在收盘后才出信号，按收盘价当日成交存在前视偏差；
 # 因此 P5 行先入队，次日 P2 集合竞价行到达时按集合竞价价（≈开盘价）近似成交。
 TABLE_PENDING_SIGNAL = "paper_pending_signal"
+# 【2026-11-19 审计补丁B·B1】资金事件账（TWR 的唯一 flow 来源）：
+# 口径钉死 —— 买入/卖出不是 flow（资金在现金与持仓间转移，NAV 不变）；
+# flow 只有外部注资/撤资（INJECT / WITHDRAW）。主键 (event_date, event_type, amount) 防重放。
+TABLE_CAPITAL_EVENT = "paper_capital_event"
 
-ALL_TABLES = (TABLE_ACCOUNT, TABLE_POSITION, TABLE_ORDER, TABLE_EQUITY, TABLE_PENDING_SIGNAL)
+ALL_TABLES = (
+    TABLE_ACCOUNT, TABLE_POSITION, TABLE_ORDER, TABLE_EQUITY,
+    TABLE_PENDING_SIGNAL, TABLE_CAPITAL_EVENT,
+)
 
 _DDL_ACCOUNT = f"""
 CREATE TABLE IF NOT EXISTS {TABLE_ACCOUNT} (
@@ -79,6 +86,14 @@ CREATE TABLE IF NOT EXISTS {TABLE_POSITION} (
     -- 仍是 19.7 万/只却与 5 万的仓位混在同一份归因里算收益，
     -- 一笔大仓位的金额收益会把整体结论带偏（口径漂移）。
     sizing_scheme VARCHAR,
+    -- 【2026-11-19 审计修复】持仓期内的日内最高/最低价（用报价的 high/low 逐拍追踪）。
+    -- 用途：MFE/MAE 统计（区分「买点烂」还是「卖点烂」），也是「止盈按日内触及即成交」
+    -- 的执行语义修正的数据基础（30 秒采样看不见瞬时冲高，但 high 看得见）。
+    max_price_since_buy DOUBLE,
+    min_price_since_buy DOUBLE,
+    -- 【2026-11-19 审计补丁A】规则版本戳：每次改规则 +1，归因按版本出表、不跨版本合并。
+    -- 历史行（NULL）= 版本化之前的混账期，报表需单独标注不可与版本行合并。
+    rule_version VARCHAR,
     created_at TIMESTAMP,
     updated_at TIMESTAMP,
     PRIMARY KEY (account_id, code)
@@ -116,6 +131,15 @@ CREATE TABLE IF NOT EXISTS {TABLE_ORDER} (
     note VARCHAR,
     -- 【P0 修复 2026-11-13】沿用建仓时的仓位口径，平仓流水也能按口径分组归因
     sizing_scheme VARCHAR,
+    -- 【2026-11-19 审计补丁A】MFE/MAE（持有期内最大有利/最大不利偏移，相对买入价）
+    mfe_pct DOUBLE,
+    mae_pct DOUBLE,
+    -- 【2026-11-19 审计补丁A】同一采样窗内止盈线与止损线都被触及时置 TRUE。
+    -- 语义：按保守口径记止损出场；此标记用于事后剥离"双触主导误差项"，
+    -- 证明限价单语义修复的效果（否则改善会被双触偏差吃掉）。
+    both_touched BOOLEAN,
+    -- 【2026-11-19 审计补丁A】规则版本戳：每次改规则 +1，归因按版本出表、不跨版本合并。
+    rule_version VARCHAR,
     created_at TIMESTAMP,
     PRIMARY KEY (order_id)
 )
@@ -136,6 +160,9 @@ CREATE TABLE IF NOT EXISTS {TABLE_EQUITY} (
     position_count INTEGER,
     trade_count INTEGER,
     total_fee DOUBLE,
+    -- 【2026-11-19 审计补丁A】规则版本戳 + 该版本 cohort 起始日（报表按版本切分，不跨版合并）
+    rule_version VARCHAR,
+    cohort_start VARCHAR,
     created_at TIMESTAMP,
     PRIMARY KEY (account_id, trade_date)
 )
@@ -163,6 +190,17 @@ CREATE TABLE IF NOT EXISTS {TABLE_PENDING_SIGNAL} (
 )
 """
 
+_DDL_CAPITAL_EVENT = f"""
+CREATE TABLE IF NOT EXISTS {TABLE_CAPITAL_EVENT} (
+    event_date VARCHAR NOT NULL,
+    event_type VARCHAR NOT NULL,
+    amount DOUBLE NOT NULL,
+    note VARCHAR,
+    created_at TIMESTAMP,
+    PRIMARY KEY (event_date, event_type, amount)
+)
+"""
+
 
 def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
     """建五张表 + 幂等索引。DDL 幂等，可重复调用。
@@ -176,6 +214,7 @@ def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
     con.execute(_DDL_ORDER)
     con.execute(_DDL_EQUITY)
     con.execute(_DDL_PENDING_SIGNAL)
+    con.execute(_DDL_CAPITAL_EVENT)
     if migrate:
         _migrate_columns(con)
     con.execute(
@@ -201,6 +240,17 @@ def _migrate_columns(con: Any) -> None:
     for ddl in (
         f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS sizing_scheme VARCHAR",
         f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS sizing_scheme VARCHAR",
+        # 【2026-11-19 审计修复】MFE/MAE 与持仓极值
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS max_price_since_buy DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS min_price_since_buy DOUBLE",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS mfe_pct DOUBLE",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS mae_pct DOUBLE",
+        # 【2026-11-19 审计补丁A】双触标记 + 规则版本戳（归因按版本切分）
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS both_touched BOOLEAN",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS rule_version VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS rule_version VARCHAR",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS rule_version VARCHAR",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS cohort_start VARCHAR",
     ):
         try:
             con.execute(ddl)

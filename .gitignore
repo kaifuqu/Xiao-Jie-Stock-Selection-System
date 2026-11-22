@@ -20,6 +20,13 @@ _scratch/
 # [2026-11-17] 根目录一次性脚本不进库；tools/ 下的 _test_/_release 属正式资产需入库
 /_*.py
 _*.patch
+# [2026-11-22] 一次性探针输出 / EOL 转换备份 / shell 误重定向空文件，不入库
+*.bak_eol
+tools/_chk.txt
+tools/_q*.txt
+tools/_*_result.txt
+/redirect
+/the
 # [2026-11-17] 外部参考库（含 4 个内嵌 git 仓库，不入本库）
 _ext_repos/
 parent-meal-signup/

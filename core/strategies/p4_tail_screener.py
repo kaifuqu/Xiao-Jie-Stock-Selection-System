@@ -14,7 +14,7 @@
 【V26.88 资金口径】主力/特大单/机构净买门槛 = max(流通市值(元)×比例, 市值阶梯地板)，禁止单一绝对金额一刀切。
 【V26.88 换手口径】100% 使用真实自由换手 turnover_rate_f；缺失时用 vol(手)×close/circ_mv(万) 反算，禁止 turnover_rate。
 
-对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 10 个客观战法（8 正选 + 2 观察档；满足任一即打标签）。
+对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 11 个客观战法（9 正选 + 2 观察档；满足任一即打标签）。
 【V35 战法编号重整 2026-11】原子战法重排为 P4-01~P4-08 连续编号，旧→新对照（供历史 signal_log 复盘）：
   旧01→P4-01 光头阳线抢筹   旧02→P4-02 筹码锁死创新高   旧04→P4-03 均线缩量低吸
   旧05→P4-04 强势洗盘承接   旧06→P4-05 动能突破共振     旧07→P4-06 底仓趋势延续
@@ -256,6 +256,18 @@ class P4TailScreenerConfig:
     s15_upper_shadow_max: float = 0.025
     s15_require_above_pivot: bool = True   # 高开跳空护栏：现价须 ≥ Pivot 才对确认信号放行
 
+    # ---------- P4-11 长下影破位收回（买入档，源：《最新笔记2.0》低位恐慌洗盘/迈瑞医疗案例；2026-11-19 用户定档入买入档） ----------
+    # 盘中长下影跌破近 20 日支撑（跌破越深/下影越长/恐慌量越大越好），尾盘收回支撑上方
+    # ⇒ 洗盘诱空，当日尾盘是短线博弈点；止损=当日最低价，次日上影突破今收 = 验证有效。
+    # 前缀用 s16_ 以避免与旧策略十的 s11_hold_bars_min_ratio 死字段冲突（编号体系不同步所致）。
+    s16_break_eps: float = 0.998          # 盘中低点 ≤ 20 日支撑 × 此值（有效跌破）
+    s16_reclaim_eps: float = 0.998        # 尾盘现价 ≥ 20 日支撑 × 此值（收回）
+    s16_shadow_body_mult: float = 1.5     # 下影 ≥ 实体 × 倍数（日记 2 倍口径略放宽）
+    s16_shadow_amp_min: float = 0.5       # 下影 / 全日振幅 ≥ 比例
+    s16_pct_low: float = -5.0             # 当日涨幅区间（恐慌洗盘日）
+    s16_pct_high: float = 3.5
+    s16_vr_min: float = 1.2               # 恐慌量越大越好（缩量跌破不算诱空）
+
     def __post_init__(self):
         """【V26.88+ 9-30 第9项落地】P4 放量阈值从 constants 统一读取。
 
@@ -424,6 +436,27 @@ def _high_20_prev(df: pd.DataFrame, y: pd.Series) -> float:
     if prev.empty:
         return _safe_float(y.get("high_20"), 0.0)
     return float(prev.tail(20).max())
+
+
+def _low_20_prev(df: pd.DataFrame) -> float:
+    """近 20 个交易日（不含当日）最低价 —— P4-11 长下影破位收回的支撑基准。
+
+    口径与 _high_20_prev 对称：若上游已产出 low_20_prev 列优先用；
+    否则用 low 序列排除末行后取前 20 根最小值。缺失返回 0（调用方 fail-closed）。
+    """
+    if "low_20_prev" in df.columns and len(df) >= 1:
+        v = _safe_float(df.iloc[-1].get("low_20_prev"), 0.0)
+        if v > 0:
+            return v
+    if "low" not in df.columns:
+        return 0.0
+    lo = pd.to_numeric(df["low"], errors="coerce").dropna()
+    if lo.empty:
+        return 0.0
+    prev = lo.iloc[:-1] if len(lo) >= 1 else lo
+    if prev.empty:
+        return 0.0
+    return float(prev.tail(20).min())
 
 
 def _field_rt_or_y(rt: Dict[str, Any], y: pd.Series, key: str, default: float = 0.0) -> float:
@@ -1335,6 +1368,66 @@ def _strategy_rbreaker_confirm(
     return True, f"OK(站上R1={lv['r1']:.2f}, Pivot={lv['pivot']:.2f}视为失效线)"
 
 
+def _strategy_low_shadow_reclaim(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    cfg: P4TailScreenerConfig,
+    close_live: float,
+    pct: float,
+    low_d: float,
+) -> Tuple[bool, str]:
+    """P4-11 长下影破位收回（买入档）。源：《最新笔记2.0》低位恐慌洗盘（迈瑞医疗 20240416 案例）。
+
+    日记原理：盘中下影线跌破重要支撑，跌破幅度越大越好、下影线越长越好、恐慌量越大越好，
+    随后缓慢拉升收盘收回支撑上方 ⇒ 上午恐慌盘止损出局、下午收回（人性不会认错买回）
+    ⇒ 当天尾盘是短线进场博弈点。验证标准：次日盘中上影线突破当天收盘价；
+    止损点：当天最低价。
+    盘后尾盘化（P4 窗 14:30-15:00）：支撑取近 20 日（不含当日）最低价：
+      1. 盘中低点有效跌破支撑（s16_break_eps）；
+      2. 尾盘现价收回支撑上方（s16_reclaim_eps）；
+      3. 下影 ≥ 实体 × s16_shadow_body_mult 且 下影/振幅 ≥ s16_shadow_amp_min；
+      4. 恐慌放量（量比 ≥ s16_vr_min）、当日涨幅在 [s16_pct_low, s16_pct_high]。
+    仅观察档：命中只产生 👁️ 观察行（p4_obs_only），模拟盘买入验证，止损=当日最低。
+    """
+    supp = _low_20_prev(df)
+    if supp <= 0:
+        return False, "20日支撑缺失"
+    if not (low_d > 0 and low_d <= supp * float(cfg.s16_break_eps)):
+        return False, f"盘中未有效跌破20日支撑({supp:.2f})"
+    if not (close_live >= supp * float(cfg.s16_reclaim_eps)):
+        return False, "尾盘未收回支撑上方"
+
+    open_live = _field_rt_or_y(rt, y, "open")
+    if open_live <= 0 or close_live <= 0:
+        return False, "开盘/现价缺失"
+    body = abs(close_live - open_live)
+    shadow = min(open_live, close_live) - low_d
+    if shadow <= 0:
+        return False, "无下影"
+    # 实体极小时的十字星仍允许：分母用 max(实体, 现价0.5%) 兜底
+    if shadow < max(body, close_live * 0.005) * float(cfg.s16_shadow_body_mult):
+        return False, f"下影({shadow:.2f})不足实体×{cfg.s16_shadow_body_mult}"
+    day_high = _field_rt_or_y(rt, y, "high")
+    amp = max(day_high, max(open_live, close_live)) - low_d
+    if amp <= 0:
+        return False, "振幅无效"
+    if shadow / amp < float(cfg.s16_shadow_amp_min):
+        return False, f"下影/振幅({shadow / amp:.2f})<{cfg.s16_shadow_amp_min}"
+
+    if not (float(cfg.s16_pct_low) <= pct <= float(cfg.s16_pct_high)):
+        return False, f"涨幅({pct:.2f}%)不在恐慌洗盘区间"
+
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < float(cfg.s16_vr_min):
+        return False, f"恐慌量不足(量比{vr:.2f})"
+
+    return True, (
+        f"OK(破位收回: 支撑={supp:.2f} 低点={low_d:.2f} "
+        f"下影={shadow:.2f} 止损=当日最低)"
+    )
+
+
 def evaluate_p4_tail_screener(
     df: pd.DataFrame,
     rt: Dict[str, Any],
@@ -1376,6 +1469,9 @@ def evaluate_p4_tail_screener(
         ("P4-07·★连板缩量整理", lambda: _strategy_limit_up_consolidation(df, rt, y, close_live, pct, cfg)),
         # 【V34+ 新增】源自 ai_quant_trade DualMovingAverage(5/20) → 尾盘确权金叉
         ("P4-08·★双均线金叉确认", lambda: _strategy_ma_cross_confirmed(df, rt, y, close_live, pct, cfg)),
+        # 【日记移植 2026-11｜2026-11-19 用户定档：买入档】长下影破位收回
+        # （源：《最新笔记2.0》低位恐慌洗盘/迈瑞医疗案例，直接参与进池与模拟盘检验）
+        ("P4-11·★长下影破位收回", lambda: _strategy_low_shadow_reclaim(df, rt, y, cfg, close_live, pct, low_d)),
     ]
 
     # 【V36 观察档新增】来自 D:\量化 档案的两条改造确认战法：

@@ -50,6 +50,15 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     #   与 take_profit_pct 的区别：止盈看的是「买入价」，这条看的是「今天的涨幅」。
     #   正数 = 启用（6.0 = 当日涨 6% 就跑）；0 = 关闭。
     "day_rise_exit_pct": 6.0,
+    # 【2026-11-19 审计修复·双锚点冲突】当日跌幅/涨幅两条线的执行开关。
+    # 背景：止损/止盈锚定买入价，当日两条线锚定昨收 —— 买入价与昨收的距离 =
+    # 信号日已涨/跌的幅度，导致每笔仓位真实止损宽度随机漂移（约 -1% ~ -6.7%），
+    # 且在「买入价高出昨收 6%」时当日涨幅线会变成必亏出场器（低于成本的"止盈"）。
+    # shadow = 只记录「若执行会触发的时点/价格」到
+    #   data/runtime/observability/day_line_shadow.jsonl，不卖出（当前默认）；
+    # enforce = 恢复旧行为（触及即按当日线卖出）。
+    # 观察 2 周、用影子账本数据判定后，再切 enforce 或正式删除这两条线。
+    "day_exit_mode": "shadow",
     # 【2026-11-18 用户抛出要求】破均线离场（两条，均与持仓盈亏无关，涨跌都卖）：
     #   ① 现价 < MA20（截至昨日收盘的 20 日均线）→ 立即 100% 清仓；
     #   ② 现价 < MA10 且时间 ≥ 14:55 仍未拉回均线上方 → 强制清仓
@@ -71,9 +80,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 后果：模拟盘收益会比之前低一点 —— 这是真实，不是变差。
     # 详见 core/stop_rule_backtest.py（同一滑点口径用于回测与模拟盘）。
     "slippage_pct": 0.1,
-    # 【V30.12】最长持有交易日数：超过则按收盘价强平。
-    # 这是回测与模拟盘必须共用的参数（否则测的和跑的不是同一套规则）。
-    "max_hold_days": 10,
+    # 【2026-11-19 用户关闭到期强平】最长持有交易日数：0 = 不启用。
+    # 到期强平已移除，卖出只走原有规则（止损/止盈/当日跌幅/当日涨幅/破均线）。
+    # 回测与模拟盘共用此参数（否则测的和跑的不是同一套规则）。
+    "max_hold_days": 0,
     "cohort_days": 100,
     "monitor_interval_sec": 30,
     "quote_stale_deviation_pct": 20.0,
@@ -81,6 +91,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 受全局通知总闸(notification.enabled)与企微总控(is_wechat_push_master_enabled)双重约束；
     # 置 False 可单独关闭"买入推送"而保留其它推送。
     "notify_buys": True,
+    # 【2026-11-19 审计补丁A·规则版本戳】每次改变交易行为的规则上线就 +1（shadow 观察类改动不改版本）。
+    # 规则：仓位/订单/净值行都盖 rule_version；归因报表按版本出表、不跨版本合并；
+    # 版本切换日即新 cohort 起点（报表用 MIN(trade_date) WHERE rule_version=X 作为 cohort_start）。
+    # 历史 NULL 行 = 版本化之前的混账期（11-04~11-19），报表需单独标注、不得与版本行合并。
+    "rule_version": "v2026-11-19A",
     "fee": {
         "commission_rate": 0.0003,
         "commission_min": 5.0,
@@ -163,6 +178,8 @@ class PaperTradingConfig:
     day_drop_exit_pct: float = -3.0
     # 【2026-11-17】当日涨幅离场阈值（正数；0=关闭）。相对昨收，与持仓盈亏无关（止盈性质）。
     day_rise_exit_pct: float = 6.0
+    # 【2026-11-19 审计修复·双锚点冲突】当日两条线的执行开关：shadow=只记录不卖 / enforce=触及即卖
+    day_exit_mode: str = "shadow"
     # 【2026-11-18】破均线离场：MA20 立即清仓；MA10 需 ≥14:55 仍未拉回才清仓（涨跌都卖）
     ma_exit_enabled: bool = True
     ma_break_exit_period: int = 20
@@ -175,13 +192,15 @@ class PaperTradingConfig:
     lot_size: int = 100
     # 【V30.12】滑点：买入上浮、卖出下调；0 = 理想化（不真实）
     slippage_pct: float = 0.1
-    # 【V30.12】最长持有交易日数（超期按收盘强平）；回测与模拟盘共用
-    max_hold_days: int = 10
+    # 【2026-11-19 用户关闭到期强平】最长持有交易日数；0 = 不启用（卖出只按原有规则）
+    max_hold_days: int = 0
     cohort_days: int = 100
     monitor_interval_sec: int = 30
     quote_stale_deviation_pct: float = 20.0
     notify_buys: bool = True
     notify_attribution: bool = True
+    # 【2026-11-19 审计补丁A】规则版本戳（每次改变交易行为的规则 +1；报表按版本切分）
+    rule_version: str = "v2026-11-19A"
     commission_rate: float = 0.0003
     commission_min: float = 5.0
     stamp_tax_rate: float = 0.0005
@@ -301,6 +320,18 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
     except (TypeError, ValueError):
         _log.warning("day_rise_exit_pct=%s 解析失败，回落默认", _raw_rise)
         safe_day_rise_pct = float(DEFAULT_CONFIG["day_rise_exit_pct"])
+
+    # 【2026-11-19 审计修复】当日两条线执行开关：只接受 shadow / enforce，
+    # 非法值回落 shadow（保守失败：宁可不执行，也不让错拼的开关变成"必卖"）
+    _raw_day_mode = str(
+        merged.get("day_exit_mode", DEFAULT_CONFIG.get("day_exit_mode", "shadow")) or ""
+    ).strip().lower()
+    safe_day_exit_mode = _raw_day_mode if _raw_day_mode in ("shadow", "enforce") else "shadow"
+
+    # 【2026-11-19 审计补丁A】规则版本戳：任何非空字符串均可，空/非法回落默认版本
+    safe_rule_version = str(merged.get("rule_version", DEFAULT_CONFIG["rule_version"]) or "").strip() or str(
+        DEFAULT_CONFIG["rule_version"]
+    )
     if safe_day_rise_pct < 0 or safe_day_rise_pct > 20.0:
         _log.warning(
             "day_rise_exit_pct=%s 越界（应在 0 ~ 20，负数属于「当日跌幅」口径），回落默认",
@@ -331,6 +362,8 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             take_profit_pct=float(merged.get("take_profit_pct", 6.0)),
             day_drop_exit_pct=safe_day_drop_pct,
             day_rise_exit_pct=safe_day_rise_pct,
+            day_exit_mode=safe_day_exit_mode,
+            rule_version=safe_rule_version,
             ma_exit_enabled=bool(merged.get("ma_exit_enabled", True)),
             ma_break_exit_period=safe_ma20_period,
             ma10_late_exit_period=safe_ma10_period,
@@ -339,7 +372,7 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             enforce_t_plus_1=bool(merged.get("enforce_t_plus_1")),
             lot_size=int(merged.get("lot_size", 100)),
             slippage_pct=float(merged.get("slippage_pct", 0.1)),
-            max_hold_days=int(merged.get("max_hold_days", 10)),
+            max_hold_days=int(merged.get("max_hold_days", 0)),
             cohort_days=int(merged.get("cohort_days", 100)),
             monitor_interval_sec=int(merged.get("monitor_interval_sec", 30)),
             quote_stale_deviation_pct=float(merged.get("quote_stale_deviation_pct", 20.0)),

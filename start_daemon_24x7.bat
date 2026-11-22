@@ -59,6 +59,8 @@ if /i "%2"=="--unattended" set "UNATTENDED=1"
 if /i "%3"=="--unattended" set "UNATTENDED=1"
 
 REM [2026-11-17] --skip-verify never applies to unattended (watchdog/autostart) launches.
+REM [2026-11-19] Exception: verify exit=3 (= ONLY data-lag FAILs) IS auto-allowed for unattended
+REM self-heal (see verify block below); the explicit --skip-verify flag stays manual-only.
 if "%UNATTENDED%"=="1" set "SKIP_VERIFY=0"
 
 REM [2026-11-15] User Ctrl+C stop flag: auto_sniper_daemon.py writes
@@ -76,15 +78,30 @@ if exist "%USER_STOP_FLAG%" (
     del /q "%USER_STOP_FLAG%" >nul 2>&1
 )
 
+REM [2026-11-19] verify exit contract: 0=all pass / 1=hard FAIL / 3=ONLY data-lag FAILs /
+REM 4=dependency DLL locked by another process (early abort, no cascade). Self-heal rule:
+REM exit=3 is auto-allowed ONLY for --unattended launches (evening chain heals markers);
+REM exit=1/4 always block; manual launches still need explicit --skip-verify for exit=3.
+set "VERIFY_EC=0"
 if "%SKIP_VERIFY%"=="1" (
     echo [WARN] --skip-verify: SKIPPING verify_system.py gate for this manual start.
     echo [WARN] Only sane when FAIL items are recoverable DATA LAG; the 19:45/19:55/20:05
     echo [WARN] evening chain will heal the pipeline markers tonight. Do not use this daily.
-) else (
-    echo [CHECK] verify_system.py - once before watchdog loop ...
-    "%PY_EXE%" "%~dp0verify_system.py"
-    if errorlevel 1 goto :VERIFY_FAIL
+    goto :VERIFY_OK
 )
+echo [CHECK] verify_system.py - once before watchdog loop ...
+"%PY_EXE%" "%~dp0verify_system.py"
+set "VERIFY_EC=%errorlevel%"
+if "%VERIFY_EC%"=="0" goto :VERIFY_OK
+if "%VERIFY_EC%"=="3" if "%UNATTENDED%"=="1" goto :VERIFY_DATALAG_HEAL
+goto :VERIFY_FAIL
+
+:VERIFY_DATALAG_HEAL
+echo [AUTO-HEAL] verify exit=3: ONLY data-lag class FAILs (freshness / pipeline markers / valuation).
+echo [AUTO-HEAL] Unattended watchdog start allowed; evening chain 19:45/19:55/20:05 heals markers tonight.
+echo [AUTO-HEAL] Hard fails remain blocking - this exception never covers exit=1/4.
+
+:VERIFY_OK
 
 echo [ORCH] Checking if UI (run_lab.py / ui/app.py) is currently running...
 "%PY_EXE%" -c "from core.process_orchestrator import main_check, UI_LOCK_FILE; raise SystemExit(main_check(UI_LOCK_FILE, 'daemon', 'UI', force=bool(int('%ORCH_FORCE%'))))"
@@ -164,6 +181,14 @@ if not "%UNATTENDED%"=="1" pause
 exit /b 1
 
 :VERIFY_FAIL
-echo [ERROR] verify_system.py failed. Fix errors above, then run this bat again.
+if "%VERIFY_EC%"=="3" (
+    echo [ERROR] verify failed (exit=3): all FAILs are DATA-LAG class - manual start needs explicit opt-in:
+    echo [ERROR]   start_daemon_24x7.bat --skip-verify
+) else if "%VERIFY_EC%"=="4" (
+    echo [ERROR] verify aborted (exit=4): a dependency DLL is locked by another process (sharing violation).
+    echo [ERROR] Close antivirus scans / stray python processes, then re-run this bat.
+) else (
+    echo [ERROR] verify_system.py failed (exit=%VERIFY_EC%). Fix errors above, then run this bat again.
+)
 if not "%UNATTENDED%"=="1" pause
 exit /b 1

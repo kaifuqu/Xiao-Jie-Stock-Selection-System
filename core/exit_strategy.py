@@ -207,13 +207,13 @@ def build_exit_plan(template_key: str, push_price: float) -> Dict[str, Any]:
         _c = load_config()
         exec_sl = float(_c.stop_loss_pct)
         exec_tp = float(_c.take_profit_pct)
-        exec_hold = int(getattr(_c, "max_hold_days", 10))
+        exec_hold = int(getattr(_c, "max_hold_days", 0) or 0)
         # 【2026-11-05】当日跌幅离场（相对昨收）；0/正数 = 未启用
         exec_drop = float(getattr(_c, "day_drop_exit_pct", 0.0) or 0.0)
         if exec_drop >= 0:
             exec_drop = 0.0
     except Exception:  # noqa: BLE001
-        exec_sl, exec_tp, exec_hold, exec_drop = -3.0, 8.0, 10, -3.0
+        exec_sl, exec_tp, exec_hold, exec_drop = -3.0, 6.0, 0, -3.0
 
     px = float(push_price)
     stop_px = round(px * (1.0 + exec_sl / 100.0), 2)
@@ -239,8 +239,9 @@ def build_exit_plan(template_key: str, push_price: float) -> Dict[str, Any]:
         "trailing_stop_rule": info["trailing_stop"],
         "rule_text": (
             f"{info['emoji']}{info['label']}｜执行："
-            f"{exec_sl:.0f}%止损 / +{exec_tp:.0f}%止盈清仓 / 最多持有{exec_hold}交易日"
-            f"{drop_txt}"
+            f"{exec_sl:.0f}%止损 / +{exec_tp:.0f}%止盈清仓"
+            + (f" / 最多持有{exec_hold}交易日" if exec_hold > 0 else " / 到期强平已关闭")
+            + f"{drop_txt}"
             f"（参考风格：{info['stop_loss_rule']}）"
         ),
     }

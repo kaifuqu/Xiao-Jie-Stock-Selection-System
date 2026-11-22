@@ -20,7 +20,8 @@ core/stop_rule_backtest.py — 按「真实止损/止盈规则」的策略回测
   4. **跳空处理**（诚实关键）：早盘跳空低开到止损价下方 → 按开盘价成交（亏更多），
      不会让你「恰好」在 -3% 卖在一个根本触及不到的价格上；跳空高开越过止盈同理
   5. 同日既触止盈又触止损（高开回落）→ 保守按**先触止损**处理（不美化结果）
-  6. 超过最大持有日仍未触发 → 最后一日收盘强平
+  6. 【2026-11-19 关闭】超过最大持有日仍未触发 → 最后一日收盘强平
+     （max_hold_days<=0 时不启用，用户要求卖出只按原有规则）
   7. 买入/卖出均计滑点 + 佣金 + 印花税 + 过户费（净口径）
 
 【输出】
@@ -60,7 +61,7 @@ NOMINAL_NOTIONAL = 100000.0
 
 @dataclass
 class StopRuleConfig:
-    """回测参数（默认对齐用户实盘计划：+6%/-3%，T+1，最多持有10日）。"""
+    """回测参数（默认对齐模拟盘：+6%/-3%，T+1，到期强平已关闭=0）。"""
 
     take_profit_pct: float = 6.0
     stop_loss_pct: float = -3.0
@@ -70,7 +71,8 @@ class StopRuleConfig:
     # 【2026-11-17】当日涨幅离场：相对昨收涨到该百分比即离场（正数启用，0=关闭）。
     # 与 take_profit_pct 的区别：止盈看买入价，这条看「当日涨幅」，止盈性质。
     day_rise_exit_pct: float = 6.0
-    max_hold_days: int = 10
+    # 【2026-11-19 用户关闭到期强平】0 = 不启用（与 config.yaml paper_trading 一致）
+    max_hold_days: int = 0
     # 滑点：买入上浮、卖出下调。默认 0.1%，比 0 诚实得多。
     slippage_pct: float = 0.1
     # 费用（对齐 config.yaml paper_trading.fee）
@@ -80,6 +82,13 @@ class StopRuleConfig:
     transfer_fee_rate: float = 0.00001
     # 买入方式：'next_open'（次日开盘，最真实）| 'push_price'（信号价，偏乐观）
     entry_mode: str = "next_open"
+    # 【2026-11-19 审计补丁A·反事实A/B】出场触发语义（配对差分的唯一变量）：
+    #   ohlc       = 现行引擎语义：止盈看日内 high（限价单）、止损看日内 low（条件单）
+    #   close_only = 旧 30 秒采样近似：止盈只在「收盘价」越过止盈线时触发（冲高全部丢失）；
+    #                止损仍看 low —— 30 秒采样必然观察到低位停留，止损两侧都会被采到。
+    # 硬性约束：两组的止损触发与全部成交价保持一致（take_px/stop_px 成交），
+    # 只差「止盈触发是否依赖日内冲高」 → 共同交易对的净收益相同 ⇒ 配对差分的前提成立。
+    touch_mode: str = "ohlc"
 
 
 @dataclass
@@ -101,6 +110,9 @@ class Trade:
     net_pnl: float = 0.0
     net_pnl_pct: float = 0.0
     status: str = "ok"         # ok / pending（数据不足未可评估）
+    # 【2026-11-19 审计补丁A·洞2】同一根日K内止盈线与止损线都被触及时置 True：
+    # 按保守口径记止损出场，但事后要能用这个标记剥离"双触主导误差项"。
+    both_touched: bool = False
 
 
 def _round_price(p: float) -> float:
@@ -194,13 +206,15 @@ def simulate_one(
     exit_price = 0.0
     exit_reason = ""
     exit_idx = None
-    last_idx = min(buy_idx + max(1, int(cfg.max_hold_days)), len(bars) - 1)
+    # 【2026-11-19 用户关闭到期强平】max_hold_days <= 0 = 不启用：持有到最后可用数据日
+    mh = int(cfg.max_hold_days or 0)
+    last_idx = (len(bars) - 1) if mh <= 0 else min(buy_idx + mh, len(bars) - 1)
     for j in range(buy_idx + 1, last_idx + 1):
         o = float(bars[j].get("open") or 0.0)
         h = float(bars[j].get("high") or 0.0)
         low = float(bars[j].get("low") or 0.0)
         c = float(bars[j].get("close") or 0.0)
-        if o <= 0 or h <= 0 or low <= 0:
+        if o <= 0 or h <= 0 or low <= 0 or c <= 0:
             continue
         # 【2026-11-05】当日跌幅离场线：昨收 = 前一根 bar 的收盘（买入次日就取买入日收盘）。
         # 与 stop_px 的区别：stop_px 看买入价，这条看「当日跌幅」，浮盈也能被打掉。
@@ -215,7 +229,16 @@ def simulate_one(
             _prev_close_r = float(bars[j - 1].get("close") or 0.0)
             if _prev_close_r > 0:
                 day_rise_px = _round_price(_prev_close_r * (1.0 + float(cfg.day_rise_exit_pct) / 100.0))
-        # 跳空优先判定（诚实：开盘已越过阈值，按开盘价成交）
+        # 【2026-11-19 审计补丁A·反事实A/B】触发语义（配对差分的唯一变量）：
+        #   ohlc       → 止盈看日内 high（限价单会被瞬时冲高成交）；止损看日内 low
+        #   close_only → 止盈只在「收盘价」越过止盈线（旧 30 秒采样看不到瞬时冲高）；
+        #                止损仍看 low（30 秒采样必见低位，止损两侧都会被采到）
+        # 硬性约束：两组止损触发与全部成交价一致（固定 take_px/stop_px），
+        # 共同交易对的净收益相同 → 配对差分的前提成立（不要把"旧语义"写成第二份模拟器）。
+        _tm = str(getattr(cfg, "touch_mode", "ohlc") or "ohlc").strip().lower()
+        if _tm == "intraday":  # 兼容旧命名（tools 早期参数名）
+            _tm = "ohlc"
+        # 跳空优先判定（诚实：开盘已越过阈值，按开盘价成交）——两组同口径，不参与 A/B 变量
         if o <= stop_px:
             exit_price, exit_reason, exit_idx = o, "STOP_LOSS", j
             break
@@ -228,29 +251,47 @@ def simulate_one(
         if day_rise_px > 0 and o >= day_rise_px:
             exit_price, exit_reason, exit_idx = o, "DAY_RISE", j
             break
-        hit_take = h >= take_px
+        if _tm == "close_only":
+            hit_take = c >= take_px
+            _rise_cond = (day_rise_px > 0 and c >= day_rise_px)
+        else:
+            hit_take = h >= take_px
+            _rise_cond = (day_rise_px > 0 and h >= day_rise_px)
+        _take_exit_px = take_px
+        _stop_cond = low <= stop_px
+        _drop_cond = (day_drop_px > 0 and low <= day_drop_px)
+        _stop_exit_px = stop_px
+        _drop_exit_px = day_drop_px
+        _rise_exit_px = day_rise_px
         # 两条止损线各自独立判定（不能先取 min：持仓深套时 stop_px 远低于当日跌幅线，
         # 先取 min 会把「本该在当日跌幅线出掉」的仓位当成继续扛到深套，严重失真）。
         stop_hits: List[Tuple[float, int, str]] = []
-        if low <= stop_px:
-            stop_hits.append((stop_px, 0, "STOP_LOSS"))
-        if day_drop_px > 0 and low <= day_drop_px:
-            stop_hits.append((day_drop_px, 1, "DAY_DROP"))
+        if _stop_cond:
+            stop_hits.append((_stop_exit_px, 0, "STOP_LOSS"))
+        if _drop_cond:
+            stop_hits.append((_drop_exit_px, 1, "DAY_DROP"))
         if stop_hits:
             # 同日双触（含止盈+止损）：保守按先触止损处理（不美化）；
             # 两条止损线都够到时取更低成交价（更差），同价则记 STOP_LOSS。
+            # 【2026-11-19 审计补丁A·洞2】双触必须打标记：剔除它才能证明限价语义修复的净效果。
+            if hit_take:
+                tr.both_touched = True
             exit_price, _prio, exit_reason = min(stop_hits)
             exit_idx = j
             break
         if hit_take:
-            exit_price, exit_reason, exit_idx = take_px, "TAKE_PROFIT", j
+            exit_price, exit_reason, exit_idx = _take_exit_px, "TAKE_PROFIT", j
             break
         # 【2026-11-17】当日涨幅离场：止盈性质，放在止盈判定之后（止盈是主口径先记录）
-        if day_rise_px > 0 and h >= day_rise_px:
-            exit_price, exit_reason, exit_idx = day_rise_px, "DAY_RISE", j
+        if _rise_cond:
+            exit_price, exit_reason, exit_idx = _rise_exit_px, "DAY_RISE", j
             break
 
     if exit_idx is None:
+        # 【2026-11-19 用户关闭到期强平】mh <= 0：规则已移除，数据用尽仍未触发 → pending（不计入结果）
+        if mh <= 0:
+            tr.status = "pending"
+            return tr
         # 到期强平：最后一日收盘
         j = last_idx
         c = float(bars[j].get("close") or 0.0)
@@ -259,7 +300,7 @@ def simulate_one(
             return tr
         exit_price, exit_reason, exit_idx = c, "TIMEOUT", j
         # 数据没到 max_hold 就用完了 → 其实还没成熟，标 pending 不计入
-        if (last_idx - buy_idx) < int(cfg.max_hold_days) and j == len(bars) - 1:
+        if (last_idx - buy_idx) < mh and j == len(bars) - 1:
             tr.status = "pending"
             return tr
 
@@ -352,6 +393,9 @@ def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict
     total_loss = sum(-t.net_pnl for t in ok if t.net_pnl < 0)
     global_pf = (total_profit / total_loss) if total_loss > 0 else (float("inf") if total_profit > 0 else 0.0)
     global_avg_pct = (sum(t.net_pnl_pct for t in ok) / total_n) if total_n > 0 else 0.0
+    # 【2026-11-19 审计补丁A·洞2】双触占比：>20% 说明"固定按止损记账"是主导误差项，
+    # 必须先按此修正结论再谈胜负（这是证明限价/条件单语义修复效果的前置指标）。
+    both_n = sum(1 for t in ok if t.both_touched)
     return {
         "available": True,
         "rows": rows,
@@ -361,19 +405,22 @@ def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict
             "avg_pnl_pct": global_avg_pct,
             "profit_factor": global_pf,
             "total_pnl_amt": sum(t.net_pnl for t in ok),
+            "both_touched_n": both_n,
+            "both_touched_ratio": (both_n / total_n * 100.0) if total_n > 0 else 0.0,
         },
         "config": cfg or StopRuleConfig(),
     }
 
 
 def _load_bars(con: Any, codes: List[str], since: str) -> Dict[str, List[Dict[str, Any]]]:
-    """按代码加载日线 OHLC（升序）。"""
+    """按代码加载日线 OHLC（升序）。日期比较统一去横线，兼容 DATE/VARCHAR 两种存储。"""
     if not codes:
         return {}
     placeholders = ",".join(["?"] * len(codes))
     rows = con.execute(
         f"SELECT ts_code, CAST(trade_date AS VARCHAR) AS trade_date, open, high, low, close "
-        f"FROM daily_data WHERE ts_code IN ({placeholders}) AND CAST(trade_date AS VARCHAR) >= ? "
+        f"FROM daily_data WHERE ts_code IN ({placeholders}) "
+        f"AND REPLACE(CAST(trade_date AS VARCHAR), '-', '') >= ? "
         f"ORDER BY ts_code, trade_date",
         list(codes) + [since],
     ).fetchall()
@@ -386,6 +433,47 @@ def _load_bars(con: Any, codes: List[str], since: str) -> Dict[str, List[Dict[st
             "low": float(r[4] or 0.0), "close": float(r[5] or 0.0),
         })
     return out
+
+
+def load_signal_entries(
+    con: Any,
+    *,
+    pool: Optional[str] = None,
+    lookback_days: int = 180,
+) -> Tuple[List[Dict[str, Any]], str]:
+    """读取回测信号（统一日期归一化），返回 (entries, since_yyyymmdd)。
+
+    【2026-11-19 修复】log_date 若为 DATE 类型，CAST 成 VARCHAR 是 '2026-11-19' 带横线格式，
+    与 'YYYYMMDD' 的 since 做字面比较会整表过滤为 0（'2026-11-19' < '20260523'），
+    回测样本静默归零。统一 REPLACE 去掉横线后再比较，两种存储格式都兼容。
+    """
+    import datetime as _dt
+
+    since = (_dt.date.today() - _dt.timedelta(days=int(lookback_days))).strftime("%Y%m%d")
+    sql = (
+        "SELECT ts_code, name, pool, strategy_ids, push_price, "
+        "REPLACE(CAST(log_date AS VARCHAR), '-', '') AS sig_date "
+        "FROM signal_log WHERE push_price > 0 "
+        "AND REPLACE(CAST(log_date AS VARCHAR), '-', '') >= ? "
+    )
+    params: List[Any] = [since]
+    if pool:
+        sql += " AND pool = ?"
+        params.append(pool)
+    sql += " ORDER BY log_date"
+    sig_rows = con.execute(sql, params).fetchall()
+
+    entries: List[Dict[str, Any]] = []
+    for r in sig_rows:
+        entries.append({
+            "ts_code": str(r[0] or ""),
+            "name": str(r[1] or ""),
+            "pool": str(r[2] or ""),
+            "strategy_ids": str(r[3] or ""),
+            "push_price": float(r[4] or 0.0),
+            "signal_date": str(r[5] or "").replace("-", "")[:8],
+        })
+    return entries, since
 
 
 def run_stop_rule_backtest(
@@ -414,7 +502,7 @@ def run_stop_rule_backtest(
                 stop_loss_pct=pc.stop_loss_pct,
                 day_drop_exit_pct=float(getattr(pc, "day_drop_exit_pct", -3.0)),
                 day_rise_exit_pct=float(getattr(pc, "day_rise_exit_pct", 6.0)),
-                max_hold_days=int(getattr(pc, "max_hold_days", 10)),
+                max_hold_days=int(getattr(pc, "max_hold_days", 0)),
                 slippage_pct=pc.slippage_pct,
                 commission_rate=pc.commission_rate,
                 commission_min=pc.commission_min,
@@ -423,35 +511,11 @@ def run_stop_rule_backtest(
             )
         except Exception as e:  # noqa: BLE001
             _log.warning("[止损规则回测] 读模拟盘配置失败，用默认值: %s", e)
-    import datetime as _dt
-
-    since = (_dt.date.today() - _dt.timedelta(days=int(lookback_days))).strftime("%Y%m%d")
-    sql = (
-        "SELECT ts_code, name, pool, strategy_ids, push_price, "
-        "CAST(log_date AS VARCHAR) AS sig_date "
-        "FROM signal_log WHERE push_price > 0 AND CAST(log_date AS VARCHAR) >= ? "
-    )
-    params: List[Any] = [since]
-    if pool:
-        sql += " AND pool = ?"
-        params.append(pool)
-    sql += " ORDER BY log_date"
     try:
-        sig_rows = con.execute(sql, params).fetchall()
+        entries, since = load_signal_entries(con, pool=pool, lookback_days=lookback_days)
     except Exception as e:  # noqa: BLE001
         _log.warning("[止损规则回测] 读取 signal_log 失败: %s", e)
         return {"available": False, "error": str(e)[:200], "rows": [], "trades": []}
-
-    entries: List[Dict[str, Any]] = []
-    for r in sig_rows:
-        entries.append({
-            "ts_code": str(r[0] or ""),
-            "name": str(r[1] or ""),
-            "pool": str(r[2] or ""),
-            "strategy_ids": str(r[3] or ""),
-            "push_price": float(r[4] or 0.0),
-            "signal_date": str(r[5] or "").replace("-", "")[:8],
-        })
     codes = sorted({e["ts_code"] for e in entries if e["ts_code"]})
     bars = _load_bars(con, codes, since)
 

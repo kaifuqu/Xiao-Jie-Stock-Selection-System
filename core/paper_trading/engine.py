@@ -444,6 +444,247 @@ def _should_force_timeout(buy_date: str, today: str, max_hold_days: Any) -> bool
     return int(idx) >= mh
 
 
+# ==================== 【2026-11-19 审计修复】成交语义与影子记录 ====================
+
+def _touch_take_fill(price: float, day_high: float, take_px: float) -> Optional[float]:
+    """止盈成交价（**限价单语义**）：日内最高价触及止盈线即视为已成交。
+
+    修复的问题（审计发现）：30 秒采样看不见「日内瞬时冲高 +6% 又回落」的常态行情，
+    止盈几乎永远拿不到；而向下破位后价格停留在低位、止损每拍都能看见 ——
+    「赢的一半被系统性丢掉、亏的一半被系统性留下」。
+    这里用报价的 day_high 覆盖采样间隙：
+      - 采样价已在线之上 → 按采样价成交（更优）；
+      - 仅日内高点触及（采样间隙里的冲高）→ 按止盈线价成交（限价单愿意成交的价）。
+    返回 None 表示未触发。
+    """
+    try:
+        if float(take_px) <= 0:
+            return None
+        if float(price) >= float(take_px) - 1e-9:
+            return float(price)
+        if float(day_high) > 0 and float(day_high) >= float(take_px) - 1e-9:
+            return float(take_px)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _touch_stop_fill(price: float, day_low: float, stop_px: float) -> Optional[float]:
+    """止损成交价（**条件单语义**）：日内最低价穿越止损线即视为已触发。
+
+      - 采样价已在线之下 → 按采样价成交（穿价/跳空的诚实口径，价格更差）；
+      - 仅日内低点穿越（采样间隙穿越后拉回）→ 按止损线价成交。
+    返回 None 表示未触发。
+    """
+    try:
+        if float(stop_px) <= 0:
+            return None
+        if float(price) <= float(stop_px) + 1e-9:
+            return float(price)
+        if float(day_low) > 0 and float(day_low) <= float(stop_px) + 1e-9:
+            return float(stop_px)
+    except (TypeError, ValueError):
+        return None
+    return None
+
+
+def _intraday_extremes_ok(price: float, pre_close: float, day_high: float, day_low: float) -> bool:
+    """日内 high/low 有效性校验（审计补丁A · 洞1：源可能返回昨日/异常极值）。
+
+    合法必要条件（全部满足才采用，否则调用方退回「只用现价」）：
+      · 0 < day_low <= price <= day_high（矛盾即无效）；
+      · day_high == day_low 时必须等于现价（不等 = 陈旧报价残留，例如昨日的极值）；
+      · high/low 相对昨收都在 ±35% 宽容带内（覆盖全板最大涨跌幅并留 buffer）。
+    目的：防假止盈/假止损，并防陈旧极值污染 max/min_price_since_buy（MFE 的地基）。
+    """
+    try:
+        p = float(price)
+        pc = float(pre_close)
+        h = float(day_high)
+        l = float(day_low)  # noqa: E741
+    except (TypeError, ValueError):
+        return False
+    if p <= 0 or h <= 0 or l <= 0:
+        return False
+    if l > p + 1e-9 or h < p - 1e-9:
+        return False
+    if abs(h - l) < 1e-9 and abs(h - p) > 1e-6:
+        return False
+    if pc > 0 and (h > pc * 1.35 or l < pc * 0.65):
+        return False
+    return True
+
+
+_TIMESTOP_SHADOW_SEEN: set = set()
+
+
+def _obs_append(path_name: str, rec: Dict[str, Any]) -> None:
+    """观测文件 append（best-effort，永不抛出）。"""
+    try:
+        import json as _json
+        import os as _os
+
+        root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        path = _os.path.join(root, "data", "runtime", "observability", path_name)
+        _os.makedirs(_os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _settle_observability(con: Any, trade_date: str, *, cfg: PaperTradingConfig) -> None:
+    """盘后观测落盘（审计补丁A · 洞3 + 条件时间止损影子）。只记录，绝不改变交易行为。
+
+    1) 影子线当日复盘：把 day_line_shadow.jsonl 里今天的触发，对照收盘/最终卖价 →
+       回答「这条影子线是不是卖早了」——它的死活判据。
+    2) 条件时间止损影子（建议形态）：持有 ≥3 交易日 且 涨幅 < +2% 且 未创买入后新高
+       → 记录「本应换仓」事件，用于决定是否恢复该规则。
+    """
+    try:
+        import json as _json
+        import os as _os
+
+        root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        dl_path = _os.path.join(root, "data", "runtime", "observability", "day_line_shadow.jsonl")
+        # ---- 1) 影子线当日复盘 ----
+        if _os.path.exists(dl_path):
+            positions = {str(p.get("code")): p for p in store.load_positions(con)}
+            exits_today = {
+                str(r.get("code")): _f(r.get("exec_price"), 0.0)
+                for r in store._rows(
+                    con,
+                    "SELECT code, exec_price FROM paper_order WHERE trade_date = ? AND side = 'SELL'",
+                    [trade_date],
+                )
+            }
+            today_lines: List[Dict[str, Any]] = []
+            try:
+                with open(dl_path, "r", encoding="utf-8") as f:
+                    for raw_line in f:
+                        raw_line = raw_line.strip()
+                        if not raw_line:
+                            continue
+                        try:
+                            rec = _json.loads(raw_line)
+                        except Exception:  # noqa: BLE001
+                            continue
+                        if str(rec.get("trade_date")) == str(trade_date):
+                            today_lines.append(rec)
+            except Exception:  # noqa: BLE001
+                today_lines = []
+            for rec in today_lines:
+                code = str(rec.get("code") or "")
+                line_name = str(rec.get("line") or "")
+                trigger_px = _f(rec.get("trigger_px"), 0.0)
+                pos = positions.get(code)
+                ref_px = _f((pos or {}).get("last_price"), 0.0) if pos else _f(exits_today.get(code), 0.0)
+                if trigger_px <= 0 or ref_px <= 0:
+                    continue
+                # 「卖早了」的直接检验：若按影子线卖出，之后价格是否回到触发价上方（跌幅线）
+                # 或跌回触发价下方（涨幅线）。
+                if line_name == EXIT_DAY_DROP:
+                    recovered = ref_px > trigger_px
+                else:
+                    recovered = ref_px < trigger_px
+                _obs_append("day_line_shadow.jsonl", {
+                    "type": "daily_review",
+                    "trade_date": str(trade_date),
+                    "code": code,
+                    "name": str(rec.get("name") or ""),
+                    "line": line_name,
+                    "trigger_px": round(float(trigger_px), 3),
+                    "close_or_exit_px": round(float(ref_px), 3),
+                    "delta_vs_trigger_pct": round((ref_px / trigger_px - 1.0) * 100.0, 2),
+                    "would_have_missed_recovery": bool(recovered),
+                })
+        # ---- 2) 条件时间止损影子（只记录，不动仓位）----
+        for pos in store.load_positions(con):
+            code = str(pos.get("code") or "")
+            if not code:
+                continue
+            key = f"{trade_date}|{code}"
+            if key in _TIMESTOP_SHADOW_SEEN:
+                continue
+            idx = _trade_day_index_since(str(pos.get("buy_date") or ""), str(trade_date))
+            if idx is None or int(idx) < 3:
+                continue
+            buy_raw = _f(pos.get("buy_price_raw"), 0.0)
+            last = _f(pos.get("last_price"), 0.0)
+            if buy_raw <= 0 or last <= 0:
+                continue
+            pnl_pct = (last / buy_raw - 1.0) * 100.0
+            max_since = _f(pos.get("max_price_since_buy"), 0.0)
+            no_new_high = (max_since <= buy_raw * 1.005) if max_since > 0 else True
+            if pnl_pct < 2.0 and no_new_high:
+                _TIMESTOP_SHADOW_SEEN.add(key)
+                if len(_TIMESTOP_SHADOW_SEEN) > 8192:
+                    _TIMESTOP_SHADOW_SEEN.clear()
+                _obs_append("time_stop_shadow.jsonl", {
+                    "type": "would_rotate",
+                    "trade_date": str(trade_date),
+                    "code": code,
+                    "name": str(pos.get("name") or ""),
+                    "buy_date": str(pos.get("buy_date") or ""),
+                    "held_trading_days": int(idx),
+                    "pnl_pct": round(pnl_pct, 2),
+                    "max_since_buy": round(max_since, 3),
+                    "buy_price_raw": round(buy_raw, 3),
+                })
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] 盘后观测落盘失败（已忽略）: %s", e)
+
+
+_DAY_SHADOW_SEEN: set = set()
+
+
+def _record_day_line_shadow(
+    *,
+    today: str,
+    code: str,
+    name: str,
+    line: str,
+    fill_px: float,
+    price: float,
+    pre_close: float,
+    pnl_pct: float,
+) -> None:
+    """当日跌幅/涨幅线的影子记录（双锚点修复的验证数据，只记录不卖）。
+
+    每票每天每条线最多记一次 → data/runtime/observability/day_line_shadow.jsonl。
+    两周后用该账本统计：若执行这两条线会额外卖出多少笔、卖出点的后续表现如何，
+    再决定 enforce 或正式删除。
+    """
+    key = f"{today}|{code}|{line}"
+    if key in _DAY_SHADOW_SEEN:
+        return
+    _DAY_SHADOW_SEEN.add(key)
+    if len(_DAY_SHADOW_SEEN) > 8192:
+        _DAY_SHADOW_SEEN.clear()
+    try:
+        import json as _json
+        import os as _os
+
+        root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        path = _os.path.join(root, "data", "runtime", "observability", "day_line_shadow.jsonl")
+        _os.makedirs(_os.path.dirname(path), exist_ok=True)
+        rec = {
+            "ts": store.now_bj().strftime("%Y-%m-%d %H:%M:%S"),
+            "trade_date": str(today),
+            "code": str(code),
+            "name": str(name or ""),
+            "line": str(line),
+            "trigger_px": round(float(fill_px), 3),
+            "price": round(float(price), 3),
+            "pre_close": round(float(pre_close or 0.0), 3),
+            "pnl_pct_at_trigger": round(float(pnl_pct), 2),
+        }
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def _make_buy_order(
     cfg: PaperTradingConfig,
     sig: Dict[str, Any],
@@ -483,6 +724,8 @@ def _make_buy_order(
         "exit_reason": None,
         "skip_reason": None,
         "note": f"cash_after={cash_after:.2f}",
+        # 【2026-11-19 审计补丁A】规则版本戳（归因按版本切分，不跨版本合并）
+        "rule_version": str(getattr(cfg, "rule_version", "") or ""),
     }
 
 
@@ -656,11 +899,28 @@ def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, f
         # 更晚的净值已存在，禁止回写历史
         return prev
     prev_total = _f(prev.get("total_asset"), 0.0) if prev else float(acct.get("initial_capital") or 0.0)
-    daily_pnl = total - prev_total if prev else (total - float(acct.get("initial_capital") or 0.0))
-    daily_pct = (daily_pnl / prev_total) if prev_total > 0 else 0.0
     init_cap = float(acct.get("initial_capital") or 0.0)
-    cum_pnl = total - init_cap
-    cum_ret = (cum_pnl / init_cap) if init_cap > 0 else 0.0
+    # 【审计修复 2026-11-20 · 结算口径 = TWR】注资/撤资不是收益：
+    #   r_t = (NAV_t − flow_t)/NAV_{t−1} − 1；cum 为链式复利；口径钉死在 core/paper_trading/twr.py。
+    # 修复前 daily_pct 把 11-18 的 200 万注资算成 +207.9% 伪收益、cum 用 300 万口径 −1.23%——两条都错。
+    try:
+        from core.paper_trading import twr as _twr
+        _flows = _twr.net_flows_by_date(store.load_capital_events(con))
+    except Exception as e:  # noqa: BLE001
+        _log.warning("结算读取资金事件失败（按 0 flow 结算）: %s", e)
+        _flows = {}
+    _td_norm = str(trade_date).replace("-", "")
+    flow_t = float(_flows.get(_td_norm, 0.0))
+    daily_pnl = total - prev_total - flow_t
+    daily_pct = (daily_pnl / prev_total) if prev_total > 0 else 0.0
+    cum_pnl = total - init_cap - sum(float(v) for k, v in _flows.items() if str(k) <= _td_norm)
+    try:
+        from core.paper_trading import twr as _twr2
+        _series = _twr2.compute_twr(list(reversed(store.load_equity_series(con, limit=10000))), _flows) if prev else []
+        _prev_cum = float(_series[-1]["cum"]) if _series else 0.0
+    except Exception:  # noqa: BLE001
+        _prev_cum = 0.0
+    cum_ret = (1.0 + _prev_cum) * (1.0 + daily_pct) - 1.0
     # 回撤：相对历史峰值总资产
     peak = init_cap
     for row in store.load_equity_series(con, limit=10000):
@@ -698,6 +958,28 @@ def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, f
         "trade_count": day_trades,
         "total_fee": day_fee,
     }
+    # 【2026-11-19 审计补丁A】规则版本戳 + 该版本 cohort 起始日（报表按版本切分依赖这两列）
+    _rv = str(getattr(cfg, "rule_version", "") or "")
+    _cohort_start = str(trade_date)
+    try:
+        from core.paper_trading.schema import TABLE_EQUITY as _TE
+
+        _r = store._row(
+            con,
+            f"SELECT MIN(trade_date) AS d FROM {_TE} WHERE account_id = ? AND rule_version = ?",
+            [store.ACCOUNT_ID, _rv],
+        )
+        if _r and _r.get("d"):
+            _cohort_start = str(_r.get("d"))
+    except Exception:  # noqa: BLE001
+        pass
+    row["rule_version"] = _rv
+    row["cohort_start"] = _cohort_start
+    # 【2026-11-19 审计补丁B·B1】补录已知历史资金事件（幂等；TWR 的唯一 flow 来源）
+    try:
+        store.ensure_known_capital_events(con)
+    except Exception:  # noqa: BLE001
+        pass
     store.insert_or_update_equity(con, row)
     idx = int(acct.get("trading_day_index") or 0)
     if not prev or str(prev.get("trade_date")) < str(trade_date):
@@ -709,6 +991,8 @@ def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, f
         last_equity_date=trade_date,
         status=("COHORT_CLOSED" if idx >= int(cfg.cohort_days) else None),
     )
+    # 【2026-11-19 审计补丁A】盘后观测：影子线复盘 + 条件时间止损影子（只记录，不影响交易）
+    _settle_observability(con, trade_date, cfg=cfg)
     return row
 
 
@@ -807,6 +1091,14 @@ def _backfill_equity_gap_impl(
         peak = max(peak, _f(row.get("total_asset"), 0.0))
     prev_total = _f(prev.get("total_asset"), 0.0) or init_cap
     approx_used = False
+    # 【审计修复 2026-11-20 · 结算口径=TWR】回填路径同样按 flow 调整：注资不是收益
+    try:
+        from core.paper_trading import twr as _twr3
+        _flows_rebuild = _twr3.net_flows_by_date(store.load_capital_events(con))
+    except Exception:  # noqa: BLE001
+        _flows_rebuild = {}
+    _cum_chain = 0.0
+    _flow_cum = 0.0
 
     for d in dates:
         mv = 0.0
@@ -821,10 +1113,13 @@ def _backfill_equity_gap_impl(
                 approx_used = True
             mv += px * shares
         total = cash + mv
-        daily_pnl = total - prev_total
+        flow_d = float(_flows_rebuild.get(str(d).replace("-", ""), 0.0))
+        _flow_cum += flow_d
+        daily_pnl = total - prev_total - flow_d
         daily_pct = (daily_pnl / prev_total) if prev_total > 0 else 0.0
-        cum_pnl = total - init_cap
-        cum_ret = (cum_pnl / init_cap) if init_cap > 0 else 0.0
+        cum_pnl = total - init_cap - _flow_cum
+        _cum_chain = (1.0 + _cum_chain) * (1.0 + daily_pct) - 1.0
+        cum_ret = _cum_chain
         drawdown = ((total - peak) / peak) if peak > 0 else 0.0
         store.insert_or_update_equity(con, {
             "trade_date": d,
@@ -1092,6 +1387,10 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             "price_ts": order_ts,
             "unrealized_pnl": 0.0,
             "unrealized_pnl_pct": 0.0,
+            # 【2026-11-19 审计修复】持有期极值从成交价起步，之后由逐拍报价 high/low 累积
+            "max_price_since_buy": float(price),
+            "min_price_since_buy": float(price),
+            "rule_version": str(getattr(cfg, "rule_version", "") or ""),
             "entry_signal_json": store.dumps(sig.get("signal_raw") or {}),
         }
         store.insert_position(con, pos)
@@ -1653,46 +1952,57 @@ def _ma_avg(closes: List[float], period: int) -> float:
 def _load_ma_map(con: Any, codes: List[str], today: str, period: int) -> Dict[str, float]:
     """批量取 {code: MA(period)}（截至昨日收盘口径，不含当日未完成 K 线）。
 
-    daily_data.trade_date 为 'YYYYMMDD' 且随日期有序；取 trade_date < today 的最近 period 根收盘。
-    次新（不足 period 根）或查库失败 → 该码不参与均线规则（降级跳过，绝不阻断其它卖出规则）。
+    【2026-11-19 P0 修复】两个叠加 bug 曾让本函数每一拍都抛 BinderException 并被吞掉：
+      ① 生产库 daily_data 的代码列名是 ts_code（带 .SH/.SZ/.BJ 后缀），不是 code；
+      ② 事务内吞掉失败语句会把整个 write_transaction 置为 aborted，下一句
+         update_position_quote 必然抛 "Current transaction is aborted" ——
+         整拍监控全灭（现价不落库，止损/止盈/破均线/当日涨跌幅规则全部失效）。
+    修法：改用独立只读连接取数（失败最多丢均线规则，绝不污染写事务），
+    并按 ts_code 归一化（剥后缀）与持仓 code 匹配，trade_date 统一去横杠比较。
     """
     if not codes or int(period) <= 0:
         return {}
-    # 先探表：daily_data 不存在时绝不发查询（DuckDB 事务内任意语句报错会把整个
-    # write_transaction 置为 aborted，一条降级查询会把本拍其它卖出规则全部带挂）。
-    try:
-        has_tbl = con.execute(
-            "SELECT 1 FROM information_schema.tables WHERE table_name = 'daily_data' LIMIT 1"
-        ).fetchone()
-    except Exception:  # noqa: BLE001
-        return {}
-    if not has_tbl:
+    bare_to_raw = {str(c).split(".")[0]: str(c) for c in codes if str(c)}
+    if not bare_to_raw:
         return {}
     try:
-        ph = ",".join(["?"] * len(codes))
-        rows = con.execute(
-            "SELECT code, close FROM ("
-            "  SELECT code, close, ROW_NUMBER() OVER (PARTITION BY code ORDER BY trade_date DESC) rn"
-            f"  FROM daily_data WHERE code IN ({ph}) AND trade_date < ?"
-            ") t WHERE rn <= ?",
-            [*[str(x) for x in codes], str(today), int(period)],
-        ).fetchall()
+        from data.db_core import get_read_conn
+
+        with get_read_conn(read_only=True) as rcon:
+            has_tbl = rcon.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_name = 'daily_data' LIMIT 1"
+            ).fetchone()
+            if not has_tbl:
+                return {}
+            ph = ",".join(["?"] * len(bare_to_raw))
+            rows = rcon.execute(
+                "SELECT code6, close FROM ("
+                "  SELECT regexp_replace(CAST(ts_code AS VARCHAR), '\\.?[A-Z]+$', '') AS code6, close,"
+                "         ROW_NUMBER() OVER (PARTITION BY regexp_replace(CAST(ts_code AS VARCHAR), '\\.?[A-Z]+$', '')"
+                "                        ORDER BY REPLACE(CAST(trade_date AS VARCHAR), '-', '') DESC) rn"
+                "  FROM daily_data"
+                f"  WHERE regexp_replace(CAST(ts_code AS VARCHAR), '\\.?[A-Z]+$', '') IN ({ph})"
+                "    AND REPLACE(CAST(trade_date AS VARCHAR), '-', '') < ?"
+                ") t WHERE rn <= ?",
+                [*bare_to_raw.keys(), str(today), int(period)],
+            ).fetchall()
     except Exception as e:  # noqa: BLE001
         _log.debug("[模拟盘] 均线取数失败（本次跳过均线规则）: %s", e)
         return {}
     agg: Dict[str, List[float]] = {}
-    for code, close in rows:
+    for code6, close in rows:
         try:
             v = float(close or 0.0)
         except (TypeError, ValueError):
             v = 0.0
         if v > 0.0:
-            agg.setdefault(str(code), []).append(v)
+            agg.setdefault(str(code6), []).append(v)
     out: Dict[str, float] = {}
-    for c, vals in agg.items():
+    for c6, vals in agg.items():
         ma = _ma_avg(vals, int(period))
-        if ma > 0.0:
-            out[c] = ma
+        raw = bare_to_raw.get(c6)
+        if ma > 0.0 and raw:
+            out[raw] = ma
     return out
 
 
@@ -1718,8 +2028,19 @@ def _on_tick_tx(
         ma20_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma_break_exit_period", 20) or 20))
         ma10_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma10_late_exit_period", 10) or 10))
     late_minute = int(getattr(cfg, "ma_late_check_minute", 895) or 895)
+    # 【2026-11-19 审计补丁A·MA可观测性】均线覆盖数进返回值；覆盖 <80% 持仓数就 WARN。
+    # 背景：_load_ma_map 失败曾是静默 _log.debug + 返回 {} → 均线规则无声死亡，
+    # 心跳里看不出「规则已经不生效」。这里把覆盖率显式化。
+    ma20_cov = len(ma20_map) if ma_enabled else 0
+    ma10_cov = len(ma10_map) if ma_enabled else 0
+    if ma_enabled and positions and (ma20_cov < 0.8 * len(positions) or ma10_cov < 0.8 * len(positions)):
+        _log.warning(
+            "[模拟盘] 均线覆盖不足（破均线规则可能静默失效）: MA20 %d/%d, MA10 %d/%d —— 检查只读连接/daily_data",
+            ma20_cov, len(positions), ma10_cov, len(positions),
+        )
     now_minute = int(now.hour * 60 + now.minute)
     sold = 0
+    sold_both = 0
     held = 0
     skipped: List[Dict[str, str]] = []
     cash = _f((store.load_account(con) or {}).get("cash"), 0.0)
@@ -1765,8 +2086,29 @@ def _on_tick_tx(
             take_px = stored_take_px
         else:
             take_px = buy_px * cfg.take_profit_ratio
-        hit_stop = price <= stop_px
-        hit_take = price >= take_px
+        # 【2026-11-19 审计补丁A·洞1+洞4】日内 high/low 的使用条件：
+        #   · 洞4：买入当日不采用全天 high/low（含买入前半天，会伪造"买入前已触线"的假信号，
+        #     并污染 max/min_price_since_buy）；同日只信采样到的现价。
+        #   · 洞1：high/low 与现价/昨收矛盾或超出宽容带（源返回昨日极值/异常值）→ 只用现价，
+        #     防止假止盈/假止损，也让 MFE/MAE 永不吸收陈旧极值。
+        _day_high_raw = _f(q.get("high"), 0.0)
+        _day_low_raw = _f(q.get("low"), 0.0)
+        _same_day_buy = str(pos.get("buy_date") or "") == str(today)
+        if (not _same_day_buy) and _intraday_extremes_ok(price, pre_close, _day_high_raw, _day_low_raw):
+            day_high = max(float(_day_high_raw), price)
+            day_low = min(float(_day_low_raw), price)
+        else:
+            day_high = price
+            day_low = price
+        # 【2026-11-19 审计修复】止盈=限价单语义（日内高点触及即成交）；
+        # 止损=条件单语义（日内低点穿越即触发；已在线下按采样价=穿价的诚实口径）
+        take_fill = _touch_take_fill(price, day_high, take_px)
+        stop_fill = _touch_stop_fill(price, day_low, stop_px)
+        hit_stop = stop_fill is not None
+        hit_take = take_fill is not None
+        # 【2026-11-19 审计补丁A·洞2】同一采样窗内止盈/止损都被触及 → 按保守口径记止损，
+        # 但必须打标记：否则「限价语义修复」的改善会被双触偏差吃掉、永远无法被证明。
+        both_touched = bool(hit_take and hit_stop)
         # 【2026-11-05 新增·用户抛出要求】当日跌幅离场：
         #   相对**昨收**的当日跌幅达到阈值（默认 -3%）就无条件卖出 ——
         #   不管这笔持仓是浮盈还是浮亏（所以它独立于按买入价算的 STOP_LOSS）。
@@ -1782,7 +2124,7 @@ def _on_tick_tx(
                 ref_close = _resolve_pre_close({"code": code}, today)
             if ref_close > 0:
                 drop_px = round_price(ref_close * drop_ratio)
-        hit_day_drop = drop_px > 0 and price <= drop_px + 1e-9
+        drop_fill = _touch_stop_fill(price, day_low, drop_px) if drop_px > 0 else None
         # 【2026-11-17 用户新增】当日涨幅离场：
         #   相对**昨收**的当日涨幅达到阈值（默认 +6%）就无条件止盈卖出 ——
         #   不管这笔持仓整体是浮盈还是浮亏（对称于上面的当日跌幅规则）。
@@ -1795,7 +2137,28 @@ def _on_tick_tx(
                 rise_ref_close = _resolve_pre_close({"code": code}, today)
             if rise_ref_close > 0:
                 rise_px = round_price(rise_ref_close * rise_ratio)
-        hit_day_rise = rise_px > 0 and price >= rise_px - 1e-9
+        rise_fill = _touch_take_fill(price, day_high, rise_px) if rise_px > 0 else None
+        # 【2026-11-19 审计修复·双锚点冲突】当日两条线的执行开关：
+        # 止损/止盈锚定买入价、当日两条线锚定昨收 → 真实止损宽度随「信号日涨幅」随机漂移，
+        # 且买入价高出昨收 6% 时当日涨幅线会变成必亏出场器。
+        # shadow（默认）= 只把「若执行会在何价卖出」写进影子账本，不卖；enforce = 旧行为。
+        _day_mode = str(getattr(cfg, "day_exit_mode", "shadow") or "shadow").strip().lower()
+        if _day_mode != "enforce":
+            pnl_now_pct = ((price / buy_px) - 1.0) * 100.0 if buy_px > 0 else 0.0
+            if drop_fill is not None:
+                _record_day_line_shadow(
+                    today=today, code=code, name=name, line=EXIT_DAY_DROP,
+                    fill_px=drop_fill, price=price, pre_close=pre_close, pnl_pct=pnl_now_pct,
+                )
+                drop_fill = None
+            if rise_fill is not None:
+                _record_day_line_shadow(
+                    today=today, code=code, name=name, line=EXIT_DAY_RISE,
+                    fill_px=rise_fill, price=price, pre_close=pre_close, pnl_pct=pnl_now_pct,
+                )
+                rise_fill = None
+        hit_day_drop = drop_fill is not None
+        hit_day_rise = rise_fill is not None
         # 【2026-11-18 用户抛出要求】破均线离场（两条，涨跌都卖，与持仓盈亏无关）：
         #   ① 现价 < MA20 → 立即清仓（趋势破坏，不等尾段）；
         #   ② 现价 < MA10 且时间 ≥ 14:55 仍未拉回 → 强制清仓（14:55 前破线容忍，给日内拉回机会）。
@@ -1811,14 +2174,37 @@ def _on_tick_tx(
         )
         if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise or hit_ma20 or hit_ma10_late):
             held += 1
-            store.update_position_quote(con, code, last_price=price, price_ts=order_ts)
+            store.update_position_quote(
+                con, code, last_price=price, price_ts=order_ts,
+                extreme_high=day_high, extreme_low=day_low,
+            )
             continue
         if not _sellable_today(str(pos.get("buy_date") or ""), today, enforce_t_plus_1=bool(cfg.enforce_t_plus_1)):
             # T+1 未解禁：记录但不卖，下一交易日继续监控
             skipped.append({"code": code, "reason": "T_PLUS_1_LOCKED"})
-            store.update_position_quote(con, code, last_price=price, price_ts=order_ts)
+            store.update_position_quote(
+                con, code, last_price=price, price_ts=order_ts,
+                extreme_high=day_high, extreme_low=day_low,
+            )
             continue
-        exec_price = apply_slippage(price, "SELL", cfg.slippage_pct)
+        # 【2026-11-19 审计修复】出场原因与成交价（优先级：止损 > 当日跌幅 > 止盈 > 当日涨幅 > 破MA20 > 破MA10 > 到期）
+        # 止盈/止损按「限价单/条件单语义」的触发价成交（见 _touch_* 帮助函数），
+        # 不再用「采样那一刻的现价」——那会系统性丢掉冲高止盈、留下破位止损。
+        if hit_stop:
+            reason, fill_px = EXIT_STOP_LOSS, stop_fill
+        elif hit_day_drop:
+            reason, fill_px = EXIT_DAY_DROP, drop_fill
+        elif hit_take:
+            reason, fill_px = EXIT_TAKE_PROFIT, take_fill
+        elif hit_day_rise:
+            reason, fill_px = EXIT_DAY_RISE, rise_fill
+        elif hit_ma20:
+            reason, fill_px = EXIT_MA20_BREAK, price
+        elif hit_ma10_late:
+            reason, fill_px = EXIT_MA10_LATE_BREAK, price
+        else:
+            reason, fill_px = EXIT_TIMEOUT, price
+        exec_price = apply_slippage(float(fill_px or price), "SELL", cfg.slippage_pct)
         shares = int(pos.get("shares") or 0)
         fee = compute_fee(
             price=exec_price,
@@ -1829,35 +2215,18 @@ def _on_tick_tx(
             stamp_tax_rate=cfg.stamp_tax_rate,
             transfer_fee_rate=cfg.transfer_fee_rate,
         )
-        # 【P0-3】出场原因优先级：止损 > 止盈 > 到期强平。
-        # 若同日既触止损又到期，按止损处理（风险事件，价格更差、更该被记录）。
-        # 【2026-11-05】当日跌幅离场插在止损之后、止盈之前：同属风控事件，
-        # 但它常常发生在「还浮盈」的时候（+8% 止盈前先被当日 -3% 打掉），
-        # 需要被单独记成 DAY_DROP 才能统计这条规则的真实效果。
-        # 【2026-11-17】当日涨幅离场（DAY_RISE）放在止盈之后、到期之前：
-        # 盈利事件里止盈（看买入价）是主口径，DAY_RISE（看昨收）作为补充口径单独记录。
-        # 【2026-11-18】破均线离场（MA20 立即 / MA10 尾段）插在当日涨幅之后、到期之前：
-        # 阈值类（价差）规则优先记录幅度口径，均线破位作为趋势口径单独记录、单独统计。
-        reason = (
-            EXIT_STOP_LOSS if hit_stop
-            else (
-                EXIT_DAY_DROP if hit_day_drop
-                else (
-                    EXIT_TAKE_PROFIT if hit_take
-                    else (
-                        EXIT_DAY_RISE if hit_day_rise
-                        else (
-                            EXIT_MA20_BREAK if hit_ma20
-                            else (EXIT_MA10_LATE_BREAK if hit_ma10_late else EXIT_TIMEOUT)
-                        )
-                    )
-                )
-            )
-        )
         net_cost = _f(pos.get("net_cost"), 0.0)
         # 净盈亏 = 卖出现金流入 − 买入总成本（含全部费用）
         pnl = fee.cash_delta - net_cost
         pnl_pct = (pnl / net_cost) if net_cost > 0 else 0.0
+        # 【2026-11-19 审计修复】MFE/MAE：持有期内相对买入价的最大有利/最大不利偏移
+        # （持仓极值来自逐拍报价 high/low 的累积追踪；平仓时落库，用于区分买点烂 vs 卖点烂）
+        _max_since = max(_f(pos.get("max_price_since_buy"), 0.0), price, day_high)
+        _min_raw = _f(pos.get("min_price_since_buy"), 0.0)
+        _min_cands = [v for v in (_min_raw if _min_raw > 0 else None, day_low, price) if v and v > 0]
+        _min_since = min(_min_cands) if _min_cands else price
+        mfe_pct = ((_max_since / buy_px) - 1.0) * 100.0 if buy_px > 0 else None
+        mae_pct = ((_min_since / buy_px) - 1.0) * 100.0 if buy_px > 0 else None
         # 备注里带上「当日涨跌幅」，事后复盘能直接看出是止损还是当日跌幅离场
         note = f"last={price:.3f} exec={exec_price:.3f}"
         if pre_close > 0:
@@ -1867,6 +2236,10 @@ def _on_tick_tx(
             note += f" ma20={ma20:.3f}"
         if ma10 > 0.0:
             note += f" ma10={ma10:.3f}"
+        if mfe_pct is not None and mae_pct is not None:
+            note += f" mfe={mfe_pct:.2f}% mae={mae_pct:.2f}%"
+        if both_touched:
+            note += " both_touched=1"
         cash += fee.cash_delta
         seq = _next_seq(con, today, code)
         store.insert_order(
@@ -1898,16 +2271,28 @@ def _on_tick_tx(
                 "exit_reason": reason,
                 "skip_reason": None,
                 "note": note,
+                "mfe_pct": mfe_pct,
+                "mae_pct": mae_pct,
+                "both_touched": bool(both_touched),
+                "rule_version": str(getattr(cfg, "rule_version", "") or ""),
             },
         )
         store.delete_position(con, code)
         sold += 1
+        if both_touched:
+            sold_both += 1
         _log.info(
             "[模拟盘] 卖出 %s %s price=%.3f reason=%s pnl=%.2f (%.2f%%)",
             code, name, exec_price, reason, pnl, pnl_pct * 100.0,
         )
     store.update_account(con, cash=cash)
-    return {"checked": len(positions), "sold": sold, "held": held, "skipped": skipped, "cash": cash}
+    return {
+        "checked": len(positions), "sold": sold, "held": held, "skipped": skipped, "cash": cash,
+        # 【2026-11-19 审计补丁A】可观测性字段：双触卖出计数 + 均线覆盖（进心跳/日报）
+        "both_touched_sold": sold_both,
+        "ma20_coverage": ma20_cov,
+        "ma10_coverage": ma10_cov,
+    }
 
 
 def on_tick(*, quotes: Optional[Dict[str, Dict[str, Any]]] = None, today: Optional[str] = None, cfg: Optional[PaperTradingConfig] = None, now_bj: Optional[datetime] = None) -> Dict[str, Any]:
@@ -2042,7 +2427,31 @@ def _self_test() -> None:
     # 20261020 → 20261104 为 11 个交易日：>=10 应强平，>=12 不应
     assert _should_force_timeout("20261020", "20261104", 10) is True, "满10交易日应强平"
     assert _should_force_timeout("20261020", "20261104", 12) is False, "未满12交易日不应强平"
-    print("[engine] self-test OK | shares/threshold/board/filter/timeout verified")
+    # 【2026-11-19 审计修复】限价/条件单成交语义（30 秒采样 vs 日内 high/low）
+    # 止盈=限价单：采样价 10.7 / 日内高 10.85 / 止盈线 10.8 → 应在止盈线价成交
+    assert abs(_touch_take_fill(10.7, 10.85, 10.8) - 10.8) < 1e-9
+    # 采样价已在线上 → 按采样价（更优）
+    assert abs(_touch_take_fill(10.9, 10.95, 10.8) - 10.9) < 1e-9
+    # 日内高未触及 → 未触发
+    assert _touch_take_fill(10.5, 10.79, 10.8) is None
+    # 止损=条件单：采样价 9.6 已在线下 → 按采样价（穿价/跳空的诚实口径，更差）
+    assert abs(_touch_stop_fill(9.6, 9.55, 9.7) - 9.6) < 1e-9
+    # 仅日内低点 9.65 穿越止损线 9.7（采样间隙穿越后拉回）→ 应按止损线价成交
+    assert abs(_touch_stop_fill(9.8, 9.65, 9.7) - 9.7) < 1e-9
+    # 未触发
+    assert _touch_stop_fill(9.8, 9.75, 9.7) is None
+    # 非法阈值 → 不触发（保守失败）
+    assert _touch_take_fill(10.0, 10.5, 0) is None
+    assert _touch_stop_fill(10.0, 9.5, 0) is None
+    # 【2026-11-19 审计补丁A·洞1】日内 high/low 有效性校验（陈旧/矛盾报价 → 退回现价）
+    assert _intraday_extremes_ok(10.2, 10.0, 10.5, 9.9)                      # 正常
+    assert _intraday_extremes_ok(10.0, 10.0, 10.0, 10.0)                     # high==low==现价
+    assert not _intraday_extremes_ok(10.2, 10.0, 9.8, 9.7)                   # high < 现价：矛盾
+    assert not _intraday_extremes_ok(10.2, 10.0, 12.0, 11.9)                 # low > 现价：矛盾
+    assert not _intraday_extremes_ok(10.2, 10.0, 14.0, 10.1)                 # high 超昨收+35% 宽容带
+    assert not _intraday_extremes_ok(10.0, 10.0, 10.2, 10.2)                 # high==low 却不等于现价（陈旧）
+    assert not _intraday_extremes_ok(10.0, 10.0, 0, 0)                       # 缺失
+    print("[engine] self-test OK | shares/threshold/board/filter/timeout/touch-fill/extremes verified")
 
 
 if __name__ == "__main__":

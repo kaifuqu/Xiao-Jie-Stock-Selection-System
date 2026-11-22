@@ -36,6 +36,8 @@ def main() -> int:
     ap.add_argument("--hold", type=int, default=None, help="最长持有交易日（默认取模拟盘配置）")
     ap.add_argument("--slip", type=float, default=None, help="滑点%%（默认取模拟盘配置）")
     ap.add_argument("--lookback", type=int, default=180, help="回看天数")
+    ap.add_argument("--semantics", choices=["ohlc", "close_only"], default=None,
+                    help="出场触发语义：ohlc=现行(high触止盈/low触止损) / close_only=仅收盘触止盈(旧采样近似，反事实对照用)")
     ap.add_argument("--json", default=None, help="把明细结果写到 JSON 文件")
     args = ap.parse_args()
 
@@ -49,7 +51,31 @@ def main() -> int:
 
     from core.stop_rule_backtest import StopRuleConfig, run_stop_rule_backtest, format_report
 
-    cfg = StopRuleConfig()
+    # 【2026-11-19 审计补丁A】与模拟盘同口径：默认参数从 paper_trading 配置加载；
+    # 当日涨跌线处于 shadow（只记录不执行）时按 0 处理——工具里看到的必须就是引擎在跑的规则，
+    # 否则排行榜继续被「回测模拟了两条噪声线、实盘却没执行」的口径差污染。
+    try:
+        from core.paper_trading.config import load_config as _load_paper_cfg
+
+        _pc = _load_paper_cfg()
+        _enforce_day = str(getattr(_pc, "day_exit_mode", "shadow") or "shadow").strip().lower() == "enforce"
+        cfg = StopRuleConfig(
+            take_profit_pct=float(_pc.take_profit_pct),
+            stop_loss_pct=float(_pc.stop_loss_pct),
+            day_drop_exit_pct=float(_pc.day_drop_exit_pct) if _enforce_day else 0.0,
+            day_rise_exit_pct=float(_pc.day_rise_exit_pct) if _enforce_day else 0.0,
+            max_hold_days=int(getattr(_pc, "max_hold_days", 0)),
+            slippage_pct=float(_pc.slippage_pct),
+        )
+        print(
+            f"[口径] 止盈+{cfg.take_profit_pct}% / 止损{cfg.stop_loss_pct}% / "
+            f"当日涨跌线: {'执行' if _enforce_day else '影子(不执行)'} / "
+            f"持有: {'不限' if cfg.max_hold_days <= 0 else str(cfg.max_hold_days) + '交易日'} / "
+            f"滑点{cfg.slippage_pct}%"
+        )
+    except Exception as e:  # noqa: BLE001
+        print(f"[口径] 读取模拟盘配置失败（用模块默认）: {e}")
+        cfg = StopRuleConfig()
     if args.tp is not None:
         cfg.take_profit_pct = args.tp
     if args.sl is not None:
@@ -58,6 +84,8 @@ def main() -> int:
         cfg.max_hold_days = args.hold
     if args.slip is not None:
         cfg.slippage_pct = args.slip
+    if args.semantics is not None:
+        cfg.touch_mode = args.semantics
 
     with ExitStack() as stack:
         try:

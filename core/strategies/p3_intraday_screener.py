@@ -2,7 +2,7 @@
 """
 小杰AI选股系统 Pro V26.88 — P3 盘中选股池「物理胸甲」硬阈值筛选模块
 ================================================================================
-对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 13 个客观战法（11 条正选 + 2 条观察档）。
+对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 13 个客观战法（9 条正选 + 4 条观察档）。
 【V35 战法编号重整 2026-11】原子战法重排为 P3-01~P3-11 连续编号，旧→新对照（供历史 signal_log 复盘）：
   旧01→P3-01 右侧起爆    旧02→P3-02 均线回踩低吸    旧03→P3-03 单峰跃迁
   旧04→P3-04 巨头连贯发力 旧05→P3-05 平台/二次确认   旧07→P3-06 资金逆势托底
@@ -128,33 +128,16 @@ class P3IntradayScreenerConfig:
     # 战略赛道容错参数
     strategic_bias_loosen_pct: float = 2.5
     strategic_trend_loosen: bool = True
-    # 拥挤过热收紧（2026量化横行，原阈值过宽）
-    # 【V26.88+ 9-30 第9项落地】3 档拥挤度阈值统一从 constants.CROWDING_VR_* 读取
+    # 拥挤过热收紧（量化横行，原阈值过宽）
+    # 【C1 · 2026-11-20 修复】删除原 __post_init__ 的 constants→实例回写：
+    # 旧逻辑在 config.yaml 显式覆盖后仍被 constants 再覆写 → YAML 不生效、实验不可复现。
+    # 已核验等价性：constants 现值（2.5/3.5/4.2；s1=1.5；s8=1.85）与本类默认值完全一致，
+    # 且 config.yaml 无对应键 → 删除回写行为零变化。
+    # 单一来源规则：本 dataclass 默认值为唯一事实源；调参一律走 config.yaml strategies.p3 显式覆盖。
     crowding_ordinary_vr: float = 2.5
     crowding_strong_vr: float = 3.5
     crowding_leader_vr: float = 4.2
 
-    def __post_init__(self):
-        """【V26.88+ 9-30 第9项落地】从 constants 同步放量阈值，避免散落硬编码。
-        仅当 cfg.yaml 显式覆盖时才使用 dataclass 默认值，否则读 constants 全局基准。
-        """
-        try:
-            # 拥挤度 3 档对齐（统一收口到 volume_threshold_utils）
-            from core.strategies.volume_threshold_utils import (
-                get_crowding_vr_thresholds,
-                get_p3_vol_ma5_mult_s1,
-                get_p3_vol_ma5_mult_s8,
-            )
-            ord_v, str_v, lead_v = get_crowding_vr_thresholds()
-            self.crowding_ordinary_vr = float(ord_v)
-            self.crowding_strong_vr = float(str_v)
-            self.crowding_leader_vr = float(lead_v)
-            # vol_ma5_mult 池内统一对齐
-            self.s1_vol_ma5_mult = float(get_p3_vol_ma5_mult_s1())
-            self.s8_vol_vs_vma5_mult = float(get_p3_vol_ma5_mult_s8())
-        except Exception:
-            # 兜底：保留 dataclass 默认值（与历史版本一致）
-            pass
     # 机构主导市场 winner_rate 门槛（所有策略统一基准）
     winner_institution_floor: float = 82.0
 
@@ -1938,7 +1921,7 @@ def _p3_hit_tier_cn(hit: str) -> str:
         return "core"
     if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破"]):
         return "aux"
-    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步平台突破"]):
+    if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步突破"]):
         return "obs"
     return "aux"
 

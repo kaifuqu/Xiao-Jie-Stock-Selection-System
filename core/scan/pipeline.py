@@ -1529,6 +1529,26 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         except Exception as _sf_err:
                             # 过滤器异常绝不阻断选股
                             logging.warning("[signal_filter] 过滤异常（已放行）: %s", _sf_err)
+                        # 【2026-11-19 环境刹车·影子】收缩度分档动作建议（只记录，不拦截）。
+                        # 背景：旧逻辑在收缩度≥0.7 时反而放宽金门禁（见上方 relaxed_gate_applied），
+                        # 先用影子账本积累「若刹车会拦掉的信号」的 T+N 表现，两周后再决定切 enforce。
+                        try:
+                            from core.regime_brake import decide as _rb_decide, shadow_record as _rb_record
+
+                            _rb = _rb_decide(market_contraction_score)
+                            res["regime_brake"] = {
+                                "level": _rb["level"], "mode": _rb["mode"], "score": _rb["score"],
+                            }
+                            if _rb["level"] != "normal":
+                                _rb_stats = res.setdefault("regime_brake_shadow", {})
+                                _rb_stats[_rb["level"]] = int(_rb_stats.get(_rb["level"], 0) or 0) + 1
+                                _rb_record(
+                                    pool=pool_key, code=s_code, name=stock_name,
+                                    contraction_score=market_contraction_score,
+                                    verdict=_rb, row_score=final_score,
+                                )
+                        except Exception as _rb_err:
+                            logging.debug("[regime_brake] 影子记录异常（已忽略）: %s", _rb_err)
                         normalized_row = _ensure_pool_table_row_contract(b)
                         _route_scored_pool_row(
                             res, pool_key, normalized_row, observation_only=p4_observation_only,

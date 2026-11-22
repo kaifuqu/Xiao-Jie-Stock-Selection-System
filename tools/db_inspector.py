@@ -145,6 +145,7 @@ RECOMMENDED_COLUMNS: Dict[str, List[str]] = {
 # 关键事件列（用于时效性检查）
 FRESHNESS_KEY: Dict[str, str] = {
     "p1_cache": "trade_date",
+    "daily_data": "trade_date",
     "signal_log": "trade_date",
     "fact_financial_reports": "ann_date",
     "fact_ai_analysis_log": "created_at",
@@ -316,6 +317,93 @@ def _days_between(later: str, earlier: str) -> Optional[int]:
         return int((a - b).days)
     except Exception:
         return None
+
+
+def _now_bj_hour() -> int:
+    """北京时间当前小时（用于判定「晚间同步是否已过」）。"""
+    try:
+        from datetime import datetime, timezone, timedelta
+        return datetime.now(timezone(timedelta(hours=8))).hour
+    except Exception:
+        return 0
+
+
+def _last_weekday_on_or_before(date_str: str) -> str:
+    """日历不可用时的降级基准：<= date_str 的最近工作日（仅排除周末，不识别节假日）。"""
+    if not date_str:
+        return ""
+    try:
+        d = pd.Timestamp(date_str).normalize()
+        while d.weekday() >= 5:
+            d = d - pd.Timedelta(days=1)
+        return d.strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+def _calendar_open_baseline(
+    con: duckdb.DuckDBPyConnection, today_str: str, strictly_before_today: bool = False
+) -> Dict[str, Any]:
+    """取「日历口径的最近应产日」作为 freshness 基准，并检测日历自身是否过期。
+
+    【V26.88 基准修正】时效比对不能以自然日 today 为基准（周末/节假日永远误报），
+    也不能自引用日历 MAX(trade_date)（日历同步中断时日历本身滞后，会把数据滞后
+    误判为「已覆盖」）。这里取 is_open 口径的最近交易日，并在日历覆盖不到今天时
+    标记 calendar_stale，由汇总层升级为 WARN，避免盲区。
+
+    strictly_before_today=True 用于「当晚才产」的表（daily_data）：早间体检时
+    当日 K 线尚未产生，基准应是今天之前的最近开盘日。
+    """
+    out: Dict[str, Any] = {
+        "baseline": "",
+        "source": "weekday_fallback",
+        "calendar_max": "",
+        "calendar_stale": False,
+    }
+    try:
+        if _table_exists(con, "dim_trade_calendar"):
+            row = con.execute("SELECT MAX(trade_date) FROM dim_trade_calendar").fetchone()
+            cal_max = str(row[0]).strip()[:10] if row and row[0] is not None else ""
+            out["calendar_max"] = cal_max
+            out["calendar_stale"] = bool(cal_max) and cal_max < today_str
+            op = "<" if strictly_before_today else "<="
+            row2 = con.execute(
+                f"SELECT MAX(trade_date) FROM dim_trade_calendar "
+                f"WHERE is_open AND trade_date {op} ?",
+                [today_str],
+            ).fetchone()
+            baseline = str(row2[0]).strip()[:10] if row2 and row2[0] is not None else ""
+            if baseline:
+                out["baseline"] = baseline
+                out["source"] = "calendar"
+                return out
+    except Exception:
+        pass
+    cutoff = today_str
+    if strictly_before_today and cutoff:
+        try:
+            cutoff = (pd.Timestamp(cutoff) - pd.Timedelta(days=1)).strftime("%Y-%m-%d")
+        except Exception:
+            pass
+    out["baseline"] = _last_weekday_on_or_before(cutoff)
+    return out
+
+
+def _open_days_between(con: duckdb.DuckDBPyConnection, start_date: str, end_date: str) -> Optional[int]:
+    """(start_date, end_date] 区间内的交易日个数；日历不可用时降级为自然日差。"""
+    if not start_date or not end_date:
+        return None
+    try:
+        row = con.execute(
+            "SELECT COUNT(*) FROM dim_trade_calendar "
+            "WHERE is_open AND trade_date > ? AND trade_date <= ?",
+            [start_date, end_date],
+        ).fetchone()
+        if row is not None:
+            return _safe_int(row[0])
+    except Exception:
+        pass
+    return _days_between(end_date, start_date)
 
 
 # ---------------------------------------------------------------------------
@@ -611,10 +699,13 @@ def verify_dim_trade_calendar(con: duckdb.DuckDBPyConnection) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 def verify_runtime_freshness(con: duckdb.DuckDBPyConnection, today_str: str) -> Dict[str, Any]:
-    """对 CACHE / LOG / FACT 表做「最新日期 / 距今天数」检查。
+    """对 CACHE / FACT 表做「最新日期 vs 最近应产日」检查。
 
-    分级策略：
-    - p1_cache 今日无数据  -> CRIT（daemon 漏斗核心）
+    分级策略（基准 = 日历口径最近开盘日，非自然日；日历本身过期时整体至少 WARN）：
+    - p1_cache   最新 trade_date 落后基准             -> WARN
+    - daily_data 早间以「今天之前」开盘日为基准：落后 ≥1 交易日 -> WARN，
+                 落后 ≥3 交易日 -> CRIT（上游同步链路实质性断掉；旧版本这里
+                 容易「自引用日历」把错误吞成 OK）
     - signal_log 60 个交易日内无数据 -> WARN（战法写入异常）
     - fact_ai_analysis_log 7 日内无数据 -> WARN
     - fact_financial_reports 最新 ann_date 距今 > 90 日 -> WARN（财报断层）
@@ -626,6 +717,19 @@ def verify_runtime_freshness(con: duckdb.DuckDBPyConnection, today_str: str) -> 
     def _bump(target: str, new: str) -> str:
         return target if sev_order[target] >= sev_order[new] else new
 
+    # 【V26.88 基准修正】不再以自然日 today 直接比对（周末/节假日永远误报），
+    # 也不自引用 dim_trade_calendar 的 MAX(trade_date)（日历滞后会把数据滞后遮住）。
+    p1_base = _calendar_open_baseline(con, today_str)
+    # daily_data 当日 K 线只在晚间增量同步后才有；20:00 前运行取「今天之前」的基准。
+    daily_base = _calendar_open_baseline(
+        con, today_str, strictly_before_today=_now_bj_hour() < 20
+    )
+    out["baseline"] = {"p1": p1_base, "daily": daily_base}
+    if p1_base.get("calendar_stale") or daily_base.get("calendar_stale"):
+        # 日历覆盖不到今天 → 基准可信度不足，不允许整体维持在 OK
+        overall = _bump(overall, SEV_WARN)
+        out["reason"] = "calendar_stale"
+
     for tbl, key_col in FRESHNESS_KEY.items():
         item: Dict[str, Any] = {
             "exists": _table_exists(con, tbl),
@@ -636,7 +740,7 @@ def verify_runtime_freshness(con: duckdb.DuckDBPyConnection, today_str: str) -> 
             "reason": "",
         }
         if not item["exists"]:
-            item["severity"] = SEV_CRIT if tbl in ("p1_cache", "signal_log") else SEV_WARN
+            item["severity"] = SEV_CRIT if tbl in ("p1_cache", "daily_data", "signal_log") else SEV_WARN
             item["reason"] = "table_missing"
             overall = _bump(overall, item["severity"])
             out["items"][tbl] = item
@@ -653,12 +757,32 @@ def verify_runtime_freshness(con: duckdb.DuckDBPyConnection, today_str: str) -> 
 
         # 业务分级
         if tbl == "p1_cache":
-            if item["max_date"] and item["max_date"] >= today_str:
+            base = p1_base.get("baseline", "")
+            item["baseline"] = base
+            lag = _open_days_between(con, item["max_date"], base)
+            if base and item["max_date"] and item["max_date"] >= base:
                 item["severity"] = SEV_OK
             else:
-                # 今日未产：是非交易日还是漏算？统一 WARN（由人工 / daemon 日志决定）
+                # 落后于最近开盘日：非交易日差异已被基准吸收，剩余的按 WARN 提示人工处置
                 item["severity"] = SEV_WARN
-                item["reason"] = "today_cache_missing"
+                item["reason"] = f"lag_vs_last_open:{lag if lag is not None else '?'}"
+        elif tbl == "daily_data":
+            base = daily_base.get("baseline", "")
+            item["baseline"] = base
+            lag = _open_days_between(con, item["max_date"], base)
+            if base and item["max_date"] and item["max_date"] >= base:
+                item["severity"] = SEV_OK
+            elif lag is None or lag <= 0:
+                item["severity"] = SEV_WARN
+                item["reason"] = "max_date_unparseable"
+            elif lag < 3:
+                item["severity"] = SEV_WARN
+                item["reason"] = f"daily_lag_{lag}_open_days"
+            else:
+                # ≥3 个交易日断层：上游同步链路已实质性断掉，必须阻断「体检通过」，
+                # 防止重演「daily_data 滞后 9 日仍报 freshness=OK」的盲区。
+                item["severity"] = SEV_CRIT
+                item["reason"] = f"daily_lag_{lag}_open_days"
         elif tbl == "signal_log":
             d = item["days_behind"]
             if d is None:
@@ -958,15 +1082,27 @@ def _print_dim_calendar(c: Dict[str, Any]) -> None:
 
 
 def _print_runtime_freshness(rf: Dict[str, Any]) -> None:
-    _print_block("7) 运行时表时效（p1_cache / signal_log / fact_*）")
+    _print_block("7) 运行时表时效（p1_cache / daily_data / signal_log / fact_*）")
     today = rf.get("today", "")
     print(f"今日(北京时间): {today or '未知'}")
+    base = rf.get("baseline") or {}
+    p1b = base.get("p1") or {}
+    db = base.get("daily") or {}
+    if p1b or db:
+        line = (
+            f"基准(日历口径): p1={p1b.get('baseline', '') or '-'}({p1b.get('source', '')}) | "
+            f"daily={db.get('baseline', '') or '-'}({db.get('source', '')})"
+        )
+        if rf.get("reason") == "calendar_stale":
+            line += f" | calendar_stale (日历最新={p1b.get('calendar_max', '') or '-'})"
+        print(line)
     for tbl, info in (rf.get("items") or {}).items():
         sev = info.get("severity", SEV_WARN)
         key_col = FRESHNESS_KEY.get(tbl, "")
         print(
             f"{_sev_icon(sev)} {tbl:<26} rows={info.get('rows', 0):>10,} "
             f"{key_col}={info.get('max_date', '')} 距今={info.get('days_behind')}"
+            + (f" 基准={info.get('baseline')}" if info.get("baseline") else "")
             + (f"  reason={info.get('reason')}" if info.get("reason") else "")
         )
 
@@ -1179,6 +1315,19 @@ def render_markdown(result: Dict[str, Any]) -> str:
     )))
 
     # 7. 运行时时效
+    fresh_base = fresh.get("baseline") or {}
+    p1b = fresh_base.get("p1") or {}
+    db = fresh_base.get("daily") or {}
+    if p1b or db:
+        out.append(_md_section("7. 运行时表时效（基准）", _md_table(
+            ["项", "值"],
+            [
+                ["p1 基准日", f"{p1b.get('baseline', '') or '-'}（{p1b.get('source', '')}）"],
+                ["daily 基准日", f"{db.get('baseline', '') or '-'}（{db.get('source', '')}）"],
+                ["日历最新", p1b.get("calendar_max", "") or db.get("calendar_max", "") or "-"],
+                ["calendar_stale", bool(fresh.get("reason") == "calendar_stale")],
+            ],
+        )))
     fresh_rows: List[List[Any]] = []
     for tbl, info in (fresh.get("items") or {}).items():
         key_col = FRESHNESS_KEY.get(tbl, "")
@@ -1187,11 +1336,12 @@ def render_markdown(result: Dict[str, Any]) -> str:
             info.get("severity"),
             info.get("rows"),
             f"{key_col}={info.get('max_date','')}",
+            info.get("baseline", "") or "",
             info.get("days_behind"),
             info.get("reason", "") or "",
         ])
-    out.append(_md_section("7. 运行时表时效", _md_table(
-        ["表", "severity", "rows", "最新事件", "距今(天)", "reason"], fresh_rows,
+    out.append(_md_section("7.1 运行时表时效明细", _md_table(
+        ["表", "severity", "rows", "最新事件", "基准日(日历口径)", "距今(天)", "reason"], fresh_rows,
     )))
 
     # 8. 字段逐列完整性（只截前 40 行，太长）

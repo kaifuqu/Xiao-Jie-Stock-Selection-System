@@ -24,6 +24,10 @@
   源自 D:\量化 策略档案（2024《首板低开策略》post/44901 wywy1995、202402《龙头首阴战法改版二》
   post/36382 游资小码哥）；盘后日线向量化改造，单发只出观察信息（不进池），
   由 pipeline 👁️ 观察路径进模拟盘买入验证，2-4 周达标后再考虑登记进「低吸/追涨」档。
+【日记移植 2026-11｜2026-11-19 用户定档：直接买入档】P5-28~P5-31（均为「低吸」档，源：《最新笔记2.0》机构操盘日记）：
+  P5-28 龙回头下影承接（龙回头战法+进击K线）  P5-29 首板回踩情绪点（首板涨停回踩战法）
+  P5-30 高量柱攻防线（高量柱战法/王子量学）    P5-31 金叉共振回踩（均线金叉共振战法）
+  用户定档：不走观察档单发路径，直接按买入档参与进池，由既有 100 天交易模拟检验/淘汰。
 ================================================================================
 """
 from __future__ import annotations
@@ -268,6 +272,39 @@ class P5PostmarketConfig:
     s27_open_high_mult: float = 0.995     # 开盘 ≥ 当日最高×此值（开盘即最高）
     s27_close_shadow_mult: float = 0.976  # 收盘 ≤ 当日最高×此值（回落 ≥2.4%，原帖口径）
 
+    # ---------- 策略廿八~三十一（P5-28 ~ P5-31）：机构操盘日记移植（买入档·低吸，源：《最新笔记2.0》） ----------
+    # 2026-11-19 用户定档：直接进买入档（不再走观察档单发路径），由既有 100 天模拟盘
+    # 检验效果；表现不达标的届时按机制下线，不再单设「转正」环节。
+    # P5-28 龙回头下影承接（日记《龙回头战法》《进击K线》）：
+    #   第一波有力度（近10日 ≥2 板 或 近20日区间涨幅 ≥28%）→ A 字回调缩量 →
+    #   长下影 K 线（下影 ≥ 实体×2 且 下影/振幅 ≥50%）收平/收红。
+    #   日记原口径「次日涨跌幅 2% 内小阴小阳验证支撑有效」由次日 P2 竞价观察承接。
+    s28_runup_min: float = 0.28           # 近 20 日（不含当日）区间涨幅下限
+    s28_limit_cnt10_min: float = 2.0      # 或近 10 日（不含当日）涨停次数 ≥2（二者取或）
+    s28_shadow_body_mult: float = 2.0     # 下影 ≥ 实体 × 倍数（日记：2 倍及以上）
+    s28_shadow_amp_min: float = 0.5       # 下影 / 全日振幅 ≥ 比例（防十字星误判）
+    s28_shrink_mult: float = 0.95         # 回调缩量：vol < vol_ma5_prev × 倍数
+    # P5-29 首板回踩情绪点（日记《首板涨停回踩战法》）：
+    #   首板（非一字）→ 次日冲高回落放量大阴 → 缩量回调不破首板低点 → 收盘回踩情绪释放点
+    #   （首板区间中值）上方企稳；换手 ≥3%、流通市值 ≤300 亿。
+    s29_limit_cnt5_min: float = 1.0       # 近 5 日（不含当日）涨停次数 ≥1（首板底色）
+    s29_pct_prev_max: float = 9.0         # 昨日 pct < 此值 ⇒ 已进入回调期（非连续板）
+    s29_shrink_mult: float = 0.8          # 今日缩量：vol < vol_ma5_prev × 倍数
+    s29_to_min: float = 3.0               # 真实换手下限（%）（日记：换手率 3% 以上）
+    s29_circ_mv_max_wan: float = 3_000_000.0  # 流通市值上限（万元）= 300 亿（日记口径）
+    s29_close_vs_mid: float = 0.97        # 收盘 ≥ 近 5 日区间中值 × 系数（回踩情绪点附近）
+    # P5-30 高量柱攻防线（日记《高量柱战法》）：
+    #   近 20 日（不含当日）最大量柱 = 高量柱（量学：高量不分阴阳），其实顶/实底为安全/风险线；
+    #   今日缩量回踩至安全线附近并收回其上 ⇒ 主力支撑确认。
+    #   口径说明：日线栈无「实体收盘序列的实顶」，用高量柱当日 high/low（虚顶虚底）保守近似。
+    s30_shrink_vr_max: float = 1.2        # 缩量测试：量比上限
+    s30_touch_eps: float = 0.02           # 盘中低点距高量柱顶 ≤ 2%（回踩带）
+    s30_over_break: float = 1.05          # 收盘高于高量柱顶 5% 以上 ⇒ 已突破追高，降级不选
+    # P5-31 金叉共振回踩（日记《均线金叉共振》）：
+    #   5/10 日线金叉发生在近 3 日内 → 今日回踩均线带缩量止跌 → 收盘站回 ma10 上方。
+    s31_touch_eps: float = 1.012          # 盘中低点距 ma5/ma10 ≤ 1.2%（回踩带）
+    s31_shrink_vr_max: float = 0.9        # 回踩日缩量：量比上限
+
 
 def _resolve_p5_cfg(cfg: Optional[P5PostmarketConfig]) -> P5PostmarketConfig:
     if cfg is not None:
@@ -407,6 +444,10 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
     if "high" in out.columns:
         out["high_20_prev"] = g["high"].shift(1).rolling(20, min_periods=20).max()
         out["low_20_prev"] = g["low"].shift(1).rolling(20, min_periods=20).min()
+        # 【P5-29 移植】近 5 日（不含当日）区间高低点：首板回踩的支撑（首板低点近似）
+        # 与「情绪释放点」（区间中值）基准。
+        out["high_5_prev"] = g["high"].shift(1).rolling(5, min_periods=5).max()
+        out["low_5_prev"] = g["low"].shift(1).rolling(5, min_periods=5).min()
     if "high_20" in out.columns:
         _h20 = pd.to_numeric(out["high_20"], errors="coerce")
         out["high_20_rel"] = _h20 / pd.to_numeric(out["close"], errors="coerce").replace(0, np.nan) - 1.0
@@ -476,9 +517,38 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         out["limit_cnt_10"] = _gl["_p5_is_limit"].transform(
             lambda s: s.shift(1).rolling(10, min_periods=10).sum()
         )
+        # 【P5-29 移植】近 5 日（不含当日）涨停次数：首板回踩的首板底色判定。
+        out["limit_cnt_5"] = _gl["_p5_is_limit"].transform(
+            lambda s: s.shift(1).rolling(5, min_periods=5).sum()
+        )
         del out["_p5_is_limit"]
     if "close" in out.columns:
         out["close_lag20"] = g["close"].shift(20)
+
+    # ---------------------------------------------------------------------
+    # 【P5-30 移植】高量柱战法：近 20 日（不含当日）最大量柱当日的 high/low
+    #   vol_peak20_high / vol_peak20_low : 高量柱「安全线/风险线」（虚顶虚底口径，
+    #   日线栈无实体收盘序列可精确还原实顶实底，用当日 high/low 保守近似）。
+    #   实现：每组用滑动窗口取「区间内 argmax(vol)」并映射到当日 high/low，
+    #   行 i 的窗口 = 第 i-20 ~ i-1 根（严格不含当日）。窗口全 NaN 时保持 NaN → fail-closed。
+    # ---------------------------------------------------------------------
+    out["vol_peak20_high"] = np.nan
+    out["vol_peak20_low"] = np.nan
+    if {"high", "low", "vol"}.issubset(out.columns):
+        from numpy.lib.stride_tricks import sliding_window_view
+
+        for _, _gvp in out.groupby("ts_code", sort=False):
+            _n = len(_gvp)
+            if _n < 21:
+                continue
+            _v = pd.to_numeric(_gvp["vol"], errors="coerce").to_numpy(dtype=float)
+            _h = pd.to_numeric(_gvp["high"], errors="coerce").to_numpy(dtype=float)
+            _l = pd.to_numeric(_gvp["low"], errors="coerce").to_numpy(dtype=float)
+            _win = sliding_window_view(_v[:-1], 20)  # 第 k 行窗口 = 原始第 k..k+19 根
+            _arg = np.argmax(np.nan_to_num(_win, nan=-np.inf), axis=1)
+            _rows = np.arange(_n - 20)
+            out.loc[_gvp.index[20:], "vol_peak20_high"] = _h[_rows + _arg]
+            out.loc[_gvp.index[20:], "vol_peak20_low"] = _l[_rows + _arg]
 
     out["_bias_live"] = _bias_20_series(out)
 
@@ -864,6 +934,11 @@ _P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
         # 【V36 观察档新增】盘后确认型：单发只出信息（不独占进池），👁️ 观察路径 → 模拟盘验证
         ("P5-26·★首板低开候补", "观察"),
         ("P5-27·★龙头首阴低吸", "观察"),
+        # 【日记移植 2026-11｜2026-11-19 用户定档：买入档（低吸）】（龙回头/首板回踩/高量柱/金叉回踩）
+        ("P5-28·★龙回头下影承接", "低吸"),
+        ("P5-29·★首板回踩情绪点", "低吸"),
+        ("P5-30·★高量柱攻防线", "低吸"),
+        ("P5-31·★金叉共振回踩", "低吸"),
         ("P5-20·★缩量分歧低吸", "低吸"),
         # 【V35+ 新增】外部策略移植：结构性突破/趋势确认均为追涨档，与源策略「右侧买入」语义一致
         ("P5-22·★双均线金叉", "追涨"),
@@ -1101,6 +1176,166 @@ def _p5_mask_dragon_first_yin(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.S
         & (open_ >= high * cfg.s27_open_high_mult)       # 开盘即最高
         & (close <= high * cfg.s27_close_shadow_mult)    # 收盘自最高回落 ≥2.4%
         & (close >= pre_close)                           # 仍收平/收红（原帖口径）
+    )
+    return cond.fillna(False)
+
+
+def _p5_mask_long_hui_tou(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
+    """P5-28 龙回头下影承接（买入档·低吸）。源：《最新笔记2.0》龙回头战法 + 进击 K 线。
+
+    日记条件：第一波上涨有力度（两连板实体板以上，或大阳波段累计涨幅 30% 左右）→
+    A 字回调（高低点不断下移、量能逐步萎缩）→ 转折点出现长下影 K 线
+    （下影线 ≥ 当日实体 2 倍，越长越好）。次日涨跌幅 2% 内的小阴小阳 = 强支撑有效。
+    盘后化：第一波力度用「近 10 日 ≥2 板 或 近 20 日区间涨幅 ≥28%」判定；
+    「次日 2% 内验证」由次日 P2 竞价观察承接，本 mask 只负责盘后形态识别。
+    买入档（低吸）：单发即构成可进池命中（p5_hits_are_actionable=True）。
+    """
+    open_ = pd.to_numeric(df["open"], errors="coerce")
+    high = pd.to_numeric(df["high"], errors="coerce")
+    low = pd.to_numeric(df["low"], errors="coerce")
+    close = pd.to_numeric(df["close"], errors="coerce")
+    pre_close = pd.to_numeric(df["pre_close"], errors="coerce")
+    vol = pd.to_numeric(df["vol"], errors="coerce")
+    ma20 = pd.to_numeric(df["ma20"], errors="coerce")
+
+    def _col(name):
+        if name in df.columns:
+            return pd.to_numeric(df[name], errors="coerce")
+        return pd.Series(np.nan, index=df.index)
+
+    h20p = _col("high_20_prev")
+    l20p = _col("low_20_prev")
+    lc10 = _col("limit_cnt_10")
+    vma5p = _col("vol_ma5_prev")
+
+    body = (close - open_).abs()
+    shadow = np.minimum(open_, close) - low
+    amp = (high - low).replace(0, np.nan)
+    runup = h20p / l20p.replace(0, np.nan) - 1.0
+    first_wave = (runup >= cfg.s28_runup_min) | (lc10 >= cfg.s28_limit_cnt10_min)
+    long_shadow = (
+        (shadow >= body * cfg.s28_shadow_body_mult)
+        & (shadow / amp >= cfg.s28_shadow_amp_min)
+    )
+    cond = (
+        first_wave.fillna(False)
+        & long_shadow.fillna(False)
+        & (close >= pre_close)                          # 收平/收红（不接继续阴杀的票）
+        & (vol < vma5p * cfg.s28_shrink_mult)           # 回调缩量（量能=动能逐级萎缩）
+        & (close > ma20)                                 # 趋势未破
+        & (ma20 > 0)
+    )
+    return cond.fillna(False)
+
+
+def _p5_mask_first_board_reclaim(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
+    """P5-29 首板回踩情绪点（买入档·低吸）。源：《最新笔记2.0》首板涨停回踩战法。
+
+    日记条件：低位首板涨停（自然板非一字）、成交未放大 → 次日冲高回落放量大阴 →
+    缩量调整 3-5 天不破首板低点 → 大阳放量启动跟随（或阴线跌破情绪释放点尾盘进场）。
+    情绪释放点 = 首板最高价与最低价的 1/2 位置；支撑位 = 首板最低价；换手 ≥3%；
+    市值 ≤300 亿。盘后化：首板低点/情绪点用近 5 日区间低点/中值近似；
+    进出场（尾盘低吸 / 破首板低点止损 / 破 5 日线止盈）由次日 P2/P4 与模拟盘承接。
+    买入档（低吸）：单发即构成可进池命中。
+    """
+    close = pd.to_numeric(df["close"], errors="coerce")
+    pct = pd.to_numeric(df["pct_chg"], errors="coerce")
+    vol = pd.to_numeric(df["vol"], errors="coerce")
+    ma20 = pd.to_numeric(df["ma20"], errors="coerce")
+    cm = pd.to_numeric(df["circ_mv"], errors="coerce")
+    to_eff = pd.to_numeric(df["_turnover_f_eff"], errors="coerce") if "_turnover_f_eff" in df.columns else pd.Series(np.nan, index=df.index)
+
+    def _col(name):
+        if name in df.columns:
+            return pd.to_numeric(df[name], errors="coerce")
+        return pd.Series(np.nan, index=df.index)
+
+    pct_lag1 = _col("pct_lag1")
+    lc5 = _col("limit_cnt_5")
+    h5p = _col("high_5_prev")
+    l5p = _col("low_5_prev")
+    vma5p = _col("vol_ma5_prev")
+
+    mid5 = (h5p + l5p) / 2.0
+    cond = (
+        (lc5 >= cfg.s29_limit_cnt5_min)                 # 近 5 日出现过首板涨停（NaN→False）
+        & (pct_lag1 < cfg.s29_pct_prev_max)             # 昨日非涨停 ⇒ 已进入回调期（NaN→False）
+        & (pct < cfg.s29_pct_prev_max)                  # 今日仍在回调（未涨停）
+        & (vol < vma5p * cfg.s29_shrink_mult)           # 缩量回调
+        & (to_eff >= cfg.s29_to_min)                    # 换手率 ≥3%（日记口径）
+        & (cm <= cfg.s29_circ_mv_max_wan)               # 流通市值 ≤300 亿（日记口径）
+        & (close >= l5p)                                # 不破首板低点（近 5 日低点近似）
+        & (close >= mid5 * cfg.s29_close_vs_mid)        # 回踩至情绪释放点附近上方
+        & (ma20 > 0) & (close > ma20 * 0.98)            # 趋势略放宽（浅破 2% 内容忍）
+    )
+    return cond.fillna(False)
+
+
+def _p5_mask_vol_peak_line(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
+    """P5-30 高量柱攻防线（买入档·低吸）。源：《最新笔记2.0》高量柱战法（王子量学/庖丁解牛）。
+
+    日记核心：高量柱 = 主力（不分阴阳）；高量柱实顶为安全线、实底为风险线；
+    回踩安全线不破、缩量测试（次日缩倍 = 休克测试抛压）⇒ 洗盘尾声、等待过顶确认。
+    盘后化：近 20 日（不含当日）最大量柱当日 high/low 近似实顶/实底安全/风险线；
+    今日缩量、盘中触及安全线并收回其上、未破风险线、且未过度偏离（防突破追高触发）。
+    买入档（低吸）：单发即构成可进池命中；「过顶确认」由 P2/P3 盘中承接。
+    """
+    close = pd.to_numeric(df["close"], errors="coerce")
+    low = pd.to_numeric(df["low"], errors="coerce")
+    vr = pd.to_numeric(df["vol_ratio"], errors="coerce")
+    ma20 = pd.to_numeric(df["ma20"], errors="coerce")
+
+    def _col(name):
+        if name in df.columns:
+            return pd.to_numeric(df[name], errors="coerce")
+        return pd.Series(np.nan, index=df.index)
+
+    vp_h = _col("vol_peak20_high")
+    vp_l = _col("vol_peak20_low")
+
+    cond = (
+        vp_h.notna() & vp_l.notna() & (vp_h > 0) & (vp_l > 0)
+        & (vr <= cfg.s30_shrink_vr_max)                       # 缩量测试抛压
+        & (low <= vp_h * (1.0 + cfg.s30_touch_eps))           # 盘中回踩触及安全线
+        & (close >= vp_h * 0.995)                             # 收盘收回安全线之上
+        & (close > vp_l)                                      # 未破风险线（实底）
+        & (close <= vp_h * cfg.s30_over_break)                # 未过度偏离（突破后追高不选）
+        & (ma20 > 0) & (close > ma20)
+    )
+    return cond.fillna(False)
+
+
+def _p5_mask_gold_cross_pullback(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
+    """P5-31 金叉共振回踩（买入档·低吸）。源：《最新笔记2.0》均线金叉共振战法。
+
+    日记要点：金叉后股价已涨一段 ⇒ 短期洗盘回踩均线；回踩完成重新止跌企稳
+    再次拉升才是进场点（扬电科技案例：金叉后回踩 5 日线、阳包阴确认再启动）。
+    盘后化：5/10 日线金叉发生在近 3 日内 → 今日回踩 ma5/ma10 带回缩量 →
+    收盘站回 ma10 上方（止跌企稳，实体不明显走弱）。买入档（低吸）：单发即构成可进池命中。
+    """
+    open_ = pd.to_numeric(df["open"], errors="coerce")
+    close = pd.to_numeric(df["close"], errors="coerce")
+    low = pd.to_numeric(df["low"], errors="coerce")
+    vr = pd.to_numeric(df["vol_ratio"], errors="coerce")
+    ma5 = pd.to_numeric(df["ma5"], errors="coerce")
+    ma10 = pd.to_numeric(df["ma10"], errors="coerce")
+
+    def _col(name):
+        if name in df.columns:
+            return pd.to_numeric(df[name], errors="coerce")
+        return pd.Series(np.nan, index=df.index)
+
+    m5l3 = _col("ma5_lag3")
+    m10l3 = _col("ma10_lag3")
+
+    cross_recent = (ma5 > ma10) & (m5l3 <= m10l3) & m5l3.notna() & m10l3.notna()
+    touch = (low <= ma5 * cfg.s31_touch_eps) | (low <= ma10 * cfg.s31_touch_eps)
+    cond = (
+        cross_recent.fillna(False)
+        & touch.fillna(False)
+        & (ma10 > 0) & (close >= ma10)                        # 收盘站回 ma10 上方
+        & (vr <= cfg.s31_shrink_vr_max)                       # 回踩缩量
+        & (close >= open_ * 0.99)                             # 实体不明显走弱（止跌企稳）
     )
     return cond.fillna(False)
 
@@ -1519,6 +1754,11 @@ def strategy_masks_p5(
     # pipeline 走 👁️ 观察路径 → 模拟盘买入验证。
     masks["P5-26·★首板低开候补"] = _p5_mask_first_board_low_open(df, cfg) & _base_ok(df)
     masks["P5-27·★龙头首阴低吸"] = _p5_mask_dragon_first_yin(df, cfg) & _base_ok(df)
+    # 【日记移植 2026-11｜买入档·低吸】机构操盘日记 4 条战法（源：《最新笔记2.0》，2026-11-19 定档）
+    masks["P5-28·★龙回头下影承接"] = _p5_mask_long_hui_tou(df, cfg) & _base_ok(df)
+    masks["P5-29·★首板回踩情绪点"] = _p5_mask_first_board_reclaim(df, cfg) & _base_ok(df)
+    masks["P5-30·★高量柱攻防线"] = _p5_mask_vol_peak_line(df, cfg) & _base_ok(df)
+    masks["P5-31·★金叉共振回踩"] = _p5_mask_gold_cross_pullback(df, cfg) & _base_ok(df)
 
     return masks
 

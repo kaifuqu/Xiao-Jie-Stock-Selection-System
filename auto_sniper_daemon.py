@@ -170,6 +170,14 @@ _BJ_SCHEDULE_LOCK = threading.Lock()
 _BJ_DAILY_JOBS: List[Tuple[str, Callable[[], None], str, int]] = []
 _BJ_LAST_TICK_MINUTE_KEY = ""
 _BJ_DISPATCHED_JOB_KEYS: set[str] = set()
+# 【补跑退避】label -> (today, 连续未完成次数, 允许再次派发的最早分钟序号)
+# 晚间上游断网时关键任务会连续返回 False，若不退避，catchup 窗口内每分钟重派一次，
+# 每次派发又各刷一条「补跑告警 + 业务告警」（实测 20:46→23:55 每分钟一条）。
+# 指数退避（2→4→8→16→20 分钟封顶）把窗口内 200+ 次重派压缩到 ~10 次，
+# 同时保留「窗口内网络恢复后自动补上」的能力；成功后清空计数。
+_BJ_JOB_RETRY_STATE: Dict[str, Tuple[str, int, int]] = {}
+_BJ_RETRY_BACKOFF_BASE_MIN = 2
+_BJ_RETRY_BACKOFF_CAP_MIN = 20
 # 早盘合并简报去重锁：防止 09:18 定时任务与启动补发并发重入导致重复发送。
 _OPEN_HEARTBEAT_LOCK = threading.Lock()
 _DUCKDB_LOCK_ALERT_TS: Dict[str, float] = {}
@@ -567,9 +575,17 @@ def _cleanup_runtime_caches() -> None:
 
         from core.runtime_data_paths import POOL_CACHE_DIR
 
+        # 契约：影子账本/主库与缓存清理互斥——任何按日期/按大小的清理规则都不得触碰
+        # .duckdb / .db / shadow* 文件（data/runtime/shadow.duckdb 落在此目录，清理规则不得与之共用扫描口径）
+        def _cleanup_protected(path: str) -> bool:
+            name = os.path.basename(str(path))
+            return name.endswith((".duckdb", ".duckdb.wal", ".db")) or name.startswith("shadow")
+
         keep_days = 14
         cutoff = int((now - pd.Timedelta(days=keep_days)).strftime("%Y%m%d"))
         for fp in glob.glob(os.path.join(POOL_CACHE_DIR, "p[01]_cache_*.json")):
+            if _cleanup_protected(fp):
+                continue
             base = os.path.basename(fp)
             m = re.search(r"_(\d{8})\.json$", base)
             if not m:
@@ -580,6 +596,8 @@ def _cleanup_runtime_caches() -> None:
             except Exception:
                 pass
         for fp in glob.glob(os.path.join(POOL_CACHE_DIR, "p[01]_cache_*.pkl")):
+            if _cleanup_protected(fp):
+                continue
             base = os.path.basename(fp)
             m = re.search(r"_(\d{8})\.pkl$", base)
             if not m:
@@ -591,6 +609,8 @@ def _cleanup_runtime_caches() -> None:
                 pass
 
         for p in (path_alert_dedup_cache_json(), path_wechat_signal_dedup_cache_json()):
+            if _cleanup_protected(p):
+                continue
             if os.path.isfile(p) and os.path.getsize(p) > 5 * 1024 * 1024:
                 bak = f"{p}.bak_{now.strftime('%Y%m%d%H%M')}"
                 try:
@@ -599,6 +619,8 @@ def _cleanup_runtime_caches() -> None:
                     pass
 
         for p in (path_scan_async_pending_json(), path_scan_async_running_json(), path_scan_async_status_json(), path_scan_async_latest_result_json()):
+            if _cleanup_protected(p):
+                continue
             if os.path.isfile(p) and os.path.getsize(p) > 2 * 1024 * 1024:
                 try:
                     os.remove(p)
@@ -606,7 +628,7 @@ def _cleanup_runtime_caches() -> None:
                     pass
 
         wm = path_wash_metrics_json()
-        if os.path.isfile(wm) and os.path.getsize(wm) > 10 * 1024 * 1024:
+        if not _cleanup_protected(wm) and os.path.isfile(wm) and os.path.getsize(wm) > 10 * 1024 * 1024:
             bak = f"{wm}.bak_{now.strftime('%Y%m%d%H%M')}"
             try:
                 os.replace(wm, bak)
@@ -1027,11 +1049,14 @@ def _write_pipeline_state_patch(**kwargs: Any) -> bool:
 # ---------- 交易日历：内存 TTL + 本地 JSON 雪崩兜底 ----------
 _CAL_TTL_SEC = 120.0
 _CAL_API_MAX_RETRIES = 3  # 【V26.88】日历 API 失败重试次数
-_cal_mem: Dict[str, Any] = {
+# 【2026-11-22 修复】API 全部失败后的熔断退避：失败结果内存缓存 TTL 拉长到 30 分钟。
+# 起因：周日 dim_trade_calendar 无当日行 + 文件缓存只落盘 is_open=True →
+# 每 120s 就重撞 3 次在线 trade_cal（每次失败 sleep 3s ≈ 19s），主循环被拖成
+# LOOP_GAP≈19s，并把跨进程熔断器越打越热（"连续 5 次限流 trade_cal 冷却中"）。
+_CAL_FAIL_TTL_SEC = 1800.0
+_cal_fail_mem: Dict[str, Any] = {
     "date": "",
-    "is_open": False,
     "mono": 0.0,
-    "source": "",
 }
 
 
@@ -1138,6 +1163,28 @@ def is_today_trading_day_sse() -> bool:
     if cache.source != "miss":
         return cache.is_open
 
+    # 【2026-11-22 修复①】SSE 周六/周日结构性休市，直接短路返回 False。
+    # 依据：上交所/深交所在周六日从不开市（调休上班日「周六补班」也只是工作日，
+    # A 股不开市）。周日无 dim_trade_calendar 当日行 + 文件缓存只落盘 is_open=True，
+    # 若不短路就会每 120s 重撞在线 trade_cal → 3 次失败 × sleep 3s ≈ 19s 主循环卡顿
+    # （LOOP_GAP≈19s），并把跨进程熔断器越打越热。周末结论不依赖任何联网确认。
+    _wd = _now_bj().weekday()
+    if _wd >= 5:
+        result = CalendarCache(date=today, is_open=False, source="weekend", mono=now_m)
+        result.store()
+        logger.debug("交易日判断：周末（weekday=%s）结构性休市，短路返回 False", _wd)
+        return False
+
+    # 【2026-11-22 修复②】在线 API 熔断退避：
+    # 上一轮 3 次重试全失败后，30 分钟内不再重撞在线接口（周末分支已挡掉最坏场景，
+    # 这里是工作日网络/限流故障时的第二道闸），直接沿用「保守按交易日」结论。
+    _fail_date = str(_cal_fail_mem.get("date") or "")
+    if _fail_date == today and (now_m - float(_cal_fail_mem.get("mono") or 0.0)) < _CAL_FAIL_TTL_SEC:
+        result = CalendarCache(date=today, is_open=True, source="api_cooldown", mono=now_m)
+        result.store()
+        logger.debug("交易日判断：在线日历处于失败退避期，按交易日处理")
+        return True
+
     # 【P1-6 2026-11-14】本地交易日历兜底（dim_trade_calendar，离线单行查询）：
     # 断网/代理死亡时不再「按非交易日跳过」整天（历史上发生过 34 次），
     # 也不依赖在线 trade_cal 才能判断今天是交易日。
@@ -1205,11 +1252,18 @@ def is_today_trading_day_sse() -> bool:
             if attempt < _CAL_API_MAX_RETRIES - 1:
                 time.sleep(3.0)
             else:
-                result = CalendarCache(date=today, is_open=False, source="fail", mono=now_m)
+                # 【2026-11-22 修复③】原实现 store(source="fail", is_open=False) 却
+                # return True，导致 120s 内后续调用读内存缓存拿到 False（非交易日）、
+                # TTL 到期后又重撞 API，行为一会儿「跳过」一会儿「执行」。
+                # 现统一为：按交易日处理 + 登记 30 分钟失败退避，缓存口径与返回值一致。
+                result = CalendarCache(date=today, is_open=True, source="fail", mono=now_m)
                 result.store()
+                _cal_fail_mem["date"] = today
+                _cal_fail_mem["mono"] = now_m
                 logger.warning(
-                    "日历 API %s 次重试后全部失败且无当日本地缓存 → 按交易日处理（避免守护静默假死）",
-                    _CAL_API_MAX_RETRIES,
+                    "日历 API %s 次重试后全部失败且无当日本地缓存 → 按交易日处理（避免守护静默假死）；"
+                    "后续 %ds 内不再重撞在线接口",
+                    _CAL_API_MAX_RETRIES, int(_CAL_FAIL_TTL_SEC),
                 )
                 return True  # 【V26.88 安全兜底】保守按交易日，任务仍执行
 
@@ -4378,6 +4432,11 @@ def _tick_bj_daily_scheduler() -> None:
             continue
         if _bj_daily_job_completed(label, today):
             continue
+        with _BJ_SCHEDULE_LOCK:
+            retry_state = _BJ_JOB_RETRY_STATE.get(label)
+        if retry_state and retry_state[0] == today and current_minute < retry_state[2]:
+            # 退避窗口内：静默跳过，不重派、不刷补跑告警
+            continue
         dispatch_key = f"{minute_key}:{hhmm}:{label}"
         with _BJ_SCHEDULE_LOCK:
             if dispatch_key in _BJ_DISPATCHED_JOB_KEYS:
@@ -4387,14 +4446,18 @@ def _tick_bj_daily_scheduler() -> None:
                 _BJ_DISPATCHED_JOB_KEYS.intersection_update(
                     key for key in _BJ_DISPATCHED_JOB_KEYS if key.startswith(f"{today}")
                 )
+        failed_before = retry_state[1] if retry_state and retry_state[0] == today else 0
+        attempt = failed_before + 1
         if delay_minutes > 0:
             logger.warning(
-                "BJ定时任务补跑 [%s] | 计划=%s | 当前=%s | 延迟=%s分钟",
+                "BJ定时任务补跑 [%s] | 计划=%s | 当前=%s | 延迟=%s分钟 | 第%d次尝试",
                 label,
                 hhmm,
                 now_hhmm,
                 delay_minutes,
+                attempt,
             )
+        done = False
         try:
             _ret = fn()
             # 【ST-P0-31】成功返回（未抛异常、且未显式返回 False）即标记当日完成，
@@ -4402,8 +4465,29 @@ def _tick_bj_daily_scheduler() -> None:
             # 返回 False 表示「业务上没做成」，保留 catchup 重试机会。
             if _ret is not False:
                 _mark_bj_daily_job_completed(label, today)
+                with _BJ_SCHEDULE_LOCK:
+                    _BJ_JOB_RETRY_STATE.pop(label, None)
+                done = True
         except Exception as e:
             logger.exception("BJ定时任务触发异常 [%s @ %s]: %s", label, now_hhmm, e)
+        if not done:
+            backoff_min = min(
+                _BJ_RETRY_BACKOFF_CAP_MIN,
+                _BJ_RETRY_BACKOFF_BASE_MIN * (2 ** min(failed_before, 8)),
+            )
+            next_minute = current_minute + backoff_min
+            with _BJ_SCHEDULE_LOCK:
+                for stale_label in [k for k, v in _BJ_JOB_RETRY_STATE.items() if v[0] != today]:
+                    _BJ_JOB_RETRY_STATE.pop(stale_label, None)
+                _BJ_JOB_RETRY_STATE[label] = (today, attempt, next_minute)
+            logger.warning(
+                "BJ定时任务补跑退避 [%s] | 连续%d次未完成 | %d分钟内不再重派 | 下次≈%02d:%02d",
+                label,
+                attempt,
+                backoff_min,
+                next_minute // 60,
+                next_minute % 60,
+            )
 
 
 def _job_wal_checkpoint() -> None:
@@ -4983,6 +5067,30 @@ def _sniper_global_excepthook(exc_type, exc_value, exc_tb):
     sys.__excepthook__(exc_type, exc_value, exc_tb)
 
 
+# 【2026-11-19】崩溃现场落盘：10:36 猝死（无 ATEXIT、无 WER 事件）事后无从定位。
+# faulthandler 在进程死于致命信号（段错误/非法指令/栈溢出）时把全部线程的
+# Python 栈追加到 data/runtime/daemon_crash_trace.log；正常退出不受影响。
+_FAULTHANDLER_FILE = None
+
+
+def _enable_crash_trace() -> None:
+    global _FAULTHANDLER_FILE
+    try:
+        import faulthandler
+        _path = os.path.join(str(_PROJECT_ROOT), "data", "runtime", "daemon_crash_trace.log")
+        os.makedirs(os.path.dirname(_path), exist_ok=True)
+        _FAULTHANDLER_FILE = open(_path, "a", encoding="utf-8", errors="ignore")
+        faulthandler.enable(file=_FAULTHANDLER_FILE, all_threads=True)
+        _FAULTHANDLER_FILE.write(
+            f"\n===== crash-trace armed | pid={os.getpid()} | "
+            f"{_now_bj().strftime('%Y-%m-%d %H:%M:%S')} =====\n"
+        )
+        _FAULTHANDLER_FILE.flush()
+    except Exception as _e:
+        _FAULTHANDLER_FILE = None
+        logger.warning(f"[crash-trace] faulthandler 装载失败（不影响主功能）: {_e}")
+
+
 def main() -> None:
     # ============== 【V26.88 调试期：全局未捕获异常落盘钩子】==============
     # 此前 1.03h 无心跳日志 + bat 窗口也消失的根因追查：在 daemon 启动时先装一个
@@ -5008,6 +5116,9 @@ def main() -> None:
         # 否则 start_daemon_24x7.bat 会把这种情况当作『进程结束后重启』，
         # 每 30 秒空转拉起一个立刻退出的 python —— 自启任务 + 手动启动并存时必然触发。
         sys.exit(2)
+
+    # 【2026-11-19】先装载崩溃落盘再干任何重活：此后再死于段错误级故障必留现场。
+    _enable_crash_trace()
 
     # 【ST-P0-24】持有系统唤醒锁：daemon 运行期间阻止系统空闲睡眠。
     # 背景：笔记本（Redmi Book Pro 14）昨夜空转后自动睡眠，主循环中断 ~5.5h，
