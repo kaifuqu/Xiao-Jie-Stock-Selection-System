@@ -98,11 +98,11 @@ def main() -> int:
         else:
             skip("breadth 正常时不告警", f"当前 breadth_pct={snap.get('breadth_pct')} < 85（真实数据本身告警）")
 
-    # ---------- ⑤ 市值闸门口径一致 ----------
-    expect_yi = round(float(getattr(C, "DATA_FETCH_MIN_TOTAL_MV_WAN", 0)) / 10000.0, 0)
-    check("mv_gate_yi 与 constants 一致",
-          abs(float(snap.get("mv_gate_yi") or 0) - expect_yi) < 1e-6,
-          f"snapshot={snap.get('mv_gate_yi')} constants={expect_yi}")
+        # ---------- ⑤ 市值闸门口径一致（依赖真实快照，须库可读） ----------
+        expect_yi = round(float(getattr(C, "DATA_FETCH_MIN_TOTAL_MV_WAN", 0)) / 10000.0, 0)
+        check("mv_gate_yi 与 constants 一致",
+              abs(float(snap.get("mv_gate_yi") or 0) - expect_yi) < 1e-6,
+              f"snapshot={snap.get('mv_gate_yi')} constants={expect_yi}")
 
     # ---------- ④ 模拟骤降必须告警（纯逻辑，不动生产库） ----------
     import tools.system_health as SH

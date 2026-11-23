@@ -37,6 +37,45 @@ def check(name: str, cond: bool, detail: str = "") -> bool:
     return bool(cond)
 
 
+def _db_locked_by_other() -> bool:
+    """探测主库是否被另一进程（daemon）独占。与 verify_system._is_db_lock_error 同口径：
+    暂时读不到 ≠ 数据坏了，占库即判「须停机窗口复验」并降级 SKIP，避免污染 0-FAIL 门禁。"""
+    try:
+        from data.db_core import _connection as _c
+
+        path = _c.db_path
+        if not os.path.exists(path):
+            return False
+        import duckdb
+
+        try:
+            con = duckdb.connect(path, read_only=True)
+            con.execute("SELECT 1").fetchall()
+            con.close()
+            return False
+        except Exception as e:  # noqa: BLE001
+            m = str(e).lower()
+            return (
+                "another program" in m
+                or "being used" in m
+                or "cannot open file" in m
+                or "另一个程序正在使用" in str(e)
+                or "进程无法访问" in str(e)
+            )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def skip_or_check(name: str, cond: bool, detail: str = "") -> bool:
+    """占库导致的连接失败降级为 SKIP；返回 False 时调用方应 return。"""
+    if cond:
+        return check(name, True, detail)
+    if _db_locked_by_other():
+        print(f"  [SKIP] {name}  （daemon 占库，须停机窗口复验）{detail}")
+        return False
+    return check(name, False, detail)
+
+
 def section(title: str) -> None:
     print()
     print("=" * 78)
@@ -290,7 +329,7 @@ def r05() -> None:
 
         con = get_read_conn_singleton(max_wait_sec=25.0)
         if con is None:
-            check("R05 dim_trade_calendar 只读连接可用", False, "get_read_conn_singleton 返回 None")
+            skip_or_check("R05 dim_trade_calendar 只读连接可用", False, "get_read_conn_singleton 返回 None")
             return
         rows = con.execute(
             "SELECT count(*) AS n, sum(CASE WHEN is_open THEN 1 ELSE 0 END) AS op, "

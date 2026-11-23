@@ -1297,6 +1297,21 @@ def _barrier_trading_day_or_skip(task_name: str) -> bool:
     return True
 
 
+_CAL_AUTHORITATIVE_SOURCES = frozenset({"weekend", "local", "file", "api"})
+
+
+def _daemon_is_market_closed_authoritative() -> bool:
+    """权威口径的「今日休市」判定（供调度器静默收敛用）。
+
+    只有来源可信时才返回 True：周末短路 / 本地交易日历 / 当日已确认开市的文件缓存 / 在线 API。
+    source 为 fail / api_cooldown / miss（即「交易与否未知，保守按交易日执行」）时一律返回 False，
+    确保断网时任务照常尝试，绝不因读不到日历而把工作日当休市吞掉。
+    """
+    today = _now_bj().strftime("%Y%m%d")
+    cache = CalendarCache.get(today, time.monotonic())
+    return cache.source in _CAL_AUTHORITATIVE_SOURCES and not cache.is_open
+
+
 # ==================== 模拟盘（Paper Trading）挂钩 ====================
 # 【设计约束】
 #  · 模拟盘是旁路能力：任何异常都不得影响 P3/P4 扫描与企微推送主链路。
@@ -4322,6 +4337,10 @@ _BJ_STATE_ALT_KEYS = {
     "晚间P5": ("last_p5_degraded_bj_date",),
 }
 
+# 带「交易日闸门」的晚间任务：休市日 pipeline 直接 return、状态位永不落盘。
+# 调度器据此在**权威休市**日跳过派发（否则补跑窗口内每分钟重派 + 刷告警）。
+_BJ_TRADING_DAY_GATED_LABELS = frozenset({"晚间增量同步", "晚间HiThink特色同步", "晚间P1", "晚间P5"})
+
 # 【ST-P0-31 修复 2026-11-05】通用「当日已完成」账本。
 # 背景：_bj_daily_job_completed 原先只有上面这张**硬编码白名单**能判定完成，
 #      凡是不在名单里的任务一律 return False → 调度器认为「没做成」，
@@ -4425,10 +4444,20 @@ def _tick_bj_daily_scheduler() -> None:
     current_minute = now.hour * 60 + now.minute
     with _BJ_SCHEDULE_LOCK:
         registered = list(_BJ_DAILY_JOBS)
+    # 【2026-11-23 修复】权威休市日对「交易日闸门」晚间任务静默收敛。
+    # 背景：晚间增量同步 / P1 / P5 的完成判定挂在 pipeline 状态位（last_*_ok_bj_date），
+    # 而休市日 pipeline 在交易日闸门处直接 return、永远不写状态位 → 判定永远「未完成」
+    # → 240 分钟补跑窗口内每分钟重派一次并各刷一条「补跑告警 + 非交易日跳过日志」
+    # （实测周日 19:46→次晨 07:30 共 700+ 条，且拖到周一窗口内继续重复计数）。
+    # 休市日是结构性事实，这些任务本身也不该跑，这里直接跳过派发，不写任何账本
+    # （真正的交易日语义不受影响）。周末压缩等维护任务状态位可正常落盘，不受影响。
+    market_closed = _daemon_is_market_closed_authoritative()
     for hhmm, fn, label, catchup_minutes in registered:
         scheduled_minute = int(hhmm[:2]) * 60 + int(hhmm[3:5])
         delay_minutes = current_minute - scheduled_minute
         if delay_minutes < 0 or delay_minutes > catchup_minutes:
+            continue
+        if market_closed and label in _BJ_TRADING_DAY_GATED_LABELS:
             continue
         if _bj_daily_job_completed(label, today):
             continue
@@ -4458,18 +4487,42 @@ def _tick_bj_daily_scheduler() -> None:
                 attempt,
             )
         done = False
+        pending = False
         try:
             _ret = fn()
             # 【ST-P0-31】成功返回（未抛异常、且未显式返回 False）即标记当日完成，
             # 否则 catchup 窗口内每分钟都会重新派发 → 推送类任务会重复发同一内容。
             # 返回 False 表示「业务上没做成」，保留 catchup 重试机会。
             if _ret is not False:
-                _mark_bj_daily_job_completed(label, today)
-                with _BJ_SCHEDULE_LOCK:
-                    _BJ_JOB_RETRY_STATE.pop(label, None)
-                done = True
+                if label in _BJ_STATE_KEY_BY_LABEL and not _bj_daily_job_completed(label, today):
+                    # 【2026-11-23 修复】异步派发 ≠ 已完成。
+                    # 晚间链任务均为 _spawn 包装：只启动子线程就返回 None，真正的
+                    # pipeline 状态位由子线程稍后写入，且状态位类任务的账本落盘是 no-op。
+                    # 旧逻辑把「派发成功」当「完成」→ 退避被清、下一分钟又判定未完成 → 重派，
+                    # 补跑窗口内每分钟各刷一条「补跑告警」（实测 700+ 条/晚）。
+                    # 现在登记等待窗口（2→4→8→16→20 分钟封顶）：状态位落盘后自然收敛；
+                    # 未落盘按退避继续静默补跑，不再按分钟刷屏。
+                    wait_min = min(
+                        _BJ_RETRY_BACKOFF_CAP_MIN,
+                        _BJ_RETRY_BACKOFF_BASE_MIN * (2 ** min(attempt - 1, 8)),
+                    )
+                    with _BJ_SCHEDULE_LOCK:
+                        _BJ_JOB_RETRY_STATE[label] = (
+                            today,
+                            attempt,
+                            current_minute + wait_min,
+                        )
+                    pending = True
+                else:
+                    _mark_bj_daily_job_completed(label, today)
+                    with _BJ_SCHEDULE_LOCK:
+                        _BJ_JOB_RETRY_STATE.pop(label, None)
+                    done = True
         except Exception as e:
             logger.exception("BJ定时任务触发异常 [%s @ %s]: %s", label, now_hhmm, e)
+        if pending:
+            # 异步等待窗口已登记：等状态位落盘（或窗口到期后按退避重派），不刷告警。
+            continue
         if not done:
             backoff_min = min(
                 _BJ_RETRY_BACKOFF_CAP_MIN,

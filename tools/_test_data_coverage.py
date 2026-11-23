@@ -42,6 +42,30 @@ def ck(name, cond, extra=""):
 def main():
     con = get_read_conn_singleton(max_wait_sec=30.0)
     if con is None:
+        # 【2026-11-22】daemon 占库时返回 None 属环境性（须停机窗口复验），
+        # 不能判硬 FAIL；与 verify_system._is_db_lock_error 同口径降级为 SKIP。
+        try:
+            import duckdb
+
+            from data.db_core import get_duckdb_path
+
+            _locked = False
+            try:
+                _c = duckdb.connect(get_duckdb_path(), read_only=True)
+                _c.execute("SELECT 1").fetchall()
+                _c.close()
+            except Exception as _e:  # noqa: BLE001
+                _m = str(_e).lower()
+                _locked = (
+                    "another program" in _m or "being used" in _m
+                    or "cannot open file" in _m
+                    or "另一个程序正在使用" in str(_e) or "进程无法访问" in str(_e)
+                )
+            if _locked:
+                print("[SKIP] 主库被 daemon 独占，数据覆盖验证须停机窗口复验")
+                return 0
+        except Exception:  # noqa: BLE001
+            pass
         print("[FAIL] 无法获取主库只读连接")
         return 1
 

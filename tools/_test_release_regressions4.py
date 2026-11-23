@@ -43,6 +43,45 @@ def check(name, cond, detail=""):
         print("  [FAIL] %s  -> %s" % (name, detail))
 
 
+def _db_locked_by_other() -> bool:
+    """与 verify_system._is_db_lock_error 同口径：daemon 占库导致的连不上降级 SKIP。"""
+    try:
+        import os
+
+        import duckdb
+
+        from data.db_core import get_duckdb_path
+
+        path = get_duckdb_path()
+        if not os.path.exists(path):
+            return False
+        try:
+            c = duckdb.connect(path, read_only=True)
+            c.execute("SELECT 1").fetchall()
+            c.close()
+            return False
+        except Exception as e:  # noqa: BLE001
+            m = str(e).lower()
+            return (
+                "another program" in m
+                or "being used" in m
+                or "cannot open file" in m
+                or "另一个程序正在使用" in str(e)
+                or "进程无法访问" in str(e)
+            )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def skip_or_check(name, cond, detail="") -> bool:
+    if cond:
+        return check(name, True, detail)
+    if _db_locked_by_other():
+        print("  [SKIP] %s  （daemon 占库，须停机窗口复验）%s" % (name, detail))
+        return False
+    return check(name, False, detail)
+
+
 def section(t):
     print()
     print("=" * 78)
@@ -276,7 +315,7 @@ def t11_view_compat_drift_regression():
         from data.db_core import get_duckdb_path
         con = duckdb.connect(get_duckdb_path(), read_only=True)
     except Exception as exc:  # noqa: BLE001
-        check("T11 打开主库只读连接", False, "%s: %s" % (type(exc).__name__, exc))
+        skip_or_check("T11 打开主库只读连接", False, "%s: %s" % (type(exc).__name__, exc))
         return
     try:
         row = con.execute(

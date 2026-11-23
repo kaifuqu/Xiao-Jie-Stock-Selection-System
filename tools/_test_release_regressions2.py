@@ -45,6 +45,52 @@ def check(name: str, cond: bool, detail: str = "") -> bool:
     return bool(cond)
 
 
+def _db_locked_by_other() -> bool:
+    """探测主库是否被另一进程（daemon）独占。
+
+    【2026-11-22 对齐 verify_system._is_db_lock_error】回归套件此前裸 check，
+    daemon 占库时 R15/R19/R21 一律报硬 FAIL，掩盖真实数据结论、污染「0 FAIL」门禁。
+    与体检脚本同口径：暂时读不到 ≠ 数据坏了，占库即判「停机窗口才能验证」并降级为 SKIP。
+    """
+    try:
+        from data.db_core import _connection as _c
+
+        path = _c.db_path
+        if not os.path.exists(path):
+            return False
+        import duckdb
+
+        try:
+            con = duckdb.connect(path, read_only=True)
+            con.execute("SELECT 1").fetchall()
+            con.close()
+            return False
+        except Exception as e:  # noqa: BLE001
+            m = str(e).lower()
+            return (
+                "another program" in m
+                or "being used" in m
+                or "cannot open file" in m
+                or "另一个程序正在使用" in str(e)
+                or "进程无法访问" in str(e)
+            )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def check_or_skip(name: str, cond: bool, detail: str = "") -> bool:
+    """条件不满足且**原因是 daemon 占库**时，降级为 SKIP（不算 FAIL）；否则正常 check。
+
+    返回 True 表示可继续使用连接；返回 False 表示调用方应立即 return（失败或跳过）。
+    """
+    if cond:
+        return check(name, True, detail)
+    if _db_locked_by_other():
+        print(f"  [SKIP] {name}  （daemon 占库，须停机窗口复验）{detail}")
+        return False
+    return check(name, False, detail)
+
+
 def section(title: str) -> None:
     print()
     print("=" * 78)
@@ -91,7 +137,7 @@ def r14() -> None:
 def r15() -> None:
     try:
         con = _con()
-        if not check("R15 主库只读连接可用", con is not None):
+        if not check_or_skip("R15 主库只读连接可用", con is not None):
             return
         tabs = {
             r[0]
@@ -317,6 +363,18 @@ def r19() -> None:
     try:
         from data import db_core as db
 
+        # 【2026-11-22】daemon 占库时，30 次只读风暴 + 写连接必全失败，
+        # 这是环境性占库（须停机窗口验证），不是连接泄漏，故整体降级为 SKIP。
+        if _db_locked_by_other():
+            for nm in (
+                "R19 只读连接开关 30 次零失败（无句柄泄漏）",
+                "R19 写连接可用",
+                "R19 CHECKPOINT 可执行（WAL 可收敛）",
+                "R19 duckdb_vacuum_silent 接受 log 关键字（daemon 20:30 调用点契约）",
+            ):
+                print(f"  [SKIP] {nm}  （daemon 占库，须停机窗口复验）")
+            return
+
         bad = 0
         for _ in range(30):
             try:
@@ -356,7 +414,7 @@ def r20() -> None:
         check("R20 整手 100 股", cfg.lot_size == 100, f"lot={cfg.lot_size}")
         check("R20 T+1 生效", bool(cfg.enforce_t_plus_1))
         # 【2026-11-04 修正】以下断言对齐**当前**配置口径（原值停留在更早期版本）：
-        #   · max_positions: 5 → 20（V30.11 起放宽到 20 只）
+        #   · max_positions: 5 → 20（V30.11 起放宽到 20 只）→ 60（2026-11-18 用户调整）
         #   · position_pct: 仍为 0.20，但默认模式已是 fixed_amount（每笔 5 万），
         #     position_pct 仅在 position_mode="pct" 时才生效
         #   · slippage_pct: 0 → 0.1（V30.x 起加入滑点，回测/实盘统一计入）
@@ -365,7 +423,7 @@ def r20() -> None:
         check("R20 默认仓位模式为 fixed_amount（每笔固定金额，与总资产脱钩）",
               str(cfg.position_mode) == "fixed_amount", f"mode={cfg.position_mode}")
         check("R20 每笔固定金额 5 万", abs(float(cfg.fixed_amount_per_position) - 50000.0) < 1e-9)
-        check("R20 最大持仓 20 只", cfg.max_positions == 20, f"max={cfg.max_positions}")
+        check("R20 最大持仓 60 只", cfg.max_positions == 60, f"max={cfg.max_positions}")
         check("R20 到期强平已关闭（2026-11-19 用户要求：0=不启用，卖出只按原有规则）",
               int(cfg.max_hold_days) == 0, f"max_hold_days={cfg.max_hold_days}")
 
@@ -429,7 +487,7 @@ def r20() -> None:
 def r21() -> None:
     try:
         con = _con()
-        if not check("R21 主库只读连接可用", con is not None):
+        if not check_or_skip("R21 主库只读连接可用", con is not None):
             return
         n, o, d, lo, hi = con.execute(
             "SELECT count(*), sum(CASE WHEN is_open THEN 1 ELSE 0 END),"

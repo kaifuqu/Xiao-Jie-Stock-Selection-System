@@ -142,7 +142,7 @@ def main():
     from core.paper_trading.schema import ALL_TABLES, TABLE_POSITION
     from core.paper_trading.store import ensure_account, ensure_tables
 
-    cfg = _cfg(enabled=True, initial_capital=1000000.0)
+    cfg = _cfg(enabled=True, initial_capital=1000000.0, day_exit_mode="enforce")
 
     def _w(fn):
         """写事务：执行 fn(con)。"""
@@ -398,19 +398,24 @@ def main():
     # 【2026-11-18 用户抛出要求】① 破 20 日线立即清仓（涨跌都卖）；
     #   ② 破 10 日线容忍到 14:55，仍未拉回均线上方才强制清仓。
     def _seed_daily(code: str, closes_near_to_far, end_yyyymmdd: str):
-        """往隔离库 daily_data 写入收盘序列（近→远），供均线规则查询。"""
+        """往隔离库 daily_data 写入收盘序列（近→远），供均线规则查询。
+
+        【2026-11-22 对齐】_load_ma_map 现按生产口径从 ts_code（带后缀）+ trade_date 取数，
+        并 regexp 剥后缀归一；旧 seed 用 code 列会让均线查询拿不到数据（ma_*_coverage=0 假失败）。
+        """
         from datetime import datetime as _dtn, timedelta as _tdd
 
         d0 = _dtn.strptime(end_yyyymmdd, "%Y%m%d").date()
+        ts_code = code if "." in str(code) else f"{code}.SH"
 
         def _fn(con):
             con.execute(
-                "CREATE TABLE IF NOT EXISTS daily_data (code VARCHAR, trade_date VARCHAR, close DOUBLE)"
+                "CREATE TABLE IF NOT EXISTS daily_data (ts_code VARCHAR, trade_date VARCHAR, close DOUBLE)"
             )
             for i, px in enumerate(closes_near_to_far):
                 con.execute(
                     "INSERT INTO daily_data VALUES (?, ?, ?)",
-                    [code, (d0 - _tdd(days=i)).strftime("%Y%m%d"), float(px)],
+                    [ts_code, (d0 - _tdd(days=i)).strftime("%Y%m%d"), float(px)],
                 )
             return True
 

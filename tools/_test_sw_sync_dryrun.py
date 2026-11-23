@@ -167,19 +167,33 @@ def _find(at, label):
     return None
 
 
+# 【2026-11-22】AppTest 的 at.error 里会混入「数据不可信 / 数据新鲜度」横幅——
+# 那是占库/停更时的正常降级展示，不是功能异常。真正代表崩溃的是 at.exception，
+# 以及非数据告警类的 error。据此区分，避免占库把 UI 回归误判成 FAIL。
+_DATA_BANNER_HINTS = ("数据不可信", "数据新鲜度", "daemon 最后日志", "数据延迟", "库被占")
+
+
+def _real_errors(at):
+    out = []
+    for e in list(at.exception) + list(at.error):
+        msg = str(getattr(e, "value", e))
+        if any(h in msg for h in _DATA_BANNER_HINTS):
+            continue
+        out.append(msg[:160])
+    return out
+
+
 try:
     at = AppTest.from_file(APP, default_timeout=300)
     at.run(timeout=300)
-    check("W7a 首屏无异常", not at.exception and not at.error,
-          str([str(e.value)[:160] for e in list(at.exception) + list(at.error)][:2]))
+    check("W7a 首屏无异常", not _real_errors(at), str(_real_errors(at)[:2]))
 
     b_sync = _find(at, "📡 同步诊断")
     check("W7b 找到「📡 同步诊断」按钮", b_sync is not None)
     if b_sync is not None:
         b_sync.click()
         at.run(timeout=300)
-        check("W7c 点同步后无异常", not at.exception and not at.error,
-              str([str(e.value)[:160] for e in list(at.exception) + list(at.error)][:2]))
+        check("W7c 点同步后无异常", not _real_errors(at), str(_real_errors(at)[:2]))
         b_ok = _find(at, "✅ 确认同步")
         b_no = _find(at, "✖ 取消")
         check("W7d 预览出现：确认按钮可见", b_ok is not None)
@@ -190,8 +204,8 @@ try:
         if b_no is not None:
             b_no.click()
             at.run(timeout=300)
-            check("W8a 取消后无异常", not at.exception and not at.error,
-                  str([str(e.value)[:160] for e in list(at.exception) + list(at.error)][:2]))
+            check("W8a 取消后无异常", not _real_errors(at),
+                  str(_real_errors(at)[:2]))
             check("W8b 取消后仍不触发同步（调用次数=0）", len(SYNC_CALLS) == 0, "实际 %d" % len(SYNC_CALLS))
             check("W8c 取消后预览收起", _find(at, "✅ 确认同步") is None)
 
@@ -203,8 +217,8 @@ try:
         if b_ok is not None:
             b_ok.click()
             at.run(timeout=300)
-            check("W9b 确认后无异常", not at.exception and not at.error,
-                  str([str(e.value)[:160] for e in list(at.exception) + list(at.error)][:2]))
+            check("W9b 确认后无异常", not _real_errors(at),
+                  str(_real_errors(at)[:2]))
             check("W9c 确认后恰好触发 1 次同步", len(SYNC_CALLS) == 1, "实际 %d" % len(SYNC_CALLS))
             check("W9d 确认后预览收起", _find(at, "✅ 确认同步") is None)
             check("W9e 确认后同步参数仍是 level=L1（未改任何同步语义）",

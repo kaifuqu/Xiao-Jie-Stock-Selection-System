@@ -226,7 +226,16 @@ def check_required_packages() -> None:
     for pkg, min_ver in REQUIRED:
         try:
             mod = __import__(pkg)
-            ver = getattr(mod, "__version__", "?")
+            ver = getattr(mod, "__version__", None)
+            if not ver:
+                # schedule 等轻量包不暴露 __version__，体检曾显示 "schedule==?"；
+                # 用发行版元数据兜底，查不到才回落 "?"。
+                try:
+                    from importlib.metadata import version as _dist_version
+
+                    ver = _dist_version(pkg)
+                except Exception:
+                    ver = "?"
             p_ok(f"{pkg}=={ver} (要求 >={min_ver})")
         except ImportError as e:
             _msg = str(e)
@@ -938,18 +947,46 @@ def check_pipeline_state() -> None:
         lag_tolerated = expected_latest if after_close else _prev_trade_date_of(expected_latest)
         p_info(f"流水线应达到的日期下限 = {lag_tolerated}（应到 {expected_latest}，盘后口径={after_close}）")
 
+        # 【2026-11-23 修复】区分「降级已执行」与「daemon 停摆」。
+        # 旧实现只看 last_<pool>_ok_bj_date，而系统三态设计里 degraded 表示
+        # 「当天确实跑过、但数据源不全，刻意不标 ok」——daemon 明明在跑，
+        # 体检却报「daemon 已停摆」，把数据源问题误诊成进程死亡（实测 2026-11-22：
+        # last_p1_ok=20261117 被判停摆，实际 last_p1_degraded=20261120 已执行）。
+        # 判定口径：
+        #   - ok 与 degraded 都没到下限 → 真·停摆（FAIL，与旧口径一致）
+        #   - degraded 到下限但 ok 没到 → 已执行但数据不全（仍 FAIL，属数据滞后类；
+        #     措辞改为降级说明 + 原因，须待数据源恢复后晚间链重跑才会转 ok）
+        _ALT_DATE_KEYS = {
+            "last_p1_ok_bj_date": ("last_p1_degraded_bj_date", "last_p1_degraded_reasons"),
+            "last_p5_ok_bj_date": ("last_p5_degraded_bj_date", "last_p5_degraded_reasons"),
+        }
+
+        def _vdate(s: object) -> str:
+            t = str(s or "").strip()
+            return t if len(t) == 8 and t.isdigit() else ""
+
         for key, label in (
             ("last_sync_ok_bj_date", "行情同步"),
             ("last_p1_ok_bj_date", "P1 底仓重建"),
             ("last_p5_ok_bj_date", "P5 盘后"),
         ):
-            v = str(st.get(key) or "").strip()
-            if not v:
+            v = _vdate(st.get(key))
+            alt_dates = [_vdate(st.get(k)) for k in _ALT_DATE_KEYS.get(key, ())]
+            deg_date = max((d for d in alt_dates if d), default="")
+            if not v and not deg_date:
                 p_fail(f"{label} 从未成功执行过（{key} 为空）— 阻塞项，{rel}")
-            elif len(v) == 8 and v.isdigit() and lag_tolerated and v < lag_tolerated:
+            elif max(v, deg_date) < lag_tolerated:
                 p_fail(
-                    f"{label} 最后成功 = {v}，低于日期下限 {lag_tolerated}"
+                    f"{label} 最后成功 = {v or '(无)'}，低于日期下限 {lag_tolerated}"
                     f"（{key}）— daemon 已停摆，阻塞项"
+                )
+            elif v < lag_tolerated:
+                _reasons_key = _ALT_DATE_KEYS[key][1]
+                _reasons = str(st.get(_reasons_key) or "").strip() or "（无明细）"
+                p_fail(
+                    f"{label} 最后 ok = {v or '(无)'}，低于下限 {lag_tolerated}；"
+                    f"最近一次为降级执行 = {deg_date}（已跑但数据不全，非 daemon 停摆）"
+                    f"（{key} / 原因: {_reasons}）— 待数据源恢复后晚间链路重跑转 ok"
                 )
             else:
                 p_ok(f"{label} 最后成功 = {v} >= 下限 {lag_tolerated}（{key}）")
@@ -1493,6 +1530,8 @@ def main() -> int:
             Colors.WARN,
         ))
         print(_color("          这些标记在 19:45/19:55/20:05 晚间链路重跑后自愈，不涉及代码或环境损坏。", Colors.WARN))
+        print(_color("          例外：标注「降级执行」项（如 P1 数据源缺情绪整组）不会仅靠重跑自愈——", Colors.WARN))
+        print(_color("                须数据源恢复后重跑才会转 ok，请同时核对上游数据源。", Colors.WARN))
         print(_color("          手动启动：确认滞后已知后，用  start_daemon_24x7.bat --skip-verify", Colors.WARN))
         print(_color("          看门狗自愈：--unattended 拉起时 exit=3 自动放行（仅此白名单类）。", Colors.WARN))
         print()

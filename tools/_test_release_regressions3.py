@@ -41,6 +41,45 @@ def check(name, cond, extra=""):
         print("  [FAIL] %s  -> %s" % (name, extra))
 
 
+def _db_locked_by_other() -> bool:
+    """探测主库是否被 daemon 独占。与 verify_system._is_db_lock_error 同口径：
+    占库导致的连不上降级为 SKIP（须停机窗口复验），绝不当作硬 FAIL 污染门禁。"""
+    try:
+        from data.db_core import _connection as _c
+
+        path = _c.db_path
+        if not os.path.exists(path):
+            return False
+        import duckdb
+
+        try:
+            con = duckdb.connect(path, read_only=True)
+            con.execute("SELECT 1").fetchall()
+            con.close()
+            return False
+        except Exception as e:  # noqa: BLE001
+            m = str(e).lower()
+            return (
+                "another program" in m
+                or "being used" in m
+                or "cannot open file" in m
+                or "另一个程序正在使用" in str(e)
+                or "进程无法访问" in str(e)
+            )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def skip_or_check(name, cond, extra="") -> bool:
+    """占库导致失败降级为 SKIP；返回 False 时调用方应 return。"""
+    if cond:
+        return check(name, True, extra)
+    if _db_locked_by_other():
+        print("  [SKIP] %s  （daemon 占库，须停机窗口复验）%s" % (name, extra))
+        return False
+    return check(name, False, extra)
+
+
 # ---------------------------------------------------------------- S1
 def s01() -> None:
     print("== S1 派生列重算的未来数据闸 ==")
@@ -61,7 +100,7 @@ def s02() -> None:
 
     con = get_read_conn_singleton(max_wait_sec=30.0)
     if con is None:
-        check("S2 只读连接可用", False, "None")
+        skip_or_check("S2 只读连接可用", False, "None")
         return
     col_expr = 'SUM("ma20"), SUM("macd"), SUM("rsi_14"), SUM("atr_pct")'
     day = "20261016"
@@ -182,6 +221,9 @@ def s09() -> None:
 def s10() -> None:
     print("== S10 量化覆盖率 ==")
     # 同一进程内直接调用：DuckDB 单写者锁会让子进程拿不到连接
+    if _db_locked_by_other():
+        print("  [SKIP] S10 tools/_test_data_coverage.py 全通过  （daemon 占库，须停机窗口复验）")
+        return
     import importlib.util
 
     spec = importlib.util.spec_from_file_location(
