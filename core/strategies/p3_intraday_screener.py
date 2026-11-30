@@ -218,6 +218,13 @@ class P3IntradayScreenerConfig:
     s18_close_off_low_pct: float = 1.0  # 现价须已脱离日内最低点 ≥1%（左侧底确认）
     s18_bias20_min: float = -12.0       # 防飞刀：偏离 20 日线过深（<-12%）视为下跌中继
     s18_winner_min: float = 0.0         # >0 时才校验 winner_rate（0=不启用，避免数据缺失误杀）
+    # 【V37】救援域（rescue lane）专用参数。
+    # 背景：本战法与 P1 准入前提数学互斥（见 core/strategy_intent.py 的 counter_trend 说明），
+    # 挂在 P1 池上恒 0 命中。core/scan/rescue_lane.py 会绕开 P1 准入、直接从全市场
+    # 取「RSI 已在超卖区」的票喂进本引擎；下面两个键控制它取多少、能下探多深。
+    # 注意：救援域只产观察信号（👁️），不占主池名额、不放行黄金门禁。
+    s18_rescue_bias20_floor: float = 0.0   # <0 时覆盖 s18_bias20_min（更宽）；0=沿用 s18_bias20_min
+    s18_rescue_max_candidates: int = 120   # 每轮救援域最多取多少只（控制取数成本）
     # ---------- 策略十二：单阳不破（观察档，源：聚宽 post/35521，大票化改造）----------
     # 定位：放量大阳突破阶段新高后进入洗盘回调，回调不破单阳启动位 → 观察信号。
     # 只登记 obs 观察档，单发命中不放行黄金门禁，仅进观察推送 + 模拟盘买入验证。
@@ -1911,6 +1918,58 @@ def _strategy_creep_breakout(
     return True, f"OK(碎步{days}日, 突破平台高{platform_high:.2f})"
 
 
+def _strategy_strong_orderly(df, rt, y, prev, cfg, pct, now_px) -> Tuple[bool, str]:
+    """P3-14 ★强势有序（2026-11-30 全球实践新增·模拟盘验证档）。
+
+    全球通用口径的「强而不热」：美股 Minervini/IBD 的 RVOL 1.5~3 + VWAP 上方 + 日线动能多头，
+    映射到 A 股分时即「放量有序上攻、不过热、回踩不破昨收」——过滤脉冲拉升和过热高开。
+    """
+    try:
+        if not (2.0 <= pct <= 5.0):
+            return False, f"涨幅 {pct:.2f}% 不在 2~5% 强而不热区间"
+        vr = _safe_float(rt.get("vol_ratio"), 0.0)
+        if not (1.5 <= vr <= 3.0):
+            return False, f"量比 {vr:.2f} 不在 1.5~3.0（放量但不过热）"
+        if not _price_on_vwap_ok(rt, now_px, 0.002):
+            return False, "现价不在分时均价(VWAP)上方"
+        mh = _macd_hist_series(y)
+        if mh <= 0:
+            return False, f"MACD柱 {mh:.3f} ≤ 0（日线动能不足）"
+        low_px = _safe_float(rt.get("low"), now_px)
+        pre = _safe_float(rt.get("pre_close"), 0.0)
+        if pre > 0 and low_px < pre * 0.995:
+            return False, "盘中回踩破昨收（上攻不干净）"
+        return True, f"有序强势: 涨幅{pct:.1f}% 量比{vr:.1f} VWAP上方 MACD多头"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
+    """P3-15 ★MA5贴线再确认（2026-11-30 全球实践新增·模拟盘验证档）。
+
+    全球通用口径「趋势内回踩均线支撑再确认」的分时版：多头排列 + 现价贴 MA5（±2%）+
+    温和放量秒回 + 日线动能正。与 P3-02（MA20 回踩低吸）形成短/长均线双层低吸。
+    """
+    try:
+        ma5 = _field_rt_or_bar(rt, y, "ma5")
+        ma10 = _field_rt_or_bar(rt, y, "ma10")
+        ma20 = _field_rt_or_bar(rt, y, "ma20")
+        if not (ma5 > ma10 > ma20):
+            return False, "均线未多头排列(MA5>MA10>MA20)"
+        if now_px <= 0 or ma5 <= 0 or abs(now_px / ma5 - 1.0) > 0.02:
+            return False, f"现价偏离MA5 {((now_px / max(ma5, 1e-9)) - 1.0) * 100:.1f}%（需贴线 ±2%）"
+        if not (0.5 <= pct <= 3.0):
+            return False, f"涨幅 {pct:.2f}% 不在 0.5~3%（低吸不追高）"
+        vr = _safe_float(rt.get("vol_ratio"), 0.0)
+        if vr < 1.0:
+            return False, f"量比 {vr:.2f} < 1（回升需温和放量确认）"
+        if _macd_hist_series(y) <= 0:
+            return False, "MACD柱 ≤ 0"
+        return True, f"MA5贴线回升: 偏离{((now_px / max(ma5, 1e-9)) - 1.0) * 100:.1f}% 量比{vr:.1f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
 def _p3_hit_tier_cn(hit: str) -> str:
     """P3 命中分档（与 strat_p3_intraday._p3_strategy_tier 保持一致）。
     core=主战法 / aux=辅助 / obs=观察项。
@@ -1997,6 +2056,10 @@ def evaluate_p3_intraday_screener(
         # 【V36 观察档新增】D:\量化 档案两条大票化/日线等价改造战法（单发不放行黄金门禁）
         ("P3-12·★单阳不破", lambda: _strategy_danyang_nopob(df, rt, y, cfg, pct, now_px)),
         ("P3-13·★碎步突破", lambda: _strategy_creep_breakout(df, rt, y, cfg, pct, now_px)),
+        # 【2026-11-30 全球实践新增 · 模拟盘验证档】两条全球通用口径改造战法（默认归 aux/obs 档，
+        # 单发不独占金门禁，只作为共振确认与样本积累；验证达标后再谈升档）
+        ("P3-14·★强势有序", lambda: _strategy_strong_orderly(df, rt, y, prev, cfg, pct, now_px)),
+        ("P3-15·★MA5贴线再确认", lambda: _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px)),
     ]
 
     # === V27 B1 辅助子策略（B4 两战法已随 V29 精简彻底删除） ===

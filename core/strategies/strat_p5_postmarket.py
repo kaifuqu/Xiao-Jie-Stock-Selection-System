@@ -772,29 +772,52 @@ class P5Postmarket:
             res["detail"]["全天回落尾拉"] = bool(day_direction < -1.5 and pct_close > 1.0)
             res["detail"]["跟风拉升嫌疑"] = bool(sector_beta < 1.0 and pct_close > 3.0 and vr < 1.8)
 
+            # 【V37】命中战法的全局惩罚豁免标记（见 core/strategy_intent.py）。
+            # 关键例子：P5-27 龙头首阴要求「收盘自最高回落 ≥2.4%」——
+            # 这个形态在下面④/⑤/⑥ 里会被当成「尾盘脉冲兑现 / 弱于VWAP / 跟风拉升」连罚三次；
+            # P5-28 龙回头要求「高位回调」，会被③「全天回落」罚 25 分。
+            # 这些不是风控，是把战法自己的前提当成缺点。
+            try:
+                from core.strategy_intent import relief_for_hits as _p5_relief_for_hits
+
+                _p5_relief = set(_p5_relief_for_hits(hits or []))
+            except Exception:
+                _p5_relief = set()
+            _p5_waived: List[str] = []
+
+            def _p5_add_pen(amount: float, tag: str, relief_token: str) -> None:
+                """按豁免标记决定是否施加尾盘惩罚（不豁免时行为与改造前一致）。"""
+                if relief_token and relief_token in _p5_relief:
+                    _p5_waived.append(f"{tag}(战法豁免)")
+                    return
+                res["risk_tags"].append(tag)
+                res["penalty"] = float(res["penalty"] + float(amount))
+
             # 【V26.88 P5 防镰刀优化①】尾盘无量拉升检测
             # 收盘涨但全天量比不足，可能是做收盘价而非真实拉升
             if vr < 1.2 and pct_close > 2.0 and close_px > open_px:
-                res["risk_tags"].append("⚠️【尾盘无量拉升】全天量比不足，收盘价可能虚高")
-                res["penalty"] = float(res["penalty"] + 15.0)
+                _p5_add_pen(15.0, "⚠️【尾盘无量拉升】全天量比不足，收盘价可能虚高", "crowding")
 
             # 【V26.88 P5 防镰刀优化②】昨日涨停T+1风险检测
             # 昨日涨停今日冲高 → 可能是T+1收割
             if prev_pct >= 9.5 and pct_close > 2.5:
-                res["risk_tags"].append(f"⚠️【T+1收割】昨涨停({prev_pct:.1f}%)今冲高({pct_close:.1f}%)，次日易低开")
-                res["penalty"] = float(res["penalty"] + 20.0)
+                _p5_add_pen(
+                    20.0,
+                    f"⚠️【T+1收割】昨涨停({prev_pct:.1f}%)今冲高({pct_close:.1f}%)，次日易低开",
+                    "upper_shadow",
+                )
 
             # 【V26.88 P5 防镰刀优化③】全天回落尾盘拉升检测
             # 全天在跌，收盘却拉升 → 典型诱多模式
             if day_direction < -1.5 and pct_close > 1.0:
-                res["risk_tags"].append("⚠️【全天回落尾盘拉升】典型诱多，次日低开概率大")
-                res["penalty"] = float(res["penalty"] + 25.0)
+                _p5_add_pen(
+                    25.0, "⚠️【全天回落尾盘拉升】典型诱多，次日低开概率大", "negative_pct"
+                )
 
             # 【V26.88 P5 防镰刀优化④】跟风拉升检测
             # 个股涨幅远超板块涨幅但量比不足 → 跟风嫌疑
             if sector_beta < 1.0 and pct_close > 3.0 and vr < 1.8:
-                res["risk_tags"].append("⚠️【跟风拉升】板块偏弱但个股涨，次日易被砸")
-                res["penalty"] = float(res["penalty"] + 15.0)
+                _p5_add_pen(15.0, "⚠️【跟风拉升】板块偏弱但个股涨，次日易被砸", "crowding")
 
             # 【V26.88 P5 防镰刀优化⑤】尾盘脉冲后兑现风险
             # 尾盘VWAP偏离过大 + 收盘高于VWAP → 尾盘拉升兑现嫌疑
@@ -802,19 +825,24 @@ class P5Postmarket:
             if vwap_dev > 0:
                 vwap_dev_pct = (close_px - vwap_dev) / vwap_dev * 100.0 if vwap_dev > 0 else 0.0
                 if vwap_dev_pct > 2.0 and pct_close > 3.0:
-                    res["risk_tags"].append("⚠️【尾盘脉冲兑现】收盘远高于VWAP，次日兑现风险大")
-                    res["penalty"] = float(res["penalty"] + 18.0)
+                    _p5_add_pen(
+                        18.0, "⚠️【尾盘脉冲兑现】收盘远高于VWAP，次日兑现风险大", "crowding"
+                    )
 
             # 【V26.88 P5 防镰刀优化⑥】全天弱于VWAP惩罚
             # 收盘在VWAP下方运行 → 主力控盘但可能是诱多陷阱
             if vwap_dev > 0:
                 vwap_dev_pct = (close_px - vwap_dev) / vwap_dev * 100.0 if vwap_dev > 0 else 0.0
                 if vwap_dev_pct < -1.0 and pct_close > 1.5:
-                    res["risk_tags"].append("⚠️【弱于VWAP】全天在均价下方，收盘拉升疑似诱多")
-                    res["penalty"] = float(res["penalty"] + 15.0)
+                    _p5_add_pen(
+                        15.0, "⚠️【弱于VWAP】全天在均价下方，收盘拉升疑似诱多", "upper_shadow"
+                    )
             if dim_map["C趋势量价"] and wr > 85.0 and abs(bias20) > 8.0 and vr > 2.5:
-                res["risk_tags"].append("⚠️【高位爆量派发】筹码高位松动，需防次日兑现")
-                res["penalty"] = float(res["penalty"] + 8.0)
+                _p5_add_pen(
+                    8.0, "⚠️【高位爆量派发】筹码高位松动，需防次日兑现", "high_bias"
+                )
+            if _p5_waived:
+                res["detail"]["尾盘惩罚豁免"] = list(_p5_waived)
             if dim_map["C趋势量价"] and wr > 85.0 and vr < 1.0 and pct_close > 0:
                 res["risk_tags"].append("✅【高位缩量锁仓】高位创新高但量能收缩，疑似锁仓加速")
                 res["burst_score"] = round(min(res["burst_score"] + 6.0, 100.0), 2)

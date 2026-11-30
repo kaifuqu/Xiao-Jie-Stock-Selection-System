@@ -151,6 +151,26 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
     # 策略阈值：P2–P5 引擎 run_all 内每轮从 config_manager 读取（见 strat_p*_*.py）
     if not base_items: return {}
     p1_min_circ_mv_yi = _p1_scan_min_circ_mv_yi()
+
+    # 【V38 P1 前端闸】P1 只做底仓，不再决定 P2–P5 能不能跑：
+    #   · block_on_p1_smooth_fail=false → P1 平滑分未达标不再中断战法循环（以战法条件为准）
+    #   · apply_p1_min_circ_mv=false     → 战法层流通市值地板与 P1 底仓地板解耦
+    # 口径与开关全在 core/p1_front_gate.py + config.yaml strategies.p1.p2345_front_gate。
+    # 这里全部 fail-closed：策略模块不可用时，p1_front_gate_cfg 回落到旧行为。
+    try:
+        from core.p1_front_gate import (
+            get_front_gate_config as _fg_cfg,
+            p2345_min_circ_mv_yi as _fg_mv_yi,
+        )
+
+        p1_front_gate_cfg = _fg_cfg()
+        p2345_mv_floor_yi = float(_fg_mv_yi() or 0.0)
+    except Exception as _e_fg:
+        p1_front_gate_cfg = {"p1_gene_floor_when_blocked": 0.0}
+        p2345_mv_floor_yi = float(p1_min_circ_mv_yi)
+        logging.debug("[p1-front-gate] 策略模块不可用，按旧行为处理: %s", _e_fg)
+    p1_gate_blocks_strategies = bool(p1_front_gate_cfg.get("block_on_p1_smooth_fail", True))
+
     res = {k: [] for k in target_pools}
 
     res['danger_buy'] = []
@@ -167,10 +187,15 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
         } for k in target_pools
     }
     # P1 初筛统计：市值回滚次数、平滑分拦截次数（与 pool_manager 淘汰文案对齐）
+    # 【V38】smooth_bypassed / front_gate_mode：P1 未过闸但因「前端闸放开」而放行的票数，
+    # 用来回答「今天有多少条信号是 P1 不认但战法认可」。
     res["p1_prescreen"] = {
         "pass_line": 50.0,
         "smooth_blocked": 0,
+        "smooth_bypassed": 0,
         "mv_skipped_rollbacks": 0,
+        "front_gate_mode": "off" if not p1_gate_blocks_strategies else "on",
+        "p2345_mv_floor_yi": round(float(p2345_mv_floor_yi), 4),
         "gate_reasons": {},
     }
     # 【多层级池子】说明：P2–P5 震荡观察池（缩量期备选），与主池分列；最终是否保留由文末 real_fill 再校验
@@ -408,6 +433,64 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             logging.warning("P3/P4 右侧直通车合并失败，回退为纯底仓扫描: %s", _e_mfl)
             base_items_for_scan = list(base_items)
             rt_map_mfl = None
+
+    # ---------- 【V37】反向域救援通道（Rescue Lane）----------
+    # 背景：P3-11 RSI 超跌反转 / P4-11 长下影破位收回 / P5-26 首板低开 / P5-28 龙回头
+    # 这些战法的设计前提与 P1 的准入前提**相反**（RSI≤30 就是「在跌」，而 P1 要求站上 MA60）。
+    # 把它们挂在 P1 池上 = 结构性恒 0 命中，且日志里看不出原因。
+    # 这里额外准备一份「不走 P1 形态闸、只走市值/致命项」的救援票源，
+    # 命中后一律降级为观察信号（👁️），不进主池、不占名额、不放行黄金门禁。
+    # 详见 core/scan/rescue_lane.py 与 core/strategy_intent.py。
+    res["rescue_lane"] = {}
+    try:
+        from core.scan.rescue_lane import (
+            describe_plan,
+            plan_for_pool,
+            select_rescue_codes,
+        )
+
+        _rescue_items: List[Dict[str, Any]] = []
+        for _rp in active_target_pools:
+            _plan = plan_for_pool(_rp)
+            res["rescue_lane"][_rp] = {
+                "enabled": bool(_plan.enabled),
+                "max_items": int(_plan.max_items),
+                "reason": str(_plan.reason),
+            }
+            if not _plan.enabled:
+                continue
+            _known = [
+                str(x["code"]).strip()
+                for x in base_items_for_scan
+                if isinstance(x, dict) and x.get("code")
+            ]
+            _codes = select_rescue_codes(
+                _rp, already_in_base=_known, max_items=_plan.max_items,
+            )
+            if not _codes:
+                res["rescue_lane"][_rp]["selected"] = 0
+                continue
+            try:
+                from core.pool_manager import build_momentum_fast_lane_base_items as _build_items
+
+                _items = _build_items(_codes)
+            except Exception as _e_rb:
+                logging.debug("[rescue] 构建 %s 救援票失败: %s", _rp, _e_rb)
+                _items = []
+            for _it in _items or []:
+                if not isinstance(_it, dict):
+                    continue
+                _it["_rescue_lane"] = True
+                _it["_rescue_pool"] = _rp
+                _it.setdefault("pool_tier", "rescue")
+                _it.setdefault("pool_source", "救援域")
+                _rescue_items.append(_it)
+            res["rescue_lane"][_rp]["selected"] = len(_items or [])
+            logging.info("[rescue] %s", describe_plan(_plan))
+        if _rescue_items:
+            base_items_for_scan = list(base_items_for_scan) + _rescue_items
+    except Exception as _e_rescue:
+        logging.warning("[rescue] 救援通道构建失败（降级为纯底仓，不影响主链）: %s", _e_rescue)
 
     try:
         from core.config_manager import get_p1_regime_thresholds
@@ -707,7 +790,9 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                 size_pool_boost, size_safety_mult, size_penalty_factor = 1.00, 1.00, 1.00
             else:
                 size_emoji, size_label = "🐥", "袖珍盘"
-            if circ_mv_yi < p1_min_circ_mv_yi:
+            # 【V38 P1 前端闸】战法层市值地板：apply_p1_min_circ_mv=false 时用 P2–P5 自己的地板
+            # （默认 0 = 不设，完全交给各战法 cfg.circ_mv_min_wan），不再被 P1 底仓地板掐掉。
+            if p2345_mv_floor_yi > 0 and circ_mv_yi < p2345_mv_floor_yi:
                 _rollback_scan_funnel_for_skipped_stock(res, active_target_pools)
                 res["p1_prescreen"]["mv_skipped_rollbacks"] = int(
                     res["p1_prescreen"].get("mv_skipped_rollbacks", 0) or 0
@@ -848,9 +933,16 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             if pe_raw_p1 is None or pd.isna(pe_raw_p1) or str(pe_raw_p1).strip() in ("", "-"):
                 pe_raw_p1 = hist.get("pe", 0)
             pe_p1 = _safe_float(pe_raw_p1)
+            # 【2026-11-23 P4-12】industry / pe_ttm 注入 rt：
+            # 两者此前都是本函数局部变量，从未写入 rt，导致读取它们的战法恒拿默认值。
+            # P4-12 的「行业均线多头」与「PE<100」硬条件依赖这两个字段。
+            rt["industry"] = industry
+            rt["pe_ttm"] = pe_p1
             ind_stats_p1 = industry_pe_stats_scan.get(industry, global_stats_scan)
 
             p1_strategies_allowed = True
+            _p1_gate_bypassed = False
+            _p1_det_scan = {}
             try:
                 p1_smooth, p1_ok, p1_reason, _p1_det_scan = compute_p1_multi_dim_smooth_score(
                     df_target, rt, circ_mv_yi, ind_rank, pe_p1, ind_stats_p1,
@@ -861,19 +953,47 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                 p1_reason = "平滑得分不达标"
                 logging.debug("P1多维分项初筛异常 %s: %s", s_code, _ex_p1)
             if not p1_ok:
-                p1_strategies_allowed = False
-                _rollback_scan_funnel_for_skipped_stock(res, active_target_pools)
                 res["p1_prescreen"]["smooth_blocked"] = int(res["p1_prescreen"].get("smooth_blocked", 0) or 0) + 1
                 _gpre = res["p1_prescreen"]["gate_reasons"]
                 _gpre["平滑得分不达标"] = int(_gpre.get("平滑得分不达标", 0) or 0) + 1
-                logging.debug("P1初筛拦截 %s: %s score=%.2f", s_code, p1_reason, p1_smooth)
+                if p1_gate_blocks_strategies:
+                    p1_strategies_allowed = False
+                    _rollback_scan_funnel_for_skipped_stock(res, active_target_pools)
+                    logging.debug("P1初筛拦截 %s: %s score=%.2f", s_code, p1_reason, p1_smooth)
+                else:
+                    # 【V38】前端闸放开：P1 分只作为打分项与标签，不再否决 P2–P5 战法。
+                    _p1_gate_bypassed = True
+                    res["p1_prescreen"]["smooth_bypassed"] = int(
+                        res["p1_prescreen"].get("smooth_bypassed", 0) or 0
+                    ) + 1
+                    logging.debug("P1初筛放行 %s: %s score=%.2f（战法优先）", s_code, p1_reason, p1_smooth)
             p1_gene = float(p1_smooth)
+            # 【V38】P1 未过闸但放行时，综合分用「基因分下限」而非低分/0 分，
+            # 否则战法满分也会被 P1 的低分拖到池底（这仍是变相拦截）。
+            p1_gene_score = p1_gene
+            if _p1_gate_bypassed:
+                try:
+                    p1_gene_score = max(p1_gene, float(p1_front_gate_cfg.get("p1_gene_floor_when_blocked", 0.0) or 0.0))
+                except Exception:
+                    p1_gene_score = p1_gene
             item["p1_score"] = float(p1_smooth)
             # 【2026-10-15 P4-06（旧P4-07）重写修复】把 P1 多维平滑分注入实时上下文 rt。
             #   根因：p1_score 只写进 item（UI 展示用），从未进入 rt；
             #   而 P4 战法链只拿得到 rt（core/scan/pipeline.py 之后 engine.run_all(df, rt)），
             #   ⇒ P4-06 读 rt.get("p1_score") 永远拿到默认 0.0 ⇒ 第一道门恒不成立。
             rt["p1_score"] = float(p1_smooth)
+
+            # 【V37 救援通道】救援票天然过不了 P1 平滑分（它们的设计前提与 P1 相反），
+            # 但必须让战法引擎跑一遍，否则「救援」二字没有意义。
+            # 这里只放开「跑引擎」这一件事；命中结果随后被 core.scan.rescue_lane.tag_rescue_result
+            # 强制降级为观察信号（👁️），不进主池、不占名额、不放行黄金门禁。
+            _is_rescue_item = bool(item.get("_rescue_lane"))
+            if _is_rescue_item and not p1_ok and p1_gate_blocks_strategies:
+                p1_strategies_allowed = True
+                res["rescue_lane"].setdefault("p1_gate_bypassed", 0)
+                res["rescue_lane"]["p1_gate_bypassed"] = int(
+                    res["rescue_lane"].get("p1_gate_bypassed", 0) or 0
+                ) + 1
 
             empty_board_count = 0
             is_empty_board = False
@@ -959,6 +1079,9 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             for pool_key, engine_obj in [('p2', p2_engine), ('p3', p3_engine), ('p4', p4_engine), ('p5', p5_engine)]:
                 if not p1_strategies_allowed:
                     continue
+                # 【V37 救援通道】救援票只为它所属的目标池准备，不在别的池上乱跑
+                if _is_rescue_item and pool_key != str(item.get("_rescue_pool") or ""):
+                    continue
                 if pool_key in active_target_pools:
                     if pool_key == 'p3':
                         rt['rz_net_buy'] = 0.0
@@ -988,6 +1111,32 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         continue
 
                     if hit_res is None: hit_res = {}
+
+                    # 【V37 救援通道】救援票的命中必须强制降级为观察信号。
+                    # 救援域放弃了 P1 的中期结构保护，只靠战法自身形态；
+                    # 这类信号的胜率必须先用模拟盘实测，不能直接给仓位。
+                    # 同时只保留登记为 counter_trend 的战法 —— 趋势型战法在
+                    # 低质量票上的「命中」没有意义（同样的形态在 P1 池里早被筛掉了）。
+                    if _is_rescue_item and isinstance(hit_res, dict):
+                        try:
+                            from core.scan.rescue_lane import (
+                                filter_hits_to_counter_trend,
+                                tag_rescue_result,
+                            )
+
+                            _raw_hits = hit_res.get("strategies") or []
+                            _kept = filter_hits_to_counter_trend(_raw_hits)
+                            if len(_kept) != len(_raw_hits):
+                                hit_res["strategies"] = _kept
+                                res["rescue_lane"].setdefault("trend_hits_dropped", 0)
+                                res["rescue_lane"]["trend_hits_dropped"] = int(
+                                    res["rescue_lane"].get("trend_hits_dropped", 0) or 0
+                                ) + (len(_raw_hits) - len(_kept))
+                            hit_res = tag_rescue_result(hit_res, pool_key)
+                        except Exception as _e_rl:
+                            logging.debug("[rescue] 打标失败（按普通票处理）: %s", _e_rl)
+                            hit_res["strategies"] = []
+                            _is_rescue_item = False
 
                     if isinstance(hit_res, dict): orig_hits = hit_res.get("strategies", [])
                     elif isinstance(hit_res, list): orig_hits = hit_res
@@ -1116,7 +1265,14 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                     if hits and burst_score > 0:
                         if pool_key in res['funnel']:
                             res['funnel'][pool_key]["hit_strategy"] += 1
-                        if circ_mv_yi < _p1_scan_min_circ_mv_yi():
+                        # 【V38 P1 前端闸】这一步原本用 P1 底仓地板把「战法已经命中」的票再掐一次，
+                        # 是纯前端拦截。现在只按 P2–P5 自己的地板判定（默认不设 → 交给战法）。
+                        if p2345_mv_floor_yi > 0 and circ_mv_yi < p2345_mv_floor_yi:
+                            if pool_key in res['funnel']:
+                                _gr_mv = res['funnel'][pool_key]["gate_block_reasons"]
+                                _gr_mv["流通市值低于战法地板"] = int(
+                                    _gr_mv.get("流通市值低于战法地板", 0) or 0
+                                ) + 1
                             continue
                         if pool_key in ("p4", "p5"):
                             uniq_hits = []
@@ -1138,10 +1294,21 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         actual_penalty = 0.0 if is_core_sector else (penalty * size_penalty_factor)
                         has_golden = any("金·" in h for h in hits)
 
+                        # 【V37】把「命中战法」折算成本轮可用的全局惩罚减免标记。
+                        # 典型例子：P4-13 倍量过左峰的设计允许 bias≤18%，
+                        # 而 P1 的高位熔断在 bias>10% 就重罚 —— 那不是风控，是把战法前提当缺点。
+                        # 未登记的战法不提供任何减免（保守口径，见 core/strategy_intent.py）。
+                        try:
+                            from core.strategy_intent import relief_for_hits as _relief_for_hits
+
+                            _hit_relief = _relief_for_hits(hits)
+                        except Exception:
+                            _hit_relief = frozenset()
+
                         surge_eff = compress_surge_bonus(surge_bonus)
                         burst_adj = burst_soft_cap(float(burst_score))
                         burst_adj = dampen_burst_by_extremes(
-                            burst_adj, p1_gene,
+                            burst_adj, p1_gene_score,
                             float(cs_ranks.get("vol_ratio_r", 0.5)),
                             float(cs_ranks.get("pct_r", 0.5)),
                             float(cs_ranks.get("turnover_f_r", 0.5)),
@@ -1156,6 +1323,20 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         if not hits:
                             continue
 
+                        # 【V37】战法命中后按本次命中重算安全因子。
+                        # 原实现 safety_factor 在战法循环之前、按「票」粒度算一次就复用，
+                        # 命中清单此时还不存在 → 「哪些惩罚该豁免」无从判断。
+                        # 现在按本轮 _hit_relief 重算一次，未命中豁免标记时结果与之前完全一致。
+                        _safety_eff = safety_factor
+                        if _hit_relief:
+                            _safety_eff, _safety_tags_relief = _calc_safety_factor(
+                                df_target, rt, regime, industry, sorted_sectors,
+                                limit_times_val, is_empty_board, relief=_hit_relief,
+                            )
+                            _safety_eff = max(0.5, min(1.2, _safety_eff * size_safety_mult))
+                            if _safety_tags_relief:
+                                safety_tags = _safety_tags_relief
+
                         # danger_buy 致死原因
                         if not is_danger_buy_added:
                             fatal_reasons = []
@@ -1165,7 +1346,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                     f"{_breakout_vwap_eps_danger:.4f})"
                                 )
                             if is_bottom_3: fatal_reasons.append("💀身处领跌板块")
-                            if safety_factor <= 0.65: fatal_reasons.append("⚠️高位乖离严重")
+                            if _safety_eff <= 0.65: fatal_reasons.append("⚠️高位乖离严重")
                             if is_empty_board and has_golden: fatal_reasons.append("💣中空假龙诱多")
                             if personality_multiplier == 0.5: fatal_reasons.append("🩸暴跌熔断(破ATR极限)")
                             if fatal_reasons:
@@ -1209,13 +1390,50 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             elif _sector_beta <= 0.9:
                                 sector_mult *= max(0.7, _sector_beta)
                         raw_score = (
-                            (p1_gene * current_w_gene)
+                            (p1_gene_score * current_w_gene)
                             + (adjusted_burst * pw * current_w_burst)
                             + surge_eff
                             - actual_penalty
                             + _crs_add
                         )
-                        final_score = raw_score * regime_mult * sector_mult * decay_factor * safety_factor
+                        # 【V37】P1 分项的「战法豁免回补」。
+                        # P1 多维平滑分里有若干分项在惩罚某些形态，而那些形态正是
+                        # 部分战法的设计前提（高位熔断 vs 倍量过左峰 bias≤18%；
+                        # 波段涨幅/势能分项归零 vs 长下影破位收回 pct 可到 -5%）。
+                        # 命中这些战法时，把被扣掉的分按豁免标记回补 —— 只补「被误伤的那部分」，
+                        # 不回补任何 P1 的结构性缺失（如左侧否决、筹码重压等硬闸仍在前面拦）。
+                        _p1_relief_bonus = 0.0
+                        if _hit_relief:
+                            try:
+                                _p1_det = _p1_det_scan if isinstance(_p1_det_scan, dict) else {}
+                                if "high_bias" in _hit_relief:
+                                    _melt_pen = float(_p1_det.get("高位熔断扣分", 0.0) or 0.0)
+                                    if _melt_pen < 0:
+                                        _p1_relief_bonus += abs(_melt_pen)
+                                if "negative_pct" in _hit_relief:
+                                    # 波段涨幅 / 启动势能 两个分项在当日下跌时几乎归零；
+                                    # 只回补它们各自的「中性基线」而非满分，避免把深跌票抬进池。
+                                    _gain_v = float(_p1_det.get("波段涨幅", 0.0) or 0.0)
+                                    _mom_v = float(_p1_det.get("启动势能", 0.0) or 0.0)
+                                    _p1_relief_bonus += max(0.0, 3.0 - _gain_v) * 0.70
+                                    _p1_relief_bonus += max(0.0, 3.0 - _mom_v) * 0.85
+                                if _p1_relief_bonus > 0:
+                                    _relief_score_part = (
+                                        _p1_relief_bonus * float(current_w_gene)
+                                        * float(regime_mult or 1.0)
+                                    )
+                                    raw_score += _relief_score_part
+                                    b_relief_note = (
+                                        f"P1战法豁免回补+{_p1_relief_bonus:.2f}分"
+                                        f"(标记:{','.join(sorted(_hit_relief))})"
+                                    )
+                                else:
+                                    b_relief_note = ""
+                            except Exception:
+                                b_relief_note = ""
+                        else:
+                            b_relief_note = ""
+                        final_score = raw_score * regime_mult * sector_mult * decay_factor * _safety_eff
 
                         # 拥挤度
                         hi_shadow_live = _safe_float(rt.get("high", now_price), now_price)
@@ -1234,6 +1452,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             turnover_f=_safe_float(rt.get("turnover_rate_f", 0.0), 0.0),
                             upper_shadow_pct=upper_shadow_pct_live,
                             circ_mv_yi=circ_mv_yi,
+                            relief=_hit_relief,
                         )
                         # P3 右侧防追高
                         p3_hard_filter = False
@@ -1300,6 +1519,13 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                 b["风险标签"] = " ".join(str(t) for t in _rtags) if _rtags else "--"
                             else:
                                 b["风险标签"] = str(_rtags) if _rtags else "--"
+                            # 【V37】把战法豁免回补写进风险标签，便于复盘「为什么这只票分数被拉回」
+                            if b_relief_note:
+                                _rt_now = str(b.get("风险标签", "") or "").strip()
+                                b["风险标签"] = (
+                                    f"{_rt_now} | {b_relief_note}"
+                                    if _rt_now and _rt_now != "--" else b_relief_note
+                                )
                             b["建议最低分"] = f"{_safe_float(hit_res.get('suggested_min_entry_score', 0.0), 0.0):.1f}"
                             if pool_key == "p4":
                                 b["最大仓位比例"] = round(_safe_float(hit_res.get("max_position_ratio", 0.0), 0.0), 3)
@@ -1359,6 +1585,18 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         else:
                             b["风险标签"] = "--"
                             b["建议最低分"] = "--"
+                        # 【V38 P1 前端闸】P1 未过闸但按战法条件放行的票，必须留下可追溯的标记：
+                        # 否则「P1 不认、战法认可」的信号会和正常底仓票混在一起，复盘时分不出来。
+                        if _p1_gate_bypassed:
+                            _tag_p1fg = str(b.get("风险标签", "") or "").strip()
+                            _fg_label = "【P1未过闸·战法优先】"
+                            b["风险标签"] = (
+                                f"{_tag_p1fg} {_fg_label}".strip()
+                                if _tag_p1fg and _tag_p1fg != "--"
+                                else _fg_label
+                            )
+                            b["p1_front_gate_bypassed"] = True
+                            b["p1_score_raw"] = round(float(p1_gene), 2)
                         if pool_key == "p3":
                             extra_tags = []
                             if p3_guard_label:
@@ -1405,7 +1643,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             b["风险标签"] = f"{_tag0} {_suffix}".strip() if _tag0 and _tag0 != "--" else _suffix
 
                         is_precise_pullback = "精准回踩" in " ".join(hits)
-                        b["建议仓位"] = _calc_position(size_emoji, safety_factor, regime, is_precise_pullback)
+                        b["建议仓位"] = _calc_position(size_emoji, _safety_eff, regime, is_precise_pullback)
                         if p4_observation_only:
                             b["建议仓位"] = "0%（仅观察）"
 
@@ -1431,7 +1669,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         except Exception as _e_ep:
                             logging.debug("exit_plan 注入失败（忽略）: %s", _e_ep)
 
-                        tags_str = _build_priority_tags(p1_gene, burst_score, surge_bonus, regime_mult, decay_factor, is_stop_loss, actual_penalty, is_core_sector, pool_key, safety_tags, personality_multiplier)
+                        tags_str = _build_priority_tags(p1_gene_score, burst_score, surge_bonus, regime_mult, decay_factor, is_stop_loss, actual_penalty, is_core_sector, pool_key, safety_tags, personality_multiplier)
 
                         golden_hits = [h for h in hits if "金·短共振" in h or "金·月共振" in h]
                         other_hits = [h for h in hits if h not in golden_hits]
@@ -1484,6 +1722,26 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             b["操盘提示"] = f"{_obs_tip} | {_obs_add}" if _obs_tip and _obs_tip != "--" else _obs_add
                             _obs_tag = str(b.get("风险标签", "") or "").strip()
                             b["风险标签"] = f"{_obs_tag} 【仅观察】" if _obs_tag and _obs_tag != "--" else "【仅观察】"
+                        # 【V37 救援通道】救援票的命中一律进观察区。
+                        # 救援域没有 P1 的中期结构保护，只有战法自身形态 ——
+                        # 这类信号必须先经模拟盘实测，绝不能混在主池里占名额或给仓位。
+                        # 这里置 _explicit_observation，使收尾阶段 res["observation"] 的过滤
+                        # （real_fill_obs=False 时只保留 _explicit_observation 行）不会把它清掉。
+                        if _is_rescue_item:
+                            b["pool_tier"] = "observation"
+                            b["_explicit_observation"] = True
+                            b["rescue_lane"] = True
+                            b["建议仓位"] = "0%（救援域·仅观察）"
+                            _rs_tag = str(b.get("风险标签", "") or "").strip()
+                            _rs_add = "【救援域·仅观察】"
+                            b["风险标签"] = f"{_rs_tag} {_rs_add}".strip() if _rs_tag and _rs_tag != "--" else _rs_add
+                            _rs_tip = str(b.get("操盘提示", "") or "").strip()
+                            _rs_tip_add = "👁️绕过 P1 准入的反向域战法命中，仅供模拟盘验证"
+                            b["操盘提示"] = (
+                                f"{_rs_tip} | {_rs_tip_add}" if _rs_tip and _rs_tip != "--" else _rs_tip_add
+                            )
+                            res["rescue_lane"].setdefault("hits", 0)
+                            res["rescue_lane"]["hits"] = int(res["rescue_lane"].get("hits", 0) or 0) + 1
                         b["名称"] = normalize_stock_display_name(b.get("名称", ""))
                         b["股性"] = normalize_stock_display_name(b.get("股性", ""))
                         b["战法"] = normalize_stock_display_name(b.get("战法", ""))
@@ -1550,8 +1808,10 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         except Exception as _rb_err:
                             logging.debug("[regime_brake] 影子记录异常（已忽略）: %s", _rb_err)
                         normalized_row = _ensure_pool_table_row_contract(b)
+                        # 【V37】救援票走 observation 区（p4_observation_only 之外还有救援域）
                         _route_scored_pool_row(
-                            res, pool_key, normalized_row, observation_only=p4_observation_only,
+                            res, pool_key, normalized_row,
+                            observation_only=bool(p4_observation_only or _is_rescue_item),
                         )
                         # 【V33.1 审计修复 · P1】P4 尾盘阶段门槛真正生效。
                         # tail_clock 给每个阶段定了 score_bar_delta（观察期 +2.5、尾窗 +2.0），
@@ -1567,7 +1827,10 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                 )
                             except (TypeError, ValueError):
                                 _p4_phase_bar = 0.0
-                        if final_score >= (min_pass + _p4_phase_bar) and not p4_observation_only:
+                        if final_score >= (min_pass + _p4_phase_bar) and not p4_observation_only and not _is_rescue_item:
+                            # 【V37】救援票不写正式 signal_log：它们是观察信号，
+                            # 混进正式样本会污染 T+N 回看与战法有效性统计。
+                            # 观察样本由模拟盘/影子账本单独记账。
                             # 【V30.3 2026-10-17】P5 盘后/补跑的业务日 = 日线数据所属交易日。
                             # 不能沿用写入时刻的墙钟：夜间 20:05 与次日补跑会打在两个不同日期上，
                             # 导致 T+N 回看、战法有效性与模拟盘建仓日整体错位。
@@ -1577,9 +1840,33 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                     _biz_dt = str(_last_row.get("trade_date") or "").replace("-", "")[:8]
                             except Exception:
                                 _biz_dt = ""
+                            # 【P0-1 2026-11-30 修订】红牌战法硬闸：命中 red_cards 的信号
+                            # **照常落 signal_log**（带 red_card_blocked 标记），只在
+                            # 入池/入队/建仓三个交易层动作上拦截。
+                            # 修订原因：旧实现「红牌即不落库」形成闭环死结 —— 被红牌的战法
+                            # 从此不产生任何样本，红牌表永远不可能因为新样本转正而解封，
+                            # 而红牌统计窗是滚动的。封死样本 = 把这张表永久冻结在首次判定上。
+                            # 现在统计/归因可按 red_card_blocked 列剔除，交易层照拦。
+                            _rc_hit = ""
+                            try:
+                                from core.red_card_gate import match_red_card as _rc_match
+                                from core.strategy_id_registry import parse_labeled_atomic_strategies as _rc_parse
+
+                                _rc_ids = [cid for cid, _lbl in _rc_parse(b.get("战法", ""))]
+                                _rc_hit = _rc_match(_rc_ids) or ""
+                            except Exception:  # noqa: BLE001
+                                _rc_hit = ""
+                            if _rc_hit:
+                                _rc_stats = res.setdefault("red_card_blocked", {})
+                                _rc_stats[_rc_hit] = int(_rc_stats.get(_rc_hit, 0) or 0) + 1
+                                logging.info(
+                                    "[red_card] %s %s 命中红牌战法=%s（落库并打标，禁止入队/建仓）",
+                                    pool_key, b.get("代码", "?"), _rc_hit,
+                                )
+                                b["red_card_blocked"] = _rc_hit
                             save_signal_log(
                                 b, pool_key, regime,
-                                f"S({safety_factor:.2f})*P({actual_penalty:.0f})*M({personality_multiplier:.2f})",
+                                f"S({_safety_eff:.2f})*P({actual_penalty:.0f})*M({personality_multiplier:.2f})",
                                 business_date=_biz_dt,
                             )
 

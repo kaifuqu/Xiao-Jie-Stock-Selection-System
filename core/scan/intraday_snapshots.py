@@ -206,6 +206,10 @@ def save_signal_log(item, pool_key, regime, breakdown_str, business_date: str = 
             'suggested_position': _position,
             'exit_plan': _exit_plan,
             'remark': str(breakdown_str or '')[:200],
+            # 【P0-1 2026-11-30】红牌命中标记：非空 = 命中红牌战法。
+            # 红牌不再阻止落库（否则被红牌的战法永远不产生新样本、红牌表永久冻结），
+            # 只在入队/建仓层拦截；统计层可按此列剔除。
+            'red_card_blocked': str(item.get('red_card_blocked') or '')[:120],
         }]
         _pool = str(pool_key or '').lower()
         if _price <= 0 or not _items[0]['ts_code']:

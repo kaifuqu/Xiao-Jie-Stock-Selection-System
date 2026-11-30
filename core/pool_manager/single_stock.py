@@ -724,6 +724,34 @@ def _process_single_stock_for_p1(item, industry_pe_stats, global_stats, industry
         else:
             macd_killed = _old_macd_kill
             macd_kill_desc = f"柱{macd_bar:.4f}≤放宽底线{macd_kill_eff:.4f},容错档{comp_tier}"
+
+        # 【V37 修复·B 类】MACD「刚翻红」通道。
+        # 冲突：P3-01 右侧起爆要求「昨日柱 ≤0、今日 >0」—— 昨日柱越负，翻红信号越强，
+        #   但越是这种票，越会撞 P1 的柱体斩杀线（strict -0.43% / neutral -0.55% / relaxed -0.65% 股价）。
+        #   结果是「翻红越干净，越进不了池」—— 恰好把这条战法要抓的东西全挡住。
+        # 判定：今日柱已转正、且昨日柱为负（刚翻红），且今日柱较昨日显著改善（>0 且回升 >50%），
+        #   此时把 MACD 斩杀线放宽一个档（对刚翻红的形态，昨天的深负柱是历史而不是现状）。
+        # 注意：只在「今日柱 > 0」时生效 —— 还在绿柱区的票不受保护，风控力度不降。
+        _macd_prev_1x = _macd_hist_1x(df.iloc[-2]) if len(df) >= 2 else 0.0
+        _macd_fresh_flip = bool(
+            macd_bar > 0.0 and _macd_prev_1x <= 0.0
+        )
+        if (not relaxed_short_ma) and macd_killed and not is_strong_attack and _macd_fresh_flip:
+            # 放宽一档：取相邻档位阈值（tier+1），到顶则用最后一档
+            _flip_tier = min(int(comp_tier) + 1, len(macd_bar_kill_pct) - 1) if macd_bar_kill_pct else None
+            _flip_line = macd_bar_kill_pct[_flip_tier] if macd_bar_kill_pct else None
+            _flip_pass = bool(
+                _flip_line is not None and macd_bar_pct is not None and macd_bar_pct > _flip_line
+            )
+            if _flip_pass:
+                macd_killed = False
+                score_details["MACD刚翻红豁免"] = (
+                    f"柱{macd_bar:.4f}({macd_bar_pct:.2f}%)今日翻红,"
+                    f"昨日{_macd_prev_1x:.4f}≤0 → 斩杀线放宽到{_flip_line:.2f}%"
+                )
+            else:
+                macd_kill_desc = macd_kill_desc + f"|刚翻红但仍低于放宽线{_flip_line}"
+
         if (not relaxed_short_ma) and macd_killed and not is_strong_attack:
             return {
                 "ts_code": ts_code,

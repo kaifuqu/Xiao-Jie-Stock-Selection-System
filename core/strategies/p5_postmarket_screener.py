@@ -1340,6 +1340,64 @@ def _p5_mask_gold_cross_pullback(df: pd.DataFrame, cfg: P5PostmarketConfig) -> p
     return cond.fillna(False)
 
 
+def _p5_mask_shrink_ma10_pullback(df: pd.DataFrame) -> pd.Series:
+    """P5-32 ★缩量回踩十日线（2026-11-30 全球实践新增 · 模拟盘验证档）。
+
+    全球通用「上升趋势首次回踩 10 日线」低吸（Oneil/Minervini 口径）盘后版：
+    MA5>MA10>MA20 多头排列 + 20 日线仍上行 + 当日回踩触及 MA10 + 收盘站回企稳 +
+    量比 ≤1 且成交量低于 5 日均量 90%（缩量）+ 非崩盘日（跌幅 ≤3.5%）。
+    """
+    close = pd.to_numeric(df["close"], errors="coerce")
+    low = pd.to_numeric(df["low"], errors="coerce")
+    pct = pd.to_numeric(df["pct_chg"], errors="coerce")
+    vr = pd.to_numeric(df["vol_ratio"], errors="coerce")
+    vol = pd.to_numeric(df["vol"], errors="coerce")
+    vma5 = pd.to_numeric(df["vol_ma5"], errors="coerce")
+    ma5 = pd.to_numeric(df["ma5"], errors="coerce")
+    ma10 = pd.to_numeric(df["ma10"], errors="coerce")
+    ma20 = pd.to_numeric(df["ma20"], errors="coerce")
+    slope20 = pd.to_numeric(df["ma20_slope_5"], errors="coerce")
+    cond = (
+        (ma5 > ma10) & (ma10 > ma20)
+        & (slope20 > 0)
+        & (low <= ma10 * 1.01)
+        & (close >= ma10)
+        & (vr <= 1.0)
+        & (vol <= vma5 * 0.9)
+        & (pct >= -3.5)
+    )
+    return cond.fillna(False)
+
+
+def _p5_mask_volume_new_high_fund(df: pd.DataFrame) -> pd.Series:
+    """P5-33 ★温和放量新高·资金配合（2026-11-30 全球实践新增 · 模拟盘验证档）。
+
+    O'Neil pivot breakout（创新高买点）叠加 A 股资金面确认：收盘创 20 日新高 +
+    温和放量（量比 1.0~2.2，不追过热）+ 主力净买与机构净买同向为正 +
+    中期趋势向上（MA20 上行且收盘在 MA60 上方）+ 换手不过热（≤15%）。
+    """
+    close = pd.to_numeric(df["close"], errors="coerce")
+    pct = pd.to_numeric(df["pct_chg"], errors="coerce")
+    vr = pd.to_numeric(df["vol_ratio"], errors="coerce")
+    h20 = pd.to_numeric(df["high_20"], errors="coerce")
+    nm = pd.to_numeric(df["net_main_amount"], errors="coerce")
+    inst = pd.to_numeric(df["inst_net_buy"], errors="coerce")
+    slope20 = pd.to_numeric(df["ma20_slope_5"], errors="coerce")
+    ma60 = pd.to_numeric(df["ma60"], errors="coerce")
+    trf = pd.to_numeric(df["_turnover_f_eff"], errors="coerce")
+    cond = (
+        (h20 > 0)
+        & (close >= h20 * 0.999)
+        & (vr >= 1.0) & (vr <= 2.2)
+        & (pct >= 1.0) & (pct <= 8.0)
+        & (nm > 0) & (inst > 0)
+        & (slope20 > 0)
+        & (close >= ma60)
+        & (trf <= 15.0)
+    )
+    return cond.fillna(False)
+
+
 def strategy_masks_p5(
     df: pd.DataFrame,
     cfg: Optional[P5PostmarketConfig] = None,
@@ -1759,6 +1817,9 @@ def strategy_masks_p5(
     masks["P5-29·★首板回踩情绪点"] = _p5_mask_first_board_reclaim(df, cfg) & _base_ok(df)
     masks["P5-30·★高量柱攻防线"] = _p5_mask_vol_peak_line(df, cfg) & _base_ok(df)
     masks["P5-31·★金叉共振回踩"] = _p5_mask_gold_cross_pullback(df, cfg) & _base_ok(df)
+    # 【2026-11-30 全球实践新增 · 模拟盘验证档】缩量贴线低吸 / 新高+资金配合（买入档低吸/突破各一）
+    masks["P5-32·★缩量回踩十日线"] = _p5_mask_shrink_ma10_pullback(df) & _base_ok(df)
+    masks["P5-33·★温和放量新高·资金配合"] = _p5_mask_volume_new_high_fund(df) & _base_ok(df)
 
     return masks
 

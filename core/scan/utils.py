@@ -547,7 +547,16 @@ def _extract_scan_surface_metrics(item, rt_map, curr_min, is_after_hours, today_
                 circ_mv_raw = rt.get("total_mv", 10000000) * 0.6
             circ_mv_wan = _safe_float(circ_mv_raw, default=10000000)
         circ_mv_yi = circ_mv_wan / 10000.0
-        if circ_mv_yi < _p1_scan_min_circ_mv_yi():
+        # 【V38 P1 前端闸】截面采样不应按 P1 底仓地板掐票：那会让分位基准只在
+        # 「P1 已认可」的票上计算，P2–P5 战法的量价分位被系统性抬高。
+        # 口径交给 core.p1_front_gate（默认与战法层同源；模块不可用时回落旧地板）。
+        try:
+            from core.p1_front_gate import p2345_min_circ_mv_yi as _fg_floor
+
+            _mv_floor_yi = float(_fg_floor() or 0.0)
+        except Exception:
+            _mv_floor_yi = float(_p1_scan_min_circ_mv_yi())
+        if _mv_floor_yi > 0 and circ_mv_yi < _mv_floor_yi:
             return None
 
         hist = item.get("hist", {}) or {}

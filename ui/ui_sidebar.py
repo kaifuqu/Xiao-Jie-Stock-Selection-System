@@ -741,23 +741,51 @@ def _fmt_size_mb(byte_size):
         return "--"
 
 
+_DAILY_COUNT_CACHE: dict = {"ts": 0.0, "rows": -1, "codes": -1}
+_DAILY_COUNT_TTL_SEC = 300.0
+
+
 @st.cache_data(ttl=60)
 def _cached_sidebar_daily_data_rowcounts() -> tuple[int, int]:
     """
     高频大表统计：仅缓存 (总行数, 代码数) 元组，绝不缓存数据库连接。
     返回 (-1, -1) 表示缺表或查询失败。
+
+    【2026-11-23 性能修复】原实现有两个问题，导致侧栏「数据健康检查」首屏明显卡顿：
+      1. 两次独立全表扫描：COUNT(*) 一次、COUNT(DISTINCT ts_code) 又一次，
+         几十万行时等于把 daily_data 读两遍；
+      2. 缓存只存在 st.session_state，而 Streamlit 每次 rerun 都可能重建 session，
+         缓存形同虚设 → 每次重绘都重新扫全表。
+    现在：
+      - 合并为单条 SQL 一次扫描（COUNT(*) 与 COUNT(DISTINCT) 同一聚合）；
+      - 增加进程级模块缓存（5 分钟 TTL），跨 rerun 生效，不再依赖 session_state。
     """
+    now = time.time()
+    if _DAILY_COUNT_CACHE.get("unavailable") and (now - _DAILY_COUNT_CACHE["ts"]) < 60.0:
+        return (-1, -1)
+    if _DAILY_COUNT_CACHE["rows"] >= 0 and (now - _DAILY_COUNT_CACHE["ts"]) < _DAILY_COUNT_TTL_SEC:
+        return (_DAILY_COUNT_CACHE["rows"], _DAILY_COUNT_CACHE["codes"])
     try:
         from data.db_core import get_read_conn
 
-        with get_read_conn(read_only=True) as con:
-            row = con.execute("SELECT COUNT(*) FROM daily_data").fetchone()
-            codes = con.execute("SELECT COUNT(DISTINCT ts_code) FROM daily_data").fetchone()
+        with get_read_conn(read_only=True, max_wait_sec=3.0) as con:
+            if con is None:
+                # 库被守护进程占用：写入「不可用」负缓存 60 秒，
+                # 避免每轮 rerun 都重复走一次连接退避（约 0.3s/次）。
+                _DAILY_COUNT_CACHE.update({"ts": now, "rows": -1, "codes": -1, "unavailable": True})
+                return (-1, -1)
+            row = con.execute(
+                "SELECT COUNT(*) AS n, COUNT(DISTINCT ts_code) AS c FROM daily_data"
+            ).fetchone()
         tr = int(row[0]) if row and row[0] is not None else 0
-        tc = int(codes[0]) if codes and codes[0] is not None else 0
+        tc = int(row[1]) if row and row[1] is not None else 0
+        _DAILY_COUNT_CACHE.update({"ts": now, "rows": tr, "codes": tc, "unavailable": False})
         return (tr, tc)
     except Exception:
         return (-1, -1)
+
+
+_DB_SNAPSHOT_CACHE: dict = {"ts": 0.0, "data": None}
 
 
 def _get_db_snapshot_cached(ttl_sec=300):
@@ -767,11 +795,18 @@ def _get_db_snapshot_cached(ttl_sec=300):
     {
       ok, db_size_bytes, total_rows, total_codes, quality_tag, quality_hint, error
     }
+
+    【2026-11-23 性能修复】缓存改为「session_state + 进程级」双保险。
+    原先只读 st.session_state，rerun 重建 session 时缓存丢失 → 每次重绘都重算快照。
     """
     now_ts = time.time()
     cache = st.session_state.get("sidebar_db_snapshot_cache")
     if cache and (now_ts - cache.get("ts", 0) < ttl_sec):
         return cache.get("data", {})
+    _proc = _DB_SNAPSHOT_CACHE.get("data")
+    if _proc is not None and (now_ts - _DB_SNAPSHOT_CACHE.get("ts", 0) < ttl_sec):
+        st.session_state["sidebar_db_snapshot_cache"] = {"ts": _DB_SNAPSHOT_CACHE["ts"], "data": _proc}
+        return _proc
 
     snapshot = {
         "ok": False,
@@ -818,6 +853,7 @@ def _get_db_snapshot_cached(ttl_sec=300):
         snapshot["error"] = str(e)
 
     st.session_state["sidebar_db_snapshot_cache"] = {"ts": now_ts, "data": snapshot}
+    _DB_SNAPSHOT_CACHE.update({"ts": now_ts, "data": snapshot})
     return snapshot
 
 
@@ -1014,9 +1050,13 @@ def render_data_foundation_expander():
                 st.caption(
                     "点下面「✅ 确认同步」才会真实调用 Tushare 接口并写入 dim_sw_sector / sw_sector_daily。"
                 )
+                # 【2026-11-23 修复】「当前值」列原本混入 int 与 str（如日期区间），
+                # st.dataframe → PyArrow 会按前几行推断为 int64，遇到字符串行即抛
+                # ArrowInvalid: "Could not convert '2026-04-15 → 2026-10-16' ... to int64"。
+                # 统一转 str 后该列类型一致，不再触发序列化失败与自动修复重试。
                 pv_rows = [
-                    {"项目": "申万 L1 行业数", "当前值": int(pv_counts.get("sw_l1_count", 0) or 0)},
-                    {"项目": "申万日线行数", "当前值": int(pv_counts.get("sw_sector_daily_rows", 0) or 0)},
+                    {"项目": "申万 L1 行业数", "当前值": f"{int(pv_counts.get('sw_l1_count', 0) or 0):,}"},
+                    {"项目": "申万日线行数", "当前值": f"{int(pv_counts.get('sw_sector_daily_rows', 0) or 0):,}"},
                     {
                         "项目": "申万日线区间",
                         "当前值": "%s → %s" % (
@@ -1024,7 +1064,7 @@ def render_data_foundation_expander():
                             str(pv_counts.get("sw_sector_daily_max_date", "") or "—"),
                         ),
                     },
-                    {"项目": "系统行业数", "当前值": int(pv_counts.get("system_industry_count", 0) or 0)},
+                    {"项目": "系统行业数", "当前值": f"{int(pv_counts.get('system_industry_count', 0) or 0):,}"},
                     {
                         "项目": "精确匹配率",
                         "当前值": "%.1f%%" % (float(pv_match.get("exact_hit_rate", 0.0) or 0.0) * 100),
@@ -1092,7 +1132,13 @@ def render_data_foundation_expander():
                 for row in top_bonus[:10]:
                     if not isinstance(row, dict):
                         continue
-                    top_bonus_zh.append({"行业": row.get("industry", ""), "趋势加分": row.get("trend_bonus", 0.0), "来源": row.get("source", "")})
+                    # 【2026-11-23】显式数值化：trend_bonus 若为 None/字符串，
+                    # 会让该列混入 object 类型触发 PyArrow 序列化失败。
+                    try:
+                        _tb = float(row.get("trend_bonus", 0.0) or 0.0)
+                    except (TypeError, ValueError):
+                        _tb = 0.0
+                    top_bonus_zh.append({"行业": str(row.get("industry", "") or ""), "趋势加分": _tb, "来源": str(row.get("source", "") or "")})
                 st.dataframe(top_bonus_zh, width="stretch", hide_index=True)
             suggestions = sw_diag.get("suggestions", []) or []
             if suggestions:
@@ -1106,8 +1152,17 @@ def render_data_foundation_expander():
                     if not cands:
                         continue
                     best = cands[0]
-                    rows.append({"系统行业": sys_ind, "建议申万行业": best.get("sw_industry", ""), "置信分": best.get("score", 0.0)})
-                    if float(best.get("score", 0.0) or 0.0) >= 0.55:
+                    # 【2026-11-23】同上：置信分显式转 float，避免 None/字符串污染列类型。
+                    try:
+                        _sc = float(best.get("score", 0.0) or 0.0)
+                    except (TypeError, ValueError):
+                        _sc = 0.0
+                    rows.append({
+                        "系统行业": str(sys_ind),
+                        "建议申万行业": str(best.get("sw_industry", "") or ""),
+                        "置信分": _sc,
+                    })
+                    if _sc >= 0.55:
                         auto_map[str(sys_ind)] = str(best.get("sw_industry", ""))
                 if rows:
                     st.dataframe(rows[:30], width="stretch", hide_index=True)

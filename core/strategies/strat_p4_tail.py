@@ -1252,13 +1252,27 @@ class P4Tail:
             #   且在涨幅 0-2% / 2-3.5% / 3.5-5% 三档里单调成立。
             #   即「尾盘收在最高价」不是强势确认，而是次日回落的概率来源。
             #   注意排除涨停区（>=7% 由 STRETCH 组与涨停龙头加成单独处理，避免双罚）。
+            # 【V37】命中「长上影豁免」的战法（P5-27 龙头首阴要求收盘回落 ≥2.4%、
+            #   P4-13 倍量过左峰要求放量突破）时，这一条属于误伤 —— 它们的形态前提
+            #   本来就是「收在相对高位」或「带长上影」。此时不罚，仅留诊断。
+            _relief_from_hits = set()
+            try:
+                from core.strategy_intent import relief_for_hits as _rfh
+
+                _relief_from_hits = set(_rfh(hits))
+            except Exception:
+                _relief_from_hits = set()
+            _has_shadow_relief = "upper_shadow" in _relief_from_hits
             if curr_min >= 870 and now_price > 0 and today_high > low_price > 0:
                 _cpr_chk = (now_price - low_price) / (today_high - low_price)
                 _cpr_flag = _safe_float(getattr(self._cfg, "tail_edge_close_pos_flag_high", 0.9), 0.9)
                 if _cpr_chk >= _cpr_flag and 3.0 <= pct_chg < 7.0:
-                    pen.add(PEN_GROUP_TRAP, 8.0)
-                    res["risk_tags"].append("⚠️[贴日高]尾盘拉至当日最高价(次日易回落)")
-                    res["detail"]["close_pos_trap"] = round(float(_cpr_chk), 3)
+                    if _has_shadow_relief:
+                        res["detail"]["close_pos_trap_waived"] = round(float(_cpr_chk), 3)
+                    else:
+                        pen.add(PEN_GROUP_TRAP, 8.0)
+                        res["risk_tags"].append("⚠️[贴日高]尾盘拉至当日最高价(次日易回落)")
+                        res["detail"]["close_pos_trap"] = round(float(_cpr_chk), 3)
 
             # 量能/流动性组
             if vr < 0.8:
@@ -1599,6 +1613,18 @@ class P4Tail:
                 _strat_hint = ("【长下影破位收回】盘中恐慌跌破20日支撑后尾盘收回，洗盘诱空特征。\n"
                                "止损=当日最低价；次日站稳支撑上方可持有，上影突破今收=验证有效。\n"
                                "若次日再破支撑且不收回，视为真破位，放弃。")
+            elif any("P4-13" in h for h in hits):
+                _strat_hint = ("【倍量过左峰】倍量吃掉前期高点阻力，右侧突破确认。\n"
+                               "止损=左峰价位下方1%（跌回峰下即突破失败）。\n"
+                               "次日站稳左峰上方可持有；若缩量滞涨或跌回左峰内，立即离场。")
+            elif any("P4-14" in h for h in hits):
+                _strat_hint = ("【老鸭头】金叉后回调不破MA20，鸭嘴重新张开。\n"
+                               "止损=MA20下方0.5%（鸭鼻孔破位=形态失效）。\n"
+                               "沿MA5持有，MA5下穿MA10即减仓，跌破MA20清仓。")
+            elif any("P4-15" in h for h in hits):
+                _strat_hint = ("【N字反转】涨-调-再起三段结构，回调段已结束确认。\n"
+                               "止损=回调底(C点)下方1%（跌破说明再起失败）。\n"
+                               "目标看前高(B点)，突破B点后可持有；跌破MA20放弃。")
             elif mainline_score >= 3.0:
                 if next_day_confidence >= 1.5:
                     _strat_hint = ("【主线龙头】次日高开概率大，优先操作。\n"

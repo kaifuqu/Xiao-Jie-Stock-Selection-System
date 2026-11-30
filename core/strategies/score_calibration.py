@@ -1155,6 +1155,10 @@ def compute_p1_multi_dim_smooth_score(
             "主升斜率": round(slope_score, 2),
             "动态PE": round(pe_score, 2),
             "高位熔断": round(melt_score, 2),
+            # 【V37】显式暴露熔断的「实际扣分」（负数）。下游池（P2–P5）在做战法级
+            # 惩罚豁免时需要知道这一项扣了多少，才能按需credit back。
+            # 原实现只写 melt_score（展示用的正向值），真实扣分无处可查。
+            "高位熔断扣分": round(melt_bubble_penalty, 2),
             "行业动态加分": round(float(ind_bonus), 2),
             "板块排名加分": rank_bonus,
             "板块趋势加分": round(float(sector_trend_bonus), 2),

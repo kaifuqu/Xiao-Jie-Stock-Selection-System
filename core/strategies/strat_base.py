@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 小杰AI选股系统 Pro V26.88 - 动态打分与策略基类（CSM 双核 + 黄金门禁路由）
 【V26.88 新增资金记忆体系】fund_memory_score 在 P1 路径由 score_calibration 按权重可选融合；本模块战法链仍不直接读该列。
@@ -43,7 +43,22 @@ def _safe_session_state_set(key, value) -> None:
 
 
 def _p1_min_circ_mv_yi_strat() -> float:
-    """与 pool_manager / scan_engine / get_p1_candidate_codes 的流通下限一致（亿元）。"""
+    """战法层实际生效的流通市值地板（亿元）。
+
+    【V38 P1 前端闸】历史语义是「与 P1 底仓下限一致」——但那是把 P1 的准入参数
+    直接当成了 P3/P4 的前置拦截（P1 不认的小票，战法根本没机会跑）。
+    现在改为经 core.p1_front_gate 取「P2–P5 战法地板」：
+      · apply_p1_min_circ_mv=true  → 沿用 P1 底仓地板（旧行为，行为零变化）
+      · apply_p1_min_circ_mv=false → 用 strategies.p1.p2345_front_gate.p2345_min_circ_mv_wan
+                                    （默认 0 = 不设地板，完全交给各战法自己的 circ_mv_min_wan）
+    策略模块不可用时回落旧口径，保证配置坏了不会放松风控。
+    """
+    try:
+        from core.p1_front_gate import p2345_min_circ_mv_yi
+
+        return float(p2345_min_circ_mv_yi())
+    except Exception:
+        pass
     try:
         from core.config_manager import get_p1_select_min_circ_mv_wan
 

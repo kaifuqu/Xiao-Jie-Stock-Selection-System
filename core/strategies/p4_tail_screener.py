@@ -14,7 +14,7 @@
 【V26.88 资金口径】主力/特大单/机构净买门槛 = max(流通市值(元)×比例, 市值阶梯地板)，禁止单一绝对金额一刀切。
 【V26.88 换手口径】100% 使用真实自由换手 turnover_rate_f；缺失时用 vol(手)×close/circ_mv(万) 反算，禁止 turnover_rate。
 
-对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 11 个客观战法（9 正选 + 2 观察档；满足任一即打标签）。
+对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 16 个客观战法（13 正选/买入档 + 2 观察档 + 1 买入档定制；满足任一即打标签）。
 【V35 战法编号重整 2026-11】原子战法重排为 P4-01~P4-08 连续编号，旧→新对照（供历史 signal_log 复盘）：
   旧01→P4-01 光头阳线抢筹   旧02→P4-02 筹码锁死创新高   旧04→P4-03 均线缩量低吸
   旧05→P4-04 强势洗盘承接   旧06→P4-05 动能突破共振     旧07→P4-06 底仓趋势延续
@@ -26,11 +26,26 @@
   不独占 p4_core_screener_pass 豁免，模拟盘 2-4 周达标后再考虑升档。
 已从代码层彻底删除的旧编号：03 机构尾盘潜伏（北向下线后恒假）/ 08·09·10·11（函数存在但
 从未进注册表的死实现，V26.88 清理时连同 cfg 字段与专属辅助函数一并删除）。
+【2026-11-23 买入档新增】P4-12 均线多头放量精选（用户定制）：
+  个股 MA5>MA10>MA20 多头排列 + 尾盘实时量比 2~6 + 0<PE<100 + 申万 L1 行业指数 MA5>MA10 多头。
+  行业日线取自 sw_sector_daily（行业名经 sw_industry_name_map 映射），进程内 15 分钟缓存；
+  行业数据缺失时判「不通过」（行业多头为本策略核心假设，不允许数据缺失放行）。
+【2026-11-27 买入档新增】P4-13 倍量过左峰 / P4-14 老鸭头 / P4-15 N字反转（用户定档，命中即可直接买入）：
+  三条均源自用户提供的第三方策略截图，按本系统「尾盘 14:30–15:00 + 真实换手 turnover_rate_f」
+  底座改造后直接进买入档（不进 obs 观察档），与既有战法的分工：
+  · P4-13 倍量过左峰：核心是「量能倍增 + 吃掉前高阻力」，**不要求主力净额**，
+    因此能捞到 P4-05（资金驱动型突破）漏掉的放量突破票；刻意不要求「创新高」，
+    因为左峰的意义正在于「前方有阻力被突破」，与 P4-05 的 20 日新高互为补充。
+  · P4-14 老鸭头：要求「金叉—回调不破 MA20—再上攻」的**历史序列**，
+    与 P4-03（单日回踩+极致缩量）、P4-04（盘中下影+主力净额）的判定维度正交。
+  · P4-15 N字反转：上涨段—回调段—再起段三段结构，在**尾盘**确认「回调已结束」，
+    比盘中判定可靠（这是它从 P5 挪进 P4 的合理性所在）。
 ================================================================================
 """
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -267,6 +282,61 @@ class P4TailScreenerConfig:
     s16_pct_low: float = -5.0             # 当日涨幅区间（恐慌洗盘日）
     s16_pct_high: float = 3.5
     s16_vr_min: float = 1.2               # 恐慌量越大越好（缩量跌破不算诱空）
+
+    # ---------- P4-12 均线多头放量精选（买入档，2026-11-23 用户定制直接进买入档） ----------
+    # 四重 AND：个股 MA5>MA10>MA20 多头排列 + 现价站上五线 + 尾盘量比≥2 + 0<PE<100
+    # + 所属申万 L1 行业指数 MA5>MA10 多头。行业数据缺失时判「不通过」（行业多头是本策略核心假设，
+    # 不能因数据缺失而放行）。量比封顶防游资异动；PE 下限>0 排除亏损股。
+    s17_pct_low: float = 1.0              # 当日涨幅下限（与 P4-08 对齐，滤平盘滞涨）
+    s17_pct_high: float = 4.5             # 当日涨幅上限（不追涨停）
+    s17_vol_ratio_min: float = 2.0        # 14:30 后实时量比下限
+    s17_vol_ratio_max: float = 6.0        # 量比上限（防游资/利空爆量）
+    s17_pe_min: float = 0.0               # PE 下限：>0 排除亏损股（负 PE）
+    s17_pe_max: float = 100.0             # PE 上限
+    s17_require_industry_bull: bool = True  # 行业均线多头硬条件（缺失=不通过）
+
+    # ---------- P4-13 倍量过左峰（买入档，2026-11-27 用户定档：命中即买入） ----------
+    # 经典「倍量过前高」：左侧有明确峰（不是新高而是在突破前高），当日量能 ≥ 前5日均量×倍数，
+    # 收盘价站上「左峰」高点，且突破距今天数 ≤ N（越新鲜越好）。
+    # 与 P4-05 动能突破共振的分工：P4-05 看「主力净额 + 绝对多头 + 20日新高」，
+    # 核心是资金；本策略核心是「**量能倍增** + 前高突破」，不强制要求主力净额，
+    # 因此能捞到 P4-05 漏掉的「放量突破但主力数据缺失/未达标」的票。
+    s18_vol_mult: float = 1.9             # 当日量 ≥ 前5日均量 × 倍数（倍量）
+    s18_left_peak_days: int = 60          # 左峰回溯窗口（找 60 日内的前高）
+    s18_break_days_max: int = 5           # 左峰距今 ≤ N 日（突破要新鲜，避免过期前高）
+    s18_peak_prominence: float = 1.02     # 左峰需高于其前后 5 日均价 × 此值（确保是真峰不是噪声）
+    s18_pct_low: float = 1.5              # 当日涨幅下限（突破日应有实体）
+    s18_pct_high: float = 7.5             # 当日涨幅上限（不追涨停）
+    s18_vr_min: float = 1.5               # 尾盘实时量比下限
+    s18_close_above_peak: float = 1.002   # 收盘须站上左峰 × 此值（有效突破，留缓冲）
+    s18_bias_ma20_max: float = 18.0       # 离 ma20 乖离上限（防追到天上）
+
+    # ---------- P4-14 老鸭头（买入档，2026-11-27 用户定档：命中即买入） ----------
+    # 经典老鸭头：MA5 上穿 MA10 → 回调不破（鸭鼻孔）→ MA5/MA10 再次上攻且 MA20 向上（鸭嘴张开）。
+    # 与 P4-03 均线缩量低吸的分工：P4-03 是「回踩 ma20/ma5 + 极致缩量」的一日行为，
+    # 本策略要求「**发生过金叉—回调—再金叉的多段结构**」，是形态历史序列，不是单日缩量。
+    # 与 P4-04 强势洗盘承接的分工：P4-04 看盘中下影收回 + 主力净额，不要求均线结构。
+    s19_pullback_max_days: int = 20       # 从金叉到回调低点的最长天数窗口
+    s19_nostril_tolerance: float = 0.985  # 回调低点 ≥ ma20 × 此值（鸭鼻孔不破 ma20）
+    s19_ma20_slope_min: float = 0.0       # ma20 斜率下限（百分比，>0 表示鸭颈向上）
+    s19_pct_low: float = 0.5              # 当日涨幅下限（鸭嘴张开要有力）
+    s19_pct_high: float = 6.5
+    s19_vr_min: float = 1.0               # 量比下限（缩量张嘴不追）
+    s19_winner_min: float = 70.0          # 获利盘地板（防高位接盘）
+    s19_ma5_above_ma10_mult: float = 1.002  # ma5 须高于 ma10 此比例（杜绝近似粘合）
+
+    # ---------- P4-15 N 字反转（买入档，2026-11-27 用户定档：命中即买入） ----------
+    # N 字：上涨段 → 回调段 → 再起段。判定在尾盘做，用「回调段已结束 + 再起段已确立」确认。
+    # 用户明确要求放进 P4 且命中即买，因此不设观察档，但用 ma60 向上 + MACD≥0 保证大方向。
+    s20_rise_min_pct: float = 8.0         # 第一段上涨幅度下限（有足够涨幅才有回调空间）
+    s20_pullback_max_pct: float = 12.0    # 回调幅度上限（回调太深说明趋势已坏）
+    s20_pullback_min_pct: float = 2.0     # 回调幅度下限（回调太浅不算 N 字）
+    s20_rebreak_lookback: int = 30        # N 字结构的回溯窗口
+    s20_pct_low: float = 1.0              # 当日涨幅下限（再起段要求红盘）
+    s20_pct_high: float = 6.5
+    s20_vr_min: float = 1.2               # 量比（截图口径：量比≥1.2）
+    s20_ma60_slope_min: float = 0.0       # ma60 向上（百分比斜率下限，截图口径：MA60 向上）
+    s20_require_macd_pos: bool = True     # MACD 柱 ≥ 0（截图口径：MACD≥0）
 
     def __post_init__(self):
         """【V26.88+ 9-30 第9项落地】P4 放量阈值从 constants 统一读取。
@@ -1428,6 +1498,555 @@ def _strategy_low_shadow_reclaim(
     )
 
 
+# ---------------------------------------------------------------------------
+# P4-12 行业均线多头：申万 L1 行业指数 MA5 > MA10
+# 行业 K 线是日频数据，盘中不变 → 进程内按行业名缓存，避免每票每轮重复查库。
+# ---------------------------------------------------------------------------
+_IND_MA_BULL_CACHE: Dict[str, Tuple[float, Optional[bool], str]] = {}
+_IND_MA_BULL_TTL_SEC = 900.0   # 15 分钟；日频数据足够，跨交易日由 TTL 自然失效
+
+
+def _industry_ma_bull(industry: str) -> Tuple[Optional[bool], str]:
+    """返回 (是否多头, 说明)。True/False/None(=数据缺失)。
+
+    口径：申万 L1 行业指数收盘价 MA5 > MA10。
+    行业名先按 sw_industry_name_map 映射，再直接按申万名查。
+    """
+    name = str(industry or "").strip()
+    if not name or name == "未知":
+        return None, "行业缺失"
+    now = time.monotonic()
+    hit = _IND_MA_BULL_CACHE.get(name)
+    if hit is not None and (now - hit[0]) < _IND_MA_BULL_TTL_SEC:
+        return hit[1], hit[2]
+    res: Optional[bool] = None
+    msg = "行业K线不足"
+    # 【2026-11-23】连接不可用（守护进程占库/UI 进程读不到）属于临时状态，
+    # 不应缓存 15 分钟，否则一旦错过一次读取就会长时间判「不通过」。
+    transient = False
+    try:
+        import pandas as _pd
+        from data.db_core._sw_industry import (
+            get_saved_sw_industry_name_mapping,
+            get_sw_sector_daily,
+        )
+
+        # 1) 先用已保存映射（用户在诊断面板点「保存高置信映射」写入）
+        lookup = get_saved_sw_industry_name_mapping().get(name, name)
+        df_ind = get_sw_sector_daily(sector_name=lookup, limit=30)
+
+        # 2) 精确名未命中 → 尝试模糊兜底：
+        #    系统行业名偶尔带后缀（如「电子元件」「计算机设备」），而申万 L1 是「电子」「计算机」。
+        #    按「申万名是系统名子串」或「系统名是申万名子串」双向匹配，取最长命中。
+        if (df_ind is None or df_ind.empty) and lookup == name:
+            try:
+                from data.db_core import get_read_conn_singleton
+                _con = get_read_conn_singleton(max_wait_sec=2.0)
+                if _con is None:
+                    transient = True
+                else:
+                    _names = [
+                        str(r[0]) for r in _con.execute(
+                            "SELECT DISTINCT sector_name FROM sw_sector_daily"
+                        ).fetchall() if r and r[0]
+                    ]
+                    cands = [
+                        n for n in _names
+                        if n and (n in name or name in n)
+                    ]
+                    if cands:
+                        cands.sort(key=len, reverse=True)
+                        df_ind = get_sw_sector_daily(sector_name=cands[0], limit=30)
+                        if df_ind is not None and not df_ind.empty:
+                            lookup = cands[0]
+            except Exception:
+                transient = True
+
+        if df_ind is not None and not df_ind.empty and "close" in df_ind.columns:
+            close = _pd.to_numeric(df_ind["close"], errors="coerce")
+            close = close.replace([np.inf, -np.inf], np.nan).dropna()
+            if len(close) >= 10:
+                ma5 = float(close.tail(5).mean())
+                ma10 = float(close.tail(10).mean())
+                res = bool(ma5 > ma10)
+                msg = f"{lookup} MA5={ma5:.2f} MA10={ma10:.2f}"
+            else:
+                msg = f"{lookup} K线仅{len(close)}条"
+        elif not transient:
+            msg = f"{lookup} 无行业日线"
+        else:
+            msg = f"{lookup} 行业数据暂不可读(库被占用)"
+    except Exception as ex:
+        msg = f"行业查询异常:{ex}"
+        transient = True
+    # 临时性失败只缓存 30 秒，让下一轮扫描有机会重新读取真实数据
+    ttl = 30.0 if transient else _IND_MA_BULL_TTL_SEC
+    _IND_MA_BULL_CACHE[name] = (now - _IND_MA_BULL_TTL_SEC + ttl, res, msg)
+    return res, msg
+
+
+def _strategy_ma_bull_volume_select(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    cfg: P4TailScreenerConfig,
+    close_live: float,
+    pct: float,
+) -> Tuple[bool, str]:
+    """P4-12 均线多头放量精选（买入档）。
+
+    四重 AND：
+      1. 个股多头排列 ma5 > ma10 > ma20，且现价站上 ma5；
+      2. 尾盘实时量比 ∈ [s17_vol_ratio_min, s17_vol_ratio_max]；
+      3. 市盈率 ∈ (s17_pe_min, s17_pe_max]，负 PE（亏损）直接排除；
+      4. 所属申万 L1 行业指数 MA5 > MA10（行业数据缺失按不通过处理）。
+      另加当日涨幅区间 [s17_pct_low, s17_pct_high]，滤平盘滞涨与涨停追高。
+    """
+    if df is None or len(df) < 21:
+        return False, "历史K线不足"
+
+    # 1) 个股均线多头排列 + 现价站上五线
+    ma5 = _safe_float(y.get("ma5"), 0.0)
+    ma10 = _safe_float(y.get("ma10"), 0.0)
+    ma20 = _safe_float(y.get("ma20"), 0.0)
+    if ma5 <= 0 or ma10 <= 0 or ma20 <= 0:
+        return False, "均线缺失"
+    if not (ma5 > ma10 > ma20):
+        return False, f"非多头排列(ma5={ma5:.2f} ma10={ma10:.2f} ma20={ma20:.2f})"
+    if close_live <= ma5:
+        return False, f"现价{close_live:.2f}未站上ma5({ma5:.2f})"
+
+    # 2) 当日涨幅区间
+    if not (cfg.s17_pct_low <= pct <= cfg.s17_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在{cfg.s17_pct_low}~{cfg.s17_pct_high}%"
+
+    # 3) 尾盘实时量比（优先 rt 实时值）
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < cfg.s17_vol_ratio_min:
+        return False, f"量比({vr:.2f})<{cfg.s17_vol_ratio_min}"
+    if vr > cfg.s17_vol_ratio_max:
+        return False, f"量比({vr:.2f})>{cfg.s17_vol_ratio_max}(异动爆量)"
+
+    # 4) 市盈率区间：0 < pe <= 100（负 PE 亏损股排除）
+    pe = _field_rt_or_y(rt, y, "pe_ttm")
+    if pe <= cfg.s17_pe_min:
+        return False, f"PE({pe:.1f})非正(亏损或缺失)"
+    if pe > cfg.s17_pe_max:
+        return False, f"PE({pe:.1f})>{cfg.s17_pe_max}"
+
+    # 5) 行业均线多头（申万 L1 MA5>MA10）
+    if cfg.s17_require_industry_bull:
+        ind = str(rt.get("industry", "") or y.get("industry", ""))
+        bull, ind_msg = _industry_ma_bull(ind)
+        if bull is None:
+            return False, f"行业均线不可用[{ind_msg}]"
+        if not bull:
+            return False, f"行业非多头[{ind_msg}]"
+    else:
+        ind_msg = "跳过"
+
+    return True, (
+        f"OK(多头ma5>{ma10:.2f}>ma20={ma20:.2f} vr={vr:.2f} pe={pe:.1f} 行业[{ind_msg}])"
+    )
+
+
+# ===========================================================================
+# P4-13 倍量过左峰（买入档）
+# ---------------------------------------------------------------------------
+# 与 P4-05 动能突破共振的分工（防重复计数）：
+#   P4-05 = 绝对多头 + 20日新高 + 主力净额达标 + 量能≥5日均量45%（**资金驱动**为主）
+#   P4-13 = 倍量（≥前5日均量1.9倍）+ 突破「左峰」+ 突破新鲜度≤5日，不要求主力净额
+# 刻意不要求「创新高」：左峰意味着**前面有阻力被吃掉**，这正是与 P4-05「新高」的分界线。
+# ===========================================================================
+def _left_peak_and_age(
+    df: pd.DataFrame,
+    y: pd.Series,
+    lookback: int,
+    close_live: float,
+) -> Tuple[float, int, int]:
+    """在 lookback 日内找「左峰」高点，返回 (峰值, 峰距今天数, 突破新鲜度)。
+
+    「左峰」= 本轮上攻之前的那座山：窗口内最高点，且峰值之后必须先回下来过
+    （有回调段），否则就是单调新高的直线拉升，不构成「过左峰」形态。
+
+    返回值第 3 项 = 距今最近一次「收盘价仍低于左峰」的天数：
+    该值越小说明突破越新鲜（截图口径「突破新高<5天」）。
+    返回 (0.0, -1, -1) 表示没有合格左峰。
+    """
+    if df is None or "high" not in df.columns or "close" not in df.columns:
+        return 0.0, -1, -1
+    hi = pd.to_numeric(df["high"], errors="coerce")
+    cl = pd.to_numeric(df["close"], errors="coerce")
+    # 剔除末行（末行为当日实时/最新行），左侧构型只用已完成交易日
+    if len(hi) >= 2:
+        hi, cl = hi.iloc[:-1], cl.iloc[:-1]
+    hi = hi.reset_index(drop=True)
+    cl = cl.reset_index(drop=True)
+    if len(hi) < 15:
+        return 0.0, -1, -1
+
+    n = len(hi)
+    start = max(0, n - int(lookback))
+    window = hi.iloc[start:n]
+    if window.empty:
+        return 0.0, -1, -1
+
+    peak_pos = int(window.idxmax())
+    peak = float(hi.iloc[peak_pos])
+    if not np.isfinite(peak) or peak <= 0:
+        return 0.0, -1, -1
+
+    # 峰值必须在窗口里偏左：留出回调段与再上攻的空间（至少 3 根 K 线之后）
+    if peak_pos > n - 4:
+        return 0.0, -1, -1
+
+    # 必须有回调段：峰后最低点要明显低于峰值，否则是单调新高不是「峰」
+    after_low = float(pd.to_numeric(df["low"], errors="coerce").iloc[:-1].reset_index(drop=True).iloc[peak_pos + 1:n].min())
+    if not np.isfinite(after_low) or after_low <= 0:
+        return 0.0, -1, -1
+    if after_low > peak * 0.97:
+        return 0.0, -1, -1
+
+    # 突破新鲜度：最近一次收盘仍在左峰之下的天数
+    below = cl.iloc[peak_pos + 1:n] < peak
+    if not below.any():
+        # 峰后从未收在峰下 → 形态上不成立（不可能，回调段已要求 low 大跌）
+        return 0.0, -1, -1
+    last_below_idx = int(np.where(below.values)[0][-1]) + peak_pos + 1
+    breakout_age = n - 1 - last_below_idx
+
+    peak_age = n - 1 - peak_pos
+    return peak, peak_age, breakout_age
+
+
+def _ma_slope_pct(df: pd.DataFrame, col: str, bars: int = 3) -> float:
+    """均线斜率（百分比）：近 bars 根的相对变化 %。
+
+    【为什么不直接相减】原实现用 `ma.iloc[-1] - ma.iloc[-3]` 做绝对差，
+    对 3 元与 300 元的票尺度完全不同 —— 低价股 0.01 元也算「向上」，
+    高价股 0.5 元可能仍算「走平」，阈值无法通用于全市场。
+    改为百分比后与 P5（ma20_slope_5 口径）一致，阈值语义稳定。
+    数据不足时返回 0.0（交由调用方按「斜率不足」处理）。
+    """
+    if df is None or col not in df.columns:
+        return 0.0
+    s = pd.to_numeric(df[col], errors="coerce").dropna()
+    if len(s) < bars:
+        return 0.0
+    cur = float(s.iloc[-1])
+    prev = float(s.iloc[-bars])
+    if prev <= 0 or not np.isfinite(cur) or not np.isfinite(prev):
+        return 0.0
+    return (cur / prev - 1.0) * 100.0
+
+
+def _strategy_double_volume_left_peak(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    close_live: float,
+    pct: float,
+    cfg: P4TailScreenerConfig,
+) -> Tuple[bool, str]:
+    """P4-13 倍量过左峰（买入档）。
+
+    五重 AND：
+      1. 当日量 ≥ 前 5 日均量 × s18_vol_mult（倍量）；
+      2. 存在「左峰」（真峰，非单调新高），且距今 ≤ s18_break_days_max；
+      3. 收盘价站上左峰 × s18_close_above_peak（有效突破）；
+      4. 涨幅 ∈ [s18_pct_low, s18_pct_high]，实时量比 ≥ s18_vr_min；
+      5. 乖离护栏：离 ma20 ≤ s18_bias_ma20_max（防追到天上）。
+    """
+    if df is None or len(df) < 25:
+        return False, "历史K线不足25根"
+
+    # 1) 倍量：当日量 vs 前 5 日均量（不含当日）
+    vol_hand = _today_vol_hand(rt, y)
+    if np.isnan(vol_hand) or vol_hand <= 0:
+        return False, "成交量缺失"
+    if "vol" not in df.columns:
+        return False, "vol列缺失"
+    vol_hist = pd.to_numeric(df["vol"], errors="coerce")
+    if len(vol_hist) >= 2:
+        vol_hist = vol_hist.iloc[:-1]
+    vma5_prev = float(vol_hist.tail(5).mean()) if len(vol_hist) >= 5 else 0.0
+    if vma5_prev <= 0:
+        return False, "前5日均量缺失"
+    vol_mult = vol_hand / vma5_prev
+    if vol_mult < cfg.s18_vol_mult:
+        return False, f"非倍量(量/前5日均量={vol_mult:.2f}<{cfg.s18_vol_mult})"
+
+    # 2) 左峰识别（峰值 + 突破新鲜度）
+    peak, peak_age, breakout_age = _left_peak_and_age(df, y, cfg.s18_left_peak_days, close_live)
+    if peak <= 0:
+        return False, "未识别到左峰(无回调段或单调新高)"
+    if breakout_age > cfg.s18_break_days_max:
+        return False, f"突破不新鲜(距上次收于峰下{breakout_age}日>{cfg.s18_break_days_max}日)"
+
+    # 3) 有效突破左峰
+    if close_live < peak * cfg.s18_close_above_peak:
+        return False, f"未有效过左峰(收{close_live:.2f}<峰{peak:.2f}×{cfg.s18_close_above_peak})"
+
+    # 4) 涨幅与量比
+    if not (cfg.s18_pct_low <= pct <= cfg.s18_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在{cfg.s18_pct_low}~{cfg.s18_pct_high}%"
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < cfg.s18_vr_min:
+        return False, f"量比({vr:.2f})<{cfg.s18_vr_min}"
+
+    # 5) 乖离护栏
+    ma20 = _safe_float(y.get("ma20"), 0.0)
+    if ma20 > 0:
+        bias = (close_live - ma20) / ma20 * 100.0
+        if bias > cfg.s18_bias_ma20_max:
+            return False, f"乖离过大(bias={bias:.1f}%>{cfg.s18_bias_ma20_max}%)"
+
+    return True, (
+        f"OK(倍量{vol_mult:.2f}x 过左峰{peak:.2f}(峰距今{peak_age}日/突破{breakout_age}日) "
+        f"收{close_live:.2f} vr={vr:.2f})"
+    )
+
+
+# ===========================================================================
+# P4-14 老鸭头（买入档）
+# ---------------------------------------------------------------------------
+# 形态三段：鸭颈（MA5 上穿 MA10）→ 鸭鼻孔（回调不破 MA20）→ 鸭嘴张开（MA5 再度上攻）。
+# 与 P4-03 均线缩量低吸的分工：P4-03 是「单日回踩 + 极致缩量」，无历史结构要求；
+# 本策略要求「金叉—回调—再起」的历史序列，命中集合天然不同（实测见验证脚本）。
+# 与 P4-04 强势洗盘承接的分工：P4-04 看盘中下影 + 主力净额，不要求均线结构。
+# ===========================================================================
+def _strategy_old_duck_head(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    close_live: float,
+    pct: float,
+    cfg: P4TailScreenerConfig,
+) -> Tuple[bool, str]:
+    """P4-14 老鸭头（买入档）。
+
+    判定顺序（任何一步失败即返回原因，便于复盘）：
+      1. 当前多头：ma5 > ma10（× s19_ma5_above_ma10_mult）且 ma20 向上；
+      2. 鸭颈：过去 s19_pullback_max_days 日内出现过 ma5 上穿 ma10；
+      3. 鸭鼻孔：金叉之后的回调低点 ≥ ma20 × s19_nostril_tolerance（不破 ma20）；
+      4. 鸭嘴张开：现价 > ma5 > ma10，且当日涨幅落地在区间内、量比达标；
+      5. 获利盘地板 s19_winner_min。
+    """
+    if df is None or len(df) < 30:
+        return False, "历史K线不足30根"
+
+    ma5 = _safe_float(y.get("ma5"), 0.0)
+    ma10 = _safe_float(y.get("ma10"), 0.0)
+    ma20 = _safe_float(y.get("ma20"), 0.0)
+    if ma5 <= 0 or ma10 <= 0 or ma20 <= 0:
+        return False, "均线缺失"
+
+    # 1) 当前多头 + ma20 向上（鸭颈要朝上）
+    if ma5 < ma10 * cfg.s19_ma5_above_ma10_mult:
+        return False, f"鸭子未张嘴(ma5={ma5:.2f} 未高于 ma10={ma10:.2f})"
+    slope20_pct = _ma_slope_pct(df, "ma20", 3)
+    if slope20_pct <= cfg.s19_ma20_slope_min:
+        return False, f"ma20未向上(slope={slope20_pct:.3f}%≤{cfg.s19_ma20_slope_min}%)"
+
+    # 2) 鸭颈：过去 N 日内出现过 ma5 上穿 ma10
+    if "ma5" not in df.columns or "ma10" not in df.columns:
+        return False, "ma5/ma10 列缺失"
+    s5 = pd.to_numeric(df["ma5"], errors="coerce")
+    s10 = pd.to_numeric(df["ma10"], errors="coerce")
+    if len(s5) >= 2:
+        s5 = s5.iloc[:-1]
+        s10 = s10.iloc[:-1]
+    if len(s5) < cfg.s19_pullback_max_days + 2:
+        return False, "均线历史不足"
+    crossed = (s5 > s10) & (s5.shift(1) <= s10.shift(1))
+    win_start = max(0, len(s5) - cfg.s19_pullback_max_days)
+    cross_positions = [i for i in range(win_start, len(s5)) if bool(crossed.iloc[i])]
+    if not cross_positions:
+        return False, f"近{cfg.s19_pullback_max_days}日无ma5上穿ma10(无鸭颈)"
+    last_cross = cross_positions[-1]
+    # 金叉后须有足够时间形成回调（至少隔 2 日，否则还是刚金叉不是老鸭头）
+    if len(s5) - 1 - last_cross < 2:
+        return False, "金叉过近，尚未形成回调段"
+
+    # 3) 鸭鼻孔：金叉后的回调低点不破 ma20
+    low_series = pd.to_numeric(df["low"], errors="coerce") if "low" in df.columns else None
+    if low_series is None:
+        return False, "low 列缺失"
+    post_cross_low = float(low_series.iloc[last_cross:len(low_series) - 1].min())
+    if not np.isfinite(post_cross_low) or post_cross_low <= 0:
+        return False, "回调低点无效"
+    if post_cross_low < ma20 * cfg.s19_nostril_tolerance:
+        return False, f"鸭鼻孔破了ma20(低{post_cross_low:.2f}<ma20{ma20:.2f}×{cfg.s19_nostril_tolerance})"
+
+    # 4) 鸭嘴张开：现价站上 ma5，涨幅/量比达标
+    if close_live <= ma5:
+        return False, f"现价{close_live:.2f}未站上ma5({ma5:.2f})"
+    if not (cfg.s19_pct_low <= pct <= cfg.s19_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在{cfg.s19_pct_low}~{cfg.s19_pct_high}%"
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < cfg.s19_vr_min:
+        return False, f"量比({vr:.2f})<{cfg.s19_vr_min}"
+
+    # 5) 获利盘地板
+    wr = _field_rt_or_y(rt, y, "winner_rate")
+    if 0 < wr < cfg.s19_winner_min:
+        return False, f"winner_rate({wr:.1f})<{cfg.s19_winner_min}"
+
+    return True, (
+        f"OK(老鸭头 金叉距今{len(s5) - 1 - last_cross}日 "
+        f"鼻孔低{post_cross_low:.2f}≥ma20{ma20:.2f} ma5={ma5:.2f}>ma10={ma10:.2f} vr={vr:.2f})"
+    )
+
+
+# ===========================================================================
+# P4-15 N 字反转（买入档）
+# ---------------------------------------------------------------------------
+# 用户明确要求入 P4 且命中即买（不设观察档）。
+# 三段结构：上涨段（涨幅≥s20_rise_min_pct）→ 回调段（幅度在 [min,max]）→ 再起段（当日红盘放量）。
+# 判定放在尾盘做，比盘中判「回调是否结束」可靠得多 —— 这正是用户把它从 P5 挪到 P4 的合理性。
+# 大方向护栏：ma60 向上（截图口径）+ MACD 柱 ≥ 0。
+# ===========================================================================
+def _strategy_n_shape_reversal(
+    df: pd.DataFrame,
+    rt: Dict[str, Any],
+    y: pd.Series,
+    close_live: float,
+    pct: float,
+    cfg: P4TailScreenerConfig,
+) -> Tuple[bool, str]:
+    """P4-15 N 字反转（买入档）。
+
+    用回溯窗口内的「低—高—低」三点识别 N 字：
+      A = 窗口内最低点（起涨点）
+      B = A 之后的最高点（第一段顶）
+      C = B 之后的最低点（回调底）
+    条件：B/A-1 ≥ 涨幅下限；回调 (B-C)/B 在区间内；C 之后现价重新上攻（站上 C 上方一定幅度）。
+    """
+    if df is None or len(df) < 40:
+        return False, "历史K线不足40根"
+
+    look = int(cfg.s20_rebreak_lookback)
+    hi_s = pd.to_numeric(df["high"], errors="coerce")
+    lo_s = pd.to_numeric(df["low"], errors="coerce")
+    cl_s = pd.to_numeric(df["close"], errors="coerce")
+    # 剔除末行（当日实时行），只用已完成的历史交易日构型
+    if len(cl_s) >= 2:
+        hi_s, lo_s, cl_s = hi_s.iloc[:-1], lo_s.iloc[:-1], cl_s.iloc[:-1]
+    if len(cl_s) < look:
+        return False, f"历史不足{look}根"
+
+    win_lo = lo_s.tail(look).reset_index(drop=True)
+    win_hi = hi_s.tail(look).reset_index(drop=True)
+    if win_lo.empty or win_hi.empty:
+        return False, "窗口数据为空"
+
+    # A：起涨点（窗口最低）
+    a_pos = int(win_lo.idxmin())
+    a_low = float(win_lo.iloc[a_pos])
+    if a_low <= 0:
+        return False, "起涨点无效"
+
+    # B：A 之后的最高点
+    after_hi = win_hi.iloc[a_pos + 1:] if a_pos + 1 < len(win_hi) else pd.Series(dtype=float)
+    if after_hi.empty:
+        return False, "N字第一段缺失"
+    b_rel = int(after_hi.idxmax())
+    b_high = float(win_hi.iloc[b_rel])
+    if b_high <= 0:
+        return False, "第一段顶部无效"
+
+    # C：B 之后的最低点（回调底）
+    after_lo = win_lo.iloc[b_rel + 1:] if b_rel + 1 < len(win_lo) else pd.Series(dtype=float)
+    if after_lo.empty:
+        return False, "N字回调段缺失"
+    c_low = float(after_lo.min())
+
+    # 1) 第一段涨幅
+    rise_pct = (b_high / a_low - 1.0) * 100.0
+    if rise_pct < cfg.s20_rise_min_pct:
+        return False, f"第一段涨幅不足({rise_pct:.1f}%<{cfg.s20_rise_min_pct}%)"
+
+    # 2) 回调幅度
+    pull_pct = (b_high - c_low) / b_high * 100.0
+    if pull_pct < cfg.s20_pullback_min_pct:
+        return False, f"回调过浅({pull_pct:.1f}%<{cfg.s20_pullback_min_pct}%,不算N字)"
+    if pull_pct > cfg.s20_pullback_max_pct:
+        return False, f"回调过深({pull_pct:.1f}%>{cfg.s20_pullback_max_pct}%,趋势已坏)"
+
+    # 3) 再起段：现价须已从 C 反弹并站上前一日收盘
+    if close_live <= c_low:
+        return False, f"未再起(现价{close_live:.2f}≤回调底{c_low:.2f})"
+    prev_close = _safe_float(df.iloc[-2].get("close"), 0.0)
+    if prev_close > 0 and close_live <= prev_close:
+        return False, f"再起段未确立(现价{close_live:.2f}≤昨收{prev_close:.2f})"
+
+    # 4) 当日红盘 + 量比
+    if not (cfg.s20_pct_low <= pct <= cfg.s20_pct_high):
+        return False, f"涨幅({pct:.2f}%)不在{cfg.s20_pct_low}~{cfg.s20_pct_high}%"
+    vr = _field_rt_or_y(rt, y, "vol_ratio")
+    if vr < cfg.s20_vr_min:
+        return False, f"量比({vr:.2f})<{cfg.s20_vr_min}"
+
+    # 5) 大方向护栏：ma60 向上 + MACD 柱 ≥ 0
+    slope60_pct = _ma_slope_pct(df, "ma60", 3)
+    if slope60_pct <= cfg.s20_ma60_slope_min:
+        return False, f"ma60未向上(slope={slope60_pct:.3f}%≤{cfg.s20_ma60_slope_min}%)"
+    if cfg.s20_require_macd_pos and _macd_hist_row(y) < 0:
+        return False, f"MACD柱为负({_macd_hist_row(y):.4f})"
+
+    return True, (
+        f"OK(N字 涨{rise_pct:.1f}%→回调{pull_pct:.1f}%→再起 "
+        f"A{a_low:.2f}/B{b_high:.2f}/C{c_low:.2f} vr={vr:.2f})"
+    )
+
+
+def _strategy_close_high_volume(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-16 ★尾盘放量收高（2026-11-30 全球实践新增 · 模拟盘验证档）。
+
+    全球机构尾盘建仓标准形态（MOC/收盘价买入逻辑）的 A 股映射：涨幅温和（1.5~5%）、
+    收盘收在日高 97.5% 以上、放量确认、日线动能正 —— 本质是「今天的资金愿意拿到收盘」。
+    """
+    try:
+        if not (1.5 <= pct <= 5.0):
+            return False, f"涨幅 {pct:.2f}% 不在 1.5~5%"
+        high_d = _safe_float(rt.get("high"), close_live)
+        if high_d > 0 and close_live < high_d * 0.975:
+            return False, f"收盘低于日高 {((1.0 - close_live / high_d) * 100):.1f}%（未收在高位）"
+        vr = _field_rt_or_y(rt, y, "vol_ratio")
+        if vr < 1.2:
+            return False, f"量比 {vr:.2f} < 1.2（尾盘需放量确认）"
+        if _macd_hist_row(y) <= 0:
+            return False, "MACD柱 ≤ 0"
+        return True, f"尾盘放量收高: 涨{pct:.1f}% 量比{vr:.1f} 距日高{((1.0 - close_live / max(high_d, 1e-9)) * 100):.1f}%"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg) -> Tuple[bool, str]:
+    """P4-17 ★缩量回踩十日线（2026-11-30 全球实践新增 · 模拟盘验证档）。
+
+    全球通用的「上升趋势首次回踩 10 日线」低吸（Oneil/Minervini 口径）尾盘确权版：
+    MA10>MA20 趋势成立、当日回踩触及 MA10、收盘站回、缩量（量比 ≤1）。
+    """
+    try:
+        ma10 = _field_rt_or_y(rt, y, "ma10")
+        ma20 = _field_rt_or_y(rt, y, "ma20")
+        if ma10 <= 0 or ma20 <= 0 or not (ma10 > ma20):
+            return False, "MA10 未高于 MA20（趋势不成立）"
+        if not (-1.5 <= pct <= 2.0):
+            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2%（回踩日形态）"
+        if low_d > ma10 * 1.01:
+            return False, "最低价未触及 MA10（未回踩）"
+        if close_live < ma10 * 0.995:
+            return False, "收盘跌破 MA10（企稳失败）"
+        vr = _field_rt_or_y(rt, y, "vol_ratio")
+        if vr > 1.0:
+            return False, f"量比 {vr:.2f} > 1.0（回踩需缩量）"
+        return True, f"缩量回踩MA10企稳: 量比{vr:.2f} 收盘{close_live:.2f}≥MA10 {ma10:.2f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
 def evaluate_p4_tail_screener(
     df: pd.DataFrame,
     rt: Dict[str, Any],
@@ -1472,6 +2091,21 @@ def evaluate_p4_tail_screener(
         # 【日记移植 2026-11｜2026-11-19 用户定档：买入档】长下影破位收回
         # （源：《最新笔记2.0》低位恐慌洗盘/迈瑞医疗案例，直接参与进池与模拟盘检验）
         ("P4-11·★长下影破位收回", lambda: _strategy_low_shadow_reclaim(df, rt, y, cfg, close_live, pct, low_d)),
+        # 【2026-11-23 用户定制｜直接进买入档】均线多头放量精选
+        # 四重 AND：个股多头排列 + 尾盘量比≥2 + 0<PE<100 + 申万L1行业指数 MA5>MA10 多头
+        ("P4-12·★均线多头放量精选", lambda: _strategy_ma_bull_volume_select(df, rt, y, cfg, close_live, pct)),
+        # 【2026-11-27 用户定档：买入档，命中即可直接买入】
+        # 三条均来自用户提供的策略截图（AI 盯盘指挥台），经本系统数据底座改造：
+        #   P4-13 倍量过左峰   ← 截图「倍量过左峰」（量比≥1、突破新高<5天、倍量过前高）
+        #   P4-14 老鸭头       ← 截图「老鸭头」（MA5>MA10>MA20、鸭子张嘴、得分≥25）
+        #   P4-15 N 字反转     ← 截图「N字反转」（上涨-回调-再起、MACD≥0、MA60向上、量比≥1.2）
+        # 分工说明见各函数头部注释，均已针对 P4-03/04/05 做过去重论证。
+        ("P4-13·★倍量过左峰", lambda: _strategy_double_volume_left_peak(df, rt, y, close_live, pct, cfg)),
+        ("P4-14·★老鸭头", lambda: _strategy_old_duck_head(df, rt, y, close_live, pct, cfg)),
+        ("P4-15·★N字反转", lambda: _strategy_n_shape_reversal(df, rt, y, close_live, pct, cfg)),
+        # 【2026-11-30 全球实践新增 · 模拟盘验证档】MOC 收高 / 缩量贴线企稳（不独占正选门禁豁免）
+        ("P4-16·★尾盘放量收高", lambda: _strategy_close_high_volume(df, rt, y, close_live, pct, cfg)),
+        ("P4-17·★缩量回踩十日线", lambda: _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg)),
     ]
 
     # 【V36 观察档新增】来自 D:\量化 档案的两条改造确认战法：

@@ -104,8 +104,24 @@ def _evaluate_personality(df_target, rt, pool_key, vr_rank=None):
 
 
 # ==================== 2. 核心探测器 ====================
-def _calc_safety_factor(df, rt, regime, industry, sorted_sectors, limit_times, is_empty_board):
-    """综合安全因子：连板梯队、乖离、短期涨幅、筹码距离。"""
+def _calc_safety_factor(df, rt, regime, industry, sorted_sectors, limit_times, is_empty_board,
+                        relief=None):
+    """综合安全因子：连板梯队、乖离、短期涨幅、筹码距离。
+
+    【V37】relief 参数：本票命中的战法所提供的「全局惩罚减免标记」集合
+    （见 core/strategy_intent.py）。某些战法的设计前提就是「离开均线一段距离」
+    （倍量过左峰 bias≤18%、N 字再起段、龙回头回调），
+    对它们施加高位乖离惩罚属于误伤 —— 不是风控，是把战法自己的前提当成了缺点。
+    取值为 None / 空集时行为与改造前完全一致。
+    """
+    relief = relief or ()
+    try:
+        from core.strategy_intent import R_HIGH_BIAS, R_CROWDING
+    except Exception:
+        R_HIGH_BIAS = R_CROWDING = ""
+    _relief_high_bias = bool(R_HIGH_BIAS) and (R_HIGH_BIAS in relief)
+    _relief_crowding = bool(R_CROWDING) and (R_CROWDING in relief)
+
     if df is None or len(df) < 6:
         return 1.0, []
     try:
@@ -140,17 +156,27 @@ def _calc_safety_factor(df, rt, regime, industry, sorted_sectors, limit_times, i
             and is_core_sector
             and (not is_empty_board)
         )
-        if (not exempt_high_bias) and bias20 > 15.0:
+        # 【V37】战法自带高位前提时，不套用「高位乖离」折价（见函数 docstring）
+        if (not exempt_high_bias) and bias20 > 15.0 and not _relief_high_bias:
             safety *= 0.60
             tags.append("⚠️[高位乖离]")
+        elif (not exempt_high_bias) and bias20 > 15.0 and _relief_high_bias:
+            tags.append("⚪[高位乖离·战法豁免]")
 
         if pct_5d > 20.0 and not (2 <= limit_times <= 4 and is_core_sector and not is_empty_board):
-            safety *= 0.80
-            tags.append("🔥[短期超买]")
+            # 【V37】短期超买同样属于战法前提（龙回头要求 20 日涨≥28%）
+            if _relief_high_bias:
+                tags.append("⚪[短期超买·战法豁免]")
+            else:
+                safety *= 0.80
+                tags.append("🔥[短期超买]")
 
         if cost_50th > 0 and now_price > cost_50th * 1.3 and not (2 <= limit_times <= 4 and is_core_sector and not is_empty_board):
-            safety *= 0.85
-            tags.append("☁️[脱离筹码]")
+            if _relief_crowding or _relief_high_bias:
+                tags.append("⚪[脱离筹码·战法豁免]")
+            else:
+                safety *= 0.85
+                tags.append("☁️[脱离筹码]")
 
         if regime in ["趋势市", "主升浪", "趋势主升"]:
             safety = min(1.0, safety * 1.15)
@@ -229,10 +255,15 @@ def _calc_defense_line(df, rt, size_emoji):
         return "--"
 
 
-def _calc_crowding_penalty(pool_key, pct, vol_ratio, turnover_f, upper_shadow_pct, circ_mv_yi=0.0):
+def _calc_crowding_penalty(pool_key, pct, vol_ratio, turnover_f, upper_shadow_pct, circ_mv_yi=0.0,
+                           relief=None):
     """
     拥挤度惩罚（收益导向）：不做硬剔除，仅做分档降权。
     流通市值 circ_mv_yi≥500 亿（超级中军）：大幅抬高量比/换手/集中度过热阈值。
+
+    【V37】relief：命中战法提供的减免标记。量比/换手/涨幅过热对「趋势型」战法是减分项，
+    但对「倍量过左峰」「龙回头」「首板」这类**以放量为前提**的战法，过热正是它们要抓的东西。
+    命中 R_CROWDING 时不降权（但仍计算 crowd_score 供 tier 分层与展示使用）。
     """
     pk = str(pool_key or "").lower()
     p = float(_safe_float(pct, 0.0))
@@ -241,6 +272,12 @@ def _calc_crowding_penalty(pool_key, pct, vol_ratio, turnover_f, upper_shadow_pc
     us = float(_safe_float(upper_shadow_pct, 0.0))
     circ_yi = float(_safe_float(circ_mv_yi, 0.0))
     megacap_relief = circ_yi >= 500.0
+    try:
+        from core.strategy_intent import R_CROWDING
+
+        _crowd_relief = R_CROWDING in (relief or ())
+    except Exception:
+        _crowd_relief = False
 
     if pk in ("p2", "p3"):
         vr_hot, trf_hot, pct_hot = 2.8, 18.0, 6.0
@@ -296,6 +333,10 @@ def _calc_crowding_penalty(pool_key, pct, vol_ratio, turnover_f, upper_shadow_pc
     if megacap_relief and mult < 1.0:
         mult = 1.0
         label = f"{label}豁免"
+    # 【V37】战法自带「放量/过热」前提时不降权（crowd_score 仍保留供分层与展示）
+    if _crowd_relief and mult < 1.0:
+        mult = 1.0
+        label = f"{label}·战法豁免"
     return score, mult, label
 
 
