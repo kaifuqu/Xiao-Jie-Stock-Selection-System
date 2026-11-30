@@ -89,16 +89,19 @@ if "%SKIP_VERIFY%"=="1" (
     echo [WARN] evening chain will heal the pipeline markers tonight. Do not use this daily.
     goto :VERIFY_OK
 )
-echo [CHECK] verify_system.py - once before watchdog loop ...
+echo [CHECK] verify_system.py - once before starting ...
 "%PY_EXE%" "%~dp0verify_system.py"
 set "VERIFY_EC=%errorlevel%"
 if "%VERIFY_EC%"=="0" goto :VERIFY_OK
-if "%VERIFY_EC%"=="3" if "%UNATTENDED%"=="1" goto :VERIFY_DATALAG_HEAL
+REM [MANUAL MODE] verify exit=3 = ONLY data-lag class FAILs. A manual start is
+REM explicit go-live intent, so allow it (the 19:45/19:55/20:05 evening chain
+REM re-syncs data and clears those markers). Hard fails (1/4) still block.
+if "%VERIFY_EC%"=="3" goto :VERIFY_DATALAG_HEAL
 goto :VERIFY_FAIL
 
 :VERIFY_DATALAG_HEAL
 echo [AUTO-HEAL] verify exit=3: ONLY data-lag class FAILs (freshness / pipeline markers / valuation).
-echo [AUTO-HEAL] Unattended watchdog start allowed; evening chain 19:45/19:55/20:05 heals markers tonight.
+echo [AUTO-HEAL] Manual start allowed; evening chain 19:45/19:55/20:05 heals the markers tonight.
 echo [AUTO-HEAL] Hard fails remain blocking - this exception never covers exit=1/4.
 
 :VERIFY_OK
@@ -126,44 +129,42 @@ echo [STOP] Press Ctrl+C to stop this window.
 echo.
 
 :LOOP
-echo [START] auto_sniper_daemon.py
+REM NOTE: never put a bare ">" in an echo line - cmd treats it as a redirect and
+REM truncates the target file (on 2026-11-27 this line wiped auto_sniper_daemon.py
+REM down to 22 bytes). Use "to" or a caret-escaped text instead.
+echo [START] supervisor launches auto_sniper_daemon.py
+echo [MODE] Unexpected exit = auto-restart. Ctrl+C = manual stop, NO restart.
+echo.
 
-REM Sentinel is written by auto_sniper_daemon.py itself (PID of the real daemon child,
-REM not the watchdog's short-lived py.exe /c child). Watchdog only refreshes the check
-REM each iteration; do NOT acquire from the bat here.
-
-"%PY_EXE%" -u "%~dp0auto_sniper_daemon.py"
-set "DAEMON_EC=%errorlevel%"
-
-REM [P0 fix 2026-11-13] exit code 2 = another daemon instance already holds the lock.
-REM Previously main() just returned 0 in that case, so this watchdog loop treated it as
-REM "daemon finished, restart in 30s" and kept spawning a python that dies instantly.
-REM With autostart + a manually started daemon coexisting that is an endless spin.
-REM Now: someone else owns the lock -> this window has nothing to do -> exit quietly.
-if "%DAEMON_EC%"=="2" goto :ALREADY_RUNNING
-
-REM [2026-11-15] User pressed Ctrl+C -> daemon wrote the user-stop flag -> the
-REM watchdog loop must NOT restart. Exit instead (user asked: no auto-restart).
-if exist "%USER_STOP_FLAG%" (
-    echo.
-    echo [STOP] User Ctrl+C stop flag detected - watchdog loop exits, no restart.
-    echo [STOP] To go live again: double-click start_daemon_24x7.bat.
-    exit /b 0
-)
-
-REM After daemon exits, daemon sentinel should be gone too (release_my_sentinel is called
-REM from auto_sniper_daemon.py on normal shutdown). If it lingers (daemon killed forcefully),
-REM cleanup stale is deferred to next check_peer_active() on next bat launch.
+REM [MANUAL MODE 2026-11-27] Restart policy now lives in tools/manual_supervisor.py:
+REM   * daemon exits because of a crash / kill / daily planned restart -> restart it
+REM   * Ctrl+C (daemon or supervisor receives it) -> write user_manual_stop.json -> stop
+REM   * exit code 2 = another instance owns the DB lock -> stop, no restart loop
+REM   * too many rapid failures -> give up instead of spinning forever
+"%PY_EXE%" -u "%~dp0tools\manual_supervisor.py"
+set "SUPERVISOR_EC=%errorlevel%"
 
 echo.
-echo 守护进程已退出（exit=%DAEMON_EC%）。为避免数据库维护/压缩期间被立即重拉起，看门狗将等待 30 秒后再自动重启...
-timeout /t 30 /nobreak
-goto LOOP
+if "%SUPERVISOR_EC%"=="0" (
+    echo [STOP] Manual stop ^(Ctrl+C^) or clean finish. Not restarting.
+    echo [STOP] Double-click this file again when you want it running.
+) else if "%SUPERVISOR_EC%"=="2" (
+    echo [SKIP] Another daemon instance already owns the database lock.
+) else if "%SUPERVISOR_EC%"=="3" (
+    echo [ABORT] Supervisor gave up after repeated rapid failures.
+    echo [ABORT] Check data\runtime\sniper.log, fix the cause, then start again.
+) else (
+    echo Supervisor exited with code %SUPERVISOR_EC%.
+)
+echo Log: data\runtime\sniper.log   ^|   Supervisor log: data\runtime\supervisor.log
+echo.
+pause
+exit /b %SUPERVISOR_EC%
 
 :ALREADY_RUNNING
 echo.
-echo [SKIP] 已有 auto_sniper_daemon 实例在运行（退出码 2），本看门狗窗口退出，不再重启。
-echo [SKIP] 这是正常情况：例如登录自启任务与手动启动的窗口同时存在。
+echo [SKIP] Another auto_sniper_daemon instance is already running (exit code 2).
+echo [SKIP] Only one instance may hold the database lock. This window exits.
 exit /b 0
 
 :UI_ACTIVE

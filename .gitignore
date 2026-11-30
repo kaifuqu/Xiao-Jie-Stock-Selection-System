@@ -8,6 +8,8 @@ _pyenv/
 __pycache__/
 *.pyc
 config.yaml
+# [2026-11-30] config.yaml 的备份副本同样含明文凭据（token/webhook），一律不入库
+config.yaml.bak*
 .env
 .env.*
 # [2026-11-03] 推送去重账本：运行时状态，含逐票推送历史，不进版本库
