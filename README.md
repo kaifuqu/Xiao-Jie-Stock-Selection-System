@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · Xiao-Jie Stock Selection System
 
-> **版本：V32.0** ｜ Python 3.11（项目内置 `_pyenv/venv`）｜ 运行平台：Windows 10/11 ｜ 存储：DuckDB 单文件
+> **版本：V33.0** ｜ Python 3.11（项目内置 `_pyenv/venv`）｜ 运行平台：Windows 10/11 ｜ 存储：DuckDB 单文件
 
 一套面向 A 股的个人量化选股系统：**盘前竞价 → 盘中扫描 → 盘尾/盘后复盘**的全天候流水线，配合企微推送、模拟盘实验与 24x7 守护进程。全系统围绕一个 DuckDB 单文件库运转，代码与运行状态分离，运行时产物不入版本库。
 
