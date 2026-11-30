@@ -165,6 +165,12 @@ def insert_position(con: Any, pos: Dict[str, Any]) -> None:
         "net_cost", "stop_loss_price", "take_profit_price", "last_price", "price_ts",
         "unrealized_pnl", "unrealized_pnl_pct", "entry_signal_json", "sizing_scheme",
         "max_price_since_buy", "min_price_since_buy", "rule_version",
+        # 【2026-11-27 出场阶梯 v3】分批状态与风控归因键
+        "exit_mode", "stop_width_pct", "atr_abs", "atr_pct", "raw_width_pct", "stop_capped",
+        "leg1_price", "leg2_price", "leg1_shares", "leg2_shares", "breakeven_price",
+        "leg1_done", "leg2_done", "peak_price_since_buy",
+        "sector", "regime_primary", "regime_sentiment", "risk_amount",
+        "position_key",
         "created_at", "updated_at",
     ]
     ts = datetime.now()
@@ -208,9 +214,18 @@ def update_position_quote(
         f"UPDATE {TABLE_POSITION} SET last_price = ?, price_ts = ?, unrealized_pnl = ?, "
         f"unrealized_pnl_pct = ?, updated_at = ?, "
         f"max_price_since_buy = GREATEST(COALESCE(max_price_since_buy, ?), ?), "
-        f"min_price_since_buy = LEAST(COALESCE(min_price_since_buy, ?), ?) "
+        f"min_price_since_buy = LEAST(COALESCE(min_price_since_buy, ?), ?), "
+        # 【2026-11-27】移动止盈的高点口径单独一列：max_price_since_buy 允许含当日 high
+        # （MFE 统计用），而 peak 必须是「已确认的最高价」，否则日内一次性冲高会
+        # 立刻把移动止盈拉到不现实的位置，回测与实盘就对不上。
+        f"peak_price_since_buy = GREATEST(COALESCE(peak_price_since_buy, ?), ?) "
         f"WHERE account_id = ? AND code = ?",
-        [float(last_price), str(price_ts), pnl, pnl_pct, datetime.now(), hi, hi, lo, lo, ACCOUNT_ID, str(code)],
+        [
+            float(last_price), str(price_ts), pnl, pnl_pct, datetime.now(),
+            hi, hi, lo, lo,
+            max(hi, float(last_price)), max(hi, float(last_price)),
+            ACCOUNT_ID, str(code),
+        ],
     )
 
 
@@ -219,6 +234,69 @@ def delete_position(con: Any, code: str) -> None:
         f"DELETE FROM {TABLE_POSITION} WHERE account_id = ? AND code = ?",
         [ACCOUNT_ID, str(code)],
     )
+
+
+def apply_partial_exit(
+    con: Any,
+    code: str,
+    *,
+    sold_shares: int,
+    remaining_shares: int,
+    cost_released: float,
+    new_stop_px: Optional[float] = None,
+    mark_leg1_done: bool = False,
+    mark_leg2_done: bool = False,
+    last_price: Optional[float] = None,
+    price_ts: Optional[str] = None,
+    peak_price: Optional[float] = None,
+) -> None:
+    """分批卖出后更新持仓状态。
+
+    【成本释放口径（关键）】
+    cost_released = 原 net_cost × (卖出股数 / 卖出前股数) —— 按股数比例释放成本。
+    剩余 net_cost 随之减少。这样「每一腿的 pnl 之和 == 整笔交易的净盈亏」恒成立，
+    对账与归因才能用同一套数字；若保留原始 net_cost 不动，
+    最后一腿会把已经卖掉的成本再减一次，凭空多出利润。
+    """
+    if int(remaining_shares) <= 0:
+        delete_position(con, code)
+        return
+    sets: List[str] = ["shares = ?", "net_cost = net_cost - ?"]
+    params: List[Any] = [int(remaining_shares), float(cost_released)]
+    if new_stop_px is not None and float(new_stop_px) > 0:
+        sets.append("stop_loss_price = ?")
+        params.append(float(new_stop_px))
+    if mark_leg1_done:
+        sets.append("leg1_done = TRUE")
+    if mark_leg2_done:
+        sets.append("leg2_done = TRUE")
+    if last_price is not None and float(last_price) > 0:
+        sets.append("last_price = ?")
+        params.append(float(last_price))
+    if price_ts:
+        sets.append("price_ts = ?")
+        params.append(str(price_ts))
+    if peak_price is not None and float(peak_price) > 0:
+        sets.append("peak_price_since_buy = GREATEST(COALESCE(peak_price_since_buy, ?), ?)")
+        params.extend([float(peak_price), float(peak_price)])
+    sets.append("updated_at = ?")
+    params.append(datetime.now())
+    params.extend([ACCOUNT_ID, str(code)])
+    con.execute(
+        f"UPDATE {TABLE_POSITION} SET {', '.join(sets)} WHERE account_id = ? AND code = ?",
+        params,
+    )
+    # 剩余仓位的浮动盈亏按「剩余成本」重算（不能用原始成本，否则浮亏被放大）
+    pos = load_position(con, code) or {}
+    px = float(last_price) if last_price else float(pos.get("last_price") or 0.0)
+    rest_cost = float(pos.get("net_cost") or 0.0)
+    if px > 0 and rest_cost > 0:
+        pnl = px * int(remaining_shares) - rest_cost
+        con.execute(
+            f"UPDATE {TABLE_POSITION} SET unrealized_pnl = ?, unrealized_pnl_pct = ? "
+            f"WHERE account_id = ? AND code = ?",
+            [pnl, pnl / rest_cost, ACCOUNT_ID, str(code)],
+        )
 
 
 # ==================== 订单流水 ====================
@@ -232,6 +310,10 @@ def insert_order(con: Any, order: Dict[str, Any]) -> None:
         "total_fee", "cash_delta", "buy_price_raw", "pnl", "pnl_pct", "holding_days",
         "exit_reason", "skip_reason", "note", "sizing_scheme", "mfe_pct", "mae_pct",
         "both_touched", "rule_version",
+        # 【2026-11-27 出场阶梯 v3】
+        "exit_leg", "exit_mode", "r_multiple", "peak_price", "mfe_capture_ratio",
+        "sector", "regime_primary", "regime_sentiment",
+        "position_key",
         "created_at",
     ]
     data = dict(order)
@@ -268,6 +350,29 @@ def find_order_by_code(
         f"AND trade_date = ? AND side = ? ORDER BY order_ts DESC LIMIT 1",
         [ACCOUNT_ID, str(code), str(trade_date), str(side).upper()],
     )
+
+
+def last_sell_dates(con: Any) -> Dict[str, str]:
+    """每只票最近一次 SELL 成交的交易日（yyyymmdd）。供「卖出冷却」闸使用。
+
+    【P1 2026-11-30】卖出冷却（rebuy cooldown）只需要回答一个问题：
+    「这只票最近一次卖出在哪天」。建仓前遍历返回的 map，对比当前交易日
+    的交易日序号即可完成判定；不需要逐只查库（DuckDB 单写者，循环内查询代价实打实）。
+    分批腿的 SELL 只要还在持仓存续期内，该票仍被 ALREADY_HELD 拦住，冷却不会误伤。
+    """
+    rows = _rows(
+        con,
+        f"SELECT code, MAX(trade_date) AS d FROM {TABLE_ORDER} "
+        f"WHERE account_id = ? AND side = 'SELL' GROUP BY code",
+        [ACCOUNT_ID],
+    )
+    out: Dict[str, str] = {}
+    for r in rows:
+        code = str(r.get("code") or "")
+        d = str(r.get("d") or "")
+        if code and d:
+            out[code] = d
+    return out
 
 
 _PENDING_COLS = [
@@ -362,6 +467,52 @@ def load_closed_positions(con: Any) -> List[Dict[str, Any]]:
     return load_sell_trades(con, limit=100000)
 
 
+def load_recent_closed_trades(con: Any, *, limit: int = 60) -> List[Dict[str, Any]]:
+    """最近 N 笔 **已平仓交易**（按交易键聚合，不含中途分批腿）。
+
+    【为什么不能直接看 SELL 流水】
+    ATR 阶梯下「+0.8R 卖 1/3」也是一条 SELL，但那个仓位还没结束 ——
+    用它判断「连亏 3 笔就停仓」会把止盈的第一腿误判成亏损交易，
+    直接把熔断器打成常开。这里按 (code, buy_date) 聚合到仓位级别，
+    只有「该仓位已无剩余股数」才计入一笔完整交易。
+    """
+    rows = _rows(
+        con,
+        f"SELECT code, trade_date, order_ts, name, pool, strategy_ids, strategy_names, "
+        f"buy_price_raw, exec_price, gross_amount, cash_delta, pnl, pnl_pct, exit_reason, "
+        f"exit_leg, trade_date AS sell_date "
+        f"FROM {TABLE_ORDER} WHERE account_id = ? AND side = 'SELL' AND pnl IS NOT NULL "
+        f"ORDER BY order_ts DESC LIMIT ?",
+        [ACCOUNT_ID, int(max(limit, 1)) * 6],
+    )
+    # 该仓位是否还有剩余股数 → 用持仓表反查。
+    # 同一代码不可能同时存在两个持仓（买入链有 ALREADY_HELD 拦截），
+    # 所以「代码在持仓中」即唯一未结束仓位；用它建仓时间做分界：
+    # order_ts 晚于该建仓时间的 SELL 都属于这一笔未结束的仓位（分批腿），要排除。
+    held_cutoff: Dict[str, str] = {}
+    for p in load_positions(con):
+        code = str(p.get("code") or "")
+        if not code:
+            continue
+        bd = str(p.get("buy_date") or "")
+        bt = str(p.get("buy_time") or "00:00:00")
+        try:
+            cutoff = datetime.strptime(bd + bt, "%Y%m%d%H:%M:%S").strftime("%Y-%m-%d %H:%M:%S")
+        except (ValueError, TypeError):
+            continue
+        held_cutoff[code] = cutoff
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        code = str(r.get("code") or "")
+        cutoff = held_cutoff.get(code)
+        if cutoff and str(r.get("order_ts") or "") >= cutoff:
+            continue  # 仓位仍在，这只是其中一腿
+        out.append(r)
+        if len(out) >= int(limit):
+            break
+    return out
+
+
 # ==================== 仓位口径校准（P0-5）====================
 LEGACY_SCHEME_PREFIX = "legacy_"
 
@@ -439,6 +590,8 @@ def insert_or_update_equity(con: Any, row: Dict[str, Any]) -> None:
         "account_id", "trade_date", "cash", "market_value", "total_asset",
         "daily_pnl", "daily_pnl_pct", "cum_pnl", "cum_return", "drawdown_pct",
         "position_count", "trade_count", "total_fee", "rule_version", "cohort_start",
+        # 【2026-11-27】资金利用率 / 组合热度 / 出场口径
+        "cash_pct", "risk_heat_pct", "exit_mode",
         "created_at",
     ]
     data = dict(row)
@@ -474,10 +627,11 @@ def latest_equity(con: Any) -> Optional[Dict[str, Any]]:
 # 保证重放/重跑不会重复入账。
 
 # 已知的历史注资（retro 补录，来源：11-17→11-18 NAV 差 2,962,004 − 961,979 = 2,000,025）
-KNOWN_CAPITAL_EVENTS = (
-    ("20261118", "INJECT", 2000025.0,
-     "retro: NAV delta 11-17(961,979) -> 11-18(2,962,004)，原始 100 万本金之外的外部注资"),
-)
+# 【2026-11-27 实验重置】上一轮实验（11-04~11-27）的数据已整体清空并归档，
+# 那条 11-18 的 200 万注资记录已失去对应的净值序列；若继续在每次结算时补录，
+# 新实验的 cum_pnl 会被无端扣掉 2,000,025（累计收益页显示巨额假亏损）。
+# 因此本条 retro 记录退役：新一轮实验以 300 万本金为起点，无任何历史 flow。
+KNOWN_CAPITAL_EVENTS: tuple = ()
 
 
 def insert_capital_event(
@@ -633,16 +787,19 @@ __all__ = [
     "count_positions",
     "load_account",
     "load_closed_positions",
+    "load_recent_closed_trades",
     "load_equity_series",
     "load_orders",
     "load_position",
     "load_positions",
     "load_sell_trades",
+    "last_sell_dates",
     "latest_equity",
     "now_bj",
     "order_exists",
     "read_query",
     "today_yyyymmdd",
     "update_account",
+    "apply_partial_exit",
     "write_transaction",
 ]

@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 小杰AI选股系统 Pro V26.88 - 扫描服务层：把 UI 中的「战区扫描逻辑」抽离出来。
 
@@ -39,7 +39,10 @@ def _empty_scan_result_shape(target_pools: List[str]) -> Dict[str, Any]:
     out["p1_prescreen"] = {
         "pass_line": 50.0,
         "smooth_blocked": 0,
+        "smooth_bypassed": 0,
         "mv_skipped_rollbacks": 0,
+        "front_gate_mode": "off",
+        "p2345_mv_floor_yi": 0.0,
         "gate_reasons": {},
     }
     out["observation"] = {k: [] for k in pools}

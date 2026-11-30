@@ -108,6 +108,11 @@ def _cfg(enabled=True, **kw):
 
     c = PaperTradingConfig()
     c.enabled = enabled
+    # 【P1 2026-11-30】本套件的用例共用同一个隔离库、且大量复用同一批代码号
+    # （600501~600603 在 T5~T9 之间反复买卖）。卖出冷却会让「卖出后回买」的
+    # 用例被 REBUY_COOLDOWN 拦下，改变每个用例的前提。所以套件默认关闭冷却，
+    # 冷却本身由 T17 单独验证（那才是它该被断言的地方）。
+    c.rebuy_cooldown_days = 0
     for k, v in kw.items():
         setattr(c, k, v)
     return c
@@ -895,6 +900,83 @@ def main():
         _reset_account()
         _clear_pending()
 
+    # ------------------------------------------------ T17 卖出冷却（P1 2026-11-30）
+    def t17():
+        """同一只票卖出后 1 个交易日内禁止重开仓（含卖出当日）。"""
+        from core.paper_trading.engine import on_tick as _on_tick
+
+        # 本用例只验证冷却；熔断/其它闸门显式关闭，避免前置用例的止损笔数
+        # 把「连亏 3 笔 → 熔断」打开、让跳过原因变成 CIRCUIT_BREAKER。
+        _cb_off = dict(rebuy_cooldown_days=1, circuit_breaker_enabled=False)
+        cool = _cfg(enabled=True, **_cb_off)
+        _reset_account()
+
+        # 买入 → 把建仓日改到昨日（绕开 T+1）→ 今日止损卖出
+        out = on_signals("p3", [_sig("P3-02·冷却测试", "600901", 10.00)], cfg=cool)
+        assert int(out["bought"]) == 1, out
+
+        def _age(con):
+            row = store.load_position(con, "600901")
+            store.delete_position(con, "600901")
+            row["buy_date"] = _yesterday()
+            store.insert_position(con, row)
+            return True
+
+        _w(_age)
+        sold = _on_tick(
+            quotes={"600901": {"price": 9.50, "pre_close": 10.00, "volume": 1e6}},
+            today=_today(), cfg=cool,
+        )
+        assert int(sold.get("sold") or 0) == 1, sold
+
+        # 同日再发信号 → REBUY_COOLDOWN 拦截，不写 BUY
+        out2 = on_signals("p3", [_sig("P3-02·冷却测试", "600901", 9.60)], cfg=cool)
+        assert int(out2["bought"]) == 0, f"冷却期内不应回买: {out2}"
+        sk = _r(lambda con: store.load_orders(con, side="SKIP"))
+        rs = [str(s["skip_reason"]) for s in sk if str(s["code"]) == "600901"]
+        assert any(r.startswith("REBUY_COOLDOWN") for r in rs), rs
+        assert _r(lambda con: store.load_position(con, "600901")) is None
+
+        # 冷却关闭（=0）→ 同日可回买（证明拦截来自冷却而非其它闸门）
+        off = _cfg(enabled=True, rebuy_cooldown_days=0, circuit_breaker_enabled=False)
+        out3 = on_signals("p3", [_sig("P3-02·冷却测试", "600901", 9.60)], cfg=off)
+        assert int(out3["bought"]) == 1, f"冷却关闭时应可回买: {out3}"
+        _reset_account()
+
+    # ------------------------------------------------ T18 版本戳继承（P0 2026-11-30）
+    def t18():
+        """SELL 流水必须继承「仓位进场版本戳」，不得写当前配置版本。"""
+        from core.paper_trading.engine import on_tick as _on_tick
+
+        ver_cfg = _cfg(enabled=True, rule_version="vCURRENT", circuit_breaker_enabled=False)
+        _reset_account()
+        out = on_signals("p3", [_sig("P3-02·版本戳测试", "600902", 10.00)], cfg=ver_cfg)
+        assert int(out["bought"]) == 1, out
+        p = _r(lambda con: store.load_position(con, "600902"))
+        assert str(p["rule_version"]) == "vCURRENT", p
+
+        # 模拟 11-19 口径建的旧仓：建仓日改昨日 + 进场版本戳改旧版
+        def _age_old(con):
+            row = store.load_position(con, "600902")
+            store.delete_position(con, "600902")
+            row["buy_date"] = _yesterday()
+            row["rule_version"] = "vOLD"
+            store.insert_position(con, row)
+            return True
+
+        _w(_age_old)
+        sold = _on_tick(
+            quotes={"600902": {"price": 9.50, "pre_close": 10.00, "volume": 1e6}},
+            today=_today(), cfg=ver_cfg,
+        )
+        assert int(sold.get("sold") or 0) == 1, sold
+        sells = _r(lambda con: store.load_sell_trades(con, limit=10))
+        mine = [s for s in sells if str(s["code"]) == "600902"]
+        assert mine and str(mine[0]["rule_version"]) == "vOLD", (
+            f"SELL 应继承进场版本 vOLD，实际 {[m['rule_version'] for m in mine]}"
+        )
+        _reset_account()
+
     for name, fn in [
         ("T1 建表+账户初始化幂等", t1),
         ("T2 买入整手/费用/现金扣减", t2),
@@ -918,6 +1000,8 @@ def main():
         ("T14 UI 快照字段完整", t14),
         ("T15 P2 竞价池当日买入", t15),
         ("T16 P5 排队→次日竞价价结算", t16),
+        ("T17 卖出冷却当日禁回买", t17),
+        ("T18 SELL 继承进场版本戳", t18),
     ]:
         _run(name, fn)
 

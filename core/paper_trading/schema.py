@@ -94,6 +94,32 @@ CREATE TABLE IF NOT EXISTS {TABLE_POSITION} (
     -- 【2026-11-19 审计补丁A】规则版本戳：每次改规则 +1，归因按版本出表、不跨版本合并。
     -- 历史行（NULL）= 版本化之前的混账期，报表需单独标注不可与版本行合并。
     rule_version VARCHAR,
+    -- ==================== 【2026-11-27 出场阶梯 v3 · 可执行】====================
+    -- 为什么要落这些列：分批出场的状态必须持久化，否则每拍重启/每帧无法知道
+    -- 「第一腿卖过没有、止损是否已移到成本」，会把同一腿卖两次 —— 那是真实的资金错误。
+    exit_mode VARCHAR,              -- legacy | atr（建仓时的口径，归因不跨口径合并）
+    stop_width_pct DOUBLE,          -- 止损宽度 W（0.024 = 2.4%），R 倍数换算的分母
+    atr_abs DOUBLE,                 -- 买入日之前的 ATR14 绝对价（移动止盈用）
+    atr_pct DOUBLE,                 -- ATR14 相对入场价的比例
+    raw_width_pct DOUBLE,           -- 未封顶前的宽度（诊断：结构位是否有约束）
+    stop_capped BOOLEAN,            -- 宽度撞上上限（封顶止损 ≠ 结构止损）
+    leg1_price DOUBLE,              -- +0.8R 触发价
+    leg2_price DOUBLE,              -- +1.5R 触发价
+    leg1_shares INTEGER,            -- 第一腿应卖股数
+    leg2_shares INTEGER,            -- 第二腿应卖股数
+    breakeven_price DOUBLE,         -- 含费成本（leg1 成交后的止损目标）
+    leg1_done BOOLEAN,              -- 第一腿已成交
+    leg2_done BOOLEAN,              -- 第二腿已成交
+    peak_price_since_buy DOUBLE,    -- 买入后最高价（移动止盈的高点口径）
+    -- 组合风控归因：建仓当时的行业与市场环境（事后二维归因的分组键）
+    sector VARCHAR,
+    regime_primary VARCHAR,
+    regime_sentiment VARCHAR,
+    -- 单笔在险金额（股数 × 宽度 × 价格）：组合热度合计不能超预算
+    risk_amount DOUBLE,
+    -- 【2026-11-27】Trade 级唯一键（代码|买入日）；SELL 各腿继承此键，
+    -- 归因按它把分批腿聚回"一笔交易"（否则 1 笔 = 3 个样本，胜率全错）。
+    position_key VARCHAR,
     created_at TIMESTAMP,
     updated_at TIMESTAMP,
     PRIMARY KEY (account_id, code)
@@ -140,6 +166,24 @@ CREATE TABLE IF NOT EXISTS {TABLE_ORDER} (
     both_touched BOOLEAN,
     -- 【2026-11-19 审计补丁A】规则版本戳：每次改规则 +1，归因按版本出表、不跨版本合并。
     rule_version VARCHAR,
+    -- ==================== 【2026-11-27 出场阶梯 v3】====================
+    -- exit_leg：这笔成交属于哪条腿（STOP / LEG1 / LEG2 / TRAIL / BREAKEVEN / TIME / ...）。
+    -- 归因必须按腿分桶：否则「+0.8R 卖 1/3」和「-1R 止损清仓」混在一个 TAKE_PROFIT/STOP_LOSS
+    -- 标签里，永远看不出分批到底有没有用。
+    exit_leg VARCHAR,
+    exit_mode VARCHAR,              -- legacy | atr
+    r_multiple DOUBLE,              -- 收益折算成 R 倍数（跨波动可比的唯一口径）
+    peak_price DOUBLE,              -- 离场时记录的买入后最高价（算 MFE 捕获率）
+    mfe_capture_ratio DOUBLE,       -- 已实现收益 / 最大浮盈（卖点质量）
+    sector VARCHAR,                 -- 建仓时行业（二维归因分组键）
+    regime_primary VARCHAR,         -- 建仓时大盘主状态
+    regime_sentiment VARCHAR,       -- 建仓时情绪状态
+    -- ==================== 【2026-11-27】Trade 级唯一键 ====================
+    -- ATR 阶梯下一个仓位会产出 3 条 SELL（LEG1/LEG2/TRAIL）。若按 SELL 行统计，
+    -- 样本量被放大 3 倍、且把「+0.8R 卖 1/3」当成一笔完整交易 —— 胜率与期望全错。
+    -- position_key = 代码|买入日 在建仓时写入，SELL 各腿原样继承；
+    -- 归因按它聚合回「一笔交易」，这是 Trade 级统计的唯一入口。
+    position_key VARCHAR,
     created_at TIMESTAMP,
     PRIMARY KEY (order_id)
 )
@@ -163,6 +207,13 @@ CREATE TABLE IF NOT EXISTS {TABLE_EQUITY} (
     -- 【2026-11-19 审计补丁A】规则版本戳 + 该版本 cohort 起始日（报表按版本切分，不跨版合并）
     rule_version VARCHAR,
     cohort_start VARCHAR,
+    -- 【2026-11-27】资金利用率与组合热度：
+    --   cash_pct  = 现金 / 总资产（长期 >60% 说明策略"空转"，期望值再高也赚不到钱）
+    --   risk_heat_pct = Σ(每笔在险金额) / 总资产（组合热度，超过 portfolio_risk_pct 就是超载）
+    -- 这两个数是「规则看起来赚钱但账户不赚钱」的最常见解释，必须每日落库。
+    cash_pct DOUBLE,
+    risk_heat_pct DOUBLE,
+    exit_mode VARCHAR,
     created_at TIMESTAMP,
     PRIMARY KEY (account_id, trade_date)
 )
@@ -251,6 +302,40 @@ def _migrate_columns(con: Any) -> None:
         f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS rule_version VARCHAR",
         f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS rule_version VARCHAR",
         f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS cohort_start VARCHAR",
+        # 【2026-11-27 出场阶梯 v3】持仓侧：分批状态 + ATR 宽度 + 组合风控归因键
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS exit_mode VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS stop_width_pct DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS atr_abs DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS atr_pct DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS raw_width_pct DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS stop_capped BOOLEAN",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS leg1_price DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS leg2_price DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS leg1_shares INTEGER",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS leg2_shares INTEGER",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS breakeven_price DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS leg1_done BOOLEAN",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS leg2_done BOOLEAN",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS peak_price_since_buy DOUBLE",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS sector VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS regime_primary VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS regime_sentiment VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS risk_amount DOUBLE",
+        # 流水侧：按腿归因 + R 倍数 + MFE 捕获率 + 环境键
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS exit_leg VARCHAR",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS exit_mode VARCHAR",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS r_multiple DOUBLE",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS peak_price DOUBLE",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS mfe_capture_ratio DOUBLE",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS sector VARCHAR",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS regime_primary VARCHAR",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS regime_sentiment VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS position_key VARCHAR",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS position_key VARCHAR",
+        # 净值侧：资金利用率 + 组合热度
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS cash_pct DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS risk_heat_pct DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS exit_mode VARCHAR",
     ):
         try:
             con.execute(ddl)

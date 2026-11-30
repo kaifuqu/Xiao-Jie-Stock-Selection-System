@@ -1311,6 +1311,159 @@ def check_signal_log_landed() -> None:
 
 
 # ==================== P0-15 市值入库底线 ====================
+def check_atr_exit_readiness() -> None:
+    """P0-16：出场阶梯 v3（ATR 风险预算）上线前后的数据就绪度。
+
+    【为什么必须体检这一项】
+    新出场规则有三条硬依赖，任何一条缺失都会让引擎**静默退化**：
+      ① daily_data 里每只候选必须有 ≥atr_min_bars 根买入日之前的历史 bar
+         → 不足时引擎按 ATR_WIDTH_UNAVAILABLE 拒绝建仓（不买，而不是乱买）；
+      ② dim_security / stock_basic 必须有 industry
+         → 缺失时行业集中度闸门整体失效（60 只全在一个板块又回来了）；
+      ③ exit_mode=atr 时 sizing_mode 应为 risk_budget
+         → 否则宽度由 ATR 决定、股数仍按固定金额 → 每笔风险差异被放大。
+    这三条都是「代码没问题、数据没准备好」的典型形态，只能在体检层暴露。
+    """
+    p_section("P0-16 出场阶梯 v3（ATR 风险预算）就绪度")
+    try:
+        from core.paper_trading.config import load_config
+
+        c = load_config()
+    except Exception as e:  # noqa: BLE001
+        p_warn(f"读取模拟盘配置失败，跳过 ATR 就绪度检查: {e}")
+        return
+
+    p_info(
+        f"exit_mode={c.exit_mode} | sizing_mode={c.sizing_mode} | "
+        f"ATR{int(c.atr_period)} k={c.atr_k_stop} 上限{float(c.stop_cap_pct):.1f}% | "
+        f"风险/笔 {float(c.risk_pct_per_trade):.2f}% | 组合热度 {float(c.portfolio_risk_pct):.1f}%"
+    )
+    use_atr = bool(getattr(c, "use_atr_exit", False))
+
+    # ③ 口径自洽（配置层，不依赖数据库）
+    if use_atr and str(c.sizing_mode).strip().lower() != "risk_budget":
+        p_warn(
+            f"exit_mode=atr 但 sizing_mode={c.sizing_mode}：止损宽度由 ATR 决定、"
+            "股数却按固定金额 → 每笔真实风险不等（低波动票风险偏小、高波动票偏大）。"
+            "建议 sizing_mode=risk_budget。"
+        )
+    elif use_atr:
+        p_ok("出场口径自洽：ATR 宽度 + 风险预算股数（每笔在险金额受预算约束）")
+    else:
+        p_info("exit_mode=legacy：新阶梯未启用（control 组），跳过 ATR 数据检查")
+        return
+
+    # ①② 数据就绪（只读，锁冲突降级为 WARN）
+    try:
+        from data.db_core import get_duckdb_path
+
+        db_path = get_duckdb_path()
+        if not os.path.isfile(db_path):
+            p_warn("数据库不存在，跳过 ATR 历史 / 行业映射检查")
+            return
+
+        def _is_lock_err(msg: str) -> bool:
+            m = msg.lower()
+            return (
+                "another program" in m
+                or "being used" in m
+                or "cannot open file" in m
+                or "lock" in m
+            )
+
+        import duckdb as _ddb
+
+        con = None
+        try:
+            con = _ddb.connect(db_path, read_only=True)
+        except Exception as e:  # noqa: BLE001
+            if _is_lock_err(str(e)):
+                p_warn("库被 daemon 占用，ATR 历史 / 行业映射检查降级跳过（非故障）")
+                return
+            p_warn(f"只读连接失败，跳过 ATR 检查: {e}")
+            return
+        try:
+            names = {
+                str(r[0])
+                for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()
+            }
+            # ① ATR 历史深度：近 60 个交易日内，有多少只票的 bar 数达到下限
+            if "daily_data" in names:
+                need = max(int(c.atr_min_bars), int(c.atr_period) + 1)
+                row = con.execute(
+                    "SELECT COUNT(*) AS n, "
+                    "SUM(CASE WHEN bars >= ? THEN 1 ELSE 0 END) AS ok_n "
+                    "FROM ("
+                    "  SELECT ts_code, COUNT(*) AS bars FROM daily_data"
+                    "  WHERE REPLACE(CAST(trade_date AS VARCHAR), '-', '') >= "
+                    "        strftime(CAST(MAX(REPLACE(CAST(trade_date AS VARCHAR), '-', '')) AS DATE) - INTERVAL 90 DAY, '%Y%m%d')"
+                    "  GROUP BY ts_code"
+                    ") t",
+                    [need],
+                ).fetchone()
+                total = int((row or (0, 0))[0] or 0)
+                okn = int((row or (0, 0))[1] or 0)
+                if total <= 0:
+                    p_fail("daily_data 近 90 天无数据 → ATR 无法计算，所有建仓都会被拒绝")
+                else:
+                    ratio = okn / total * 100.0
+                    msg = f"ATR 历史深度：{okn:,}/{total:,} 只票有 ≥{need} 根近 90 天 bar（{ratio:.1f}%）"
+                    if ratio < 80.0:
+                        p_warn(msg + " —— 覆盖率偏低，多数建仓会因 ATR_WIDTH_UNAVAILABLE 被拒")
+                    else:
+                        p_ok(msg)
+            else:
+                p_fail("缺 daily_data 表 → ATR 无历史可算")
+
+            # ② 行业映射（行业集中度闸门的唯一数据源）
+            ind_tbl = ""
+            for t in ("dim_security", "stock_basic"):
+                if t in names:
+                    try:
+                        n_ind = con.execute(
+                            f"SELECT COUNT(*) FROM {t} "
+                            f"WHERE industry IS NOT NULL AND TRIM(CAST(industry AS VARCHAR)) <> ''"
+                        ).fetchone()
+                        if int((n_ind or (0,))[0] or 0) > 0:
+                            ind_tbl = t
+                            p_ok(f"行业映射可用：{t}.industry 非空 {int(n_ind[0]):,} 行")
+                            break
+                    except Exception:  # noqa: BLE001
+                        continue
+            if not ind_tbl:
+                p_warn(
+                    "dim_security / stock_basic 均无有效 industry → 行业集中度闸门失效"
+                    "（同板块可以买到 max_positions 只，等于没有分散）"
+                )
+
+            # 行业闸门实际拦截效果（有持仓时才有意义）
+            if "paper_position" in names:
+                try:
+                    row = con.execute(
+                        "SELECT COUNT(*) AS n, "
+                        "COUNT(DISTINCT COALESCE(NULLIF(TRIM(sector), ''), '未知')) AS s "
+                        "FROM paper_position"
+                    ).fetchone()
+                    n_pos = int((row or (0, 0))[0] or 0)
+                    n_sec = int((row or (0, 0))[1] or 0)
+                    if n_pos > 0:
+                        mx = int(c.max_per_sector) if int(c.max_per_sector) > 0 else 0
+                        msg = f"当前持仓 {n_pos} 只 / {n_sec} 个行业"
+                        if mx > 0 and n_pos > 0 and n_sec == 1 and n_pos > mx:
+                            p_warn(msg + f" —— 全部集中在同一行业（上限 {mx}），检查行业映射是否为空")
+                        else:
+                            p_ok(msg)
+                except Exception:  # noqa: BLE001
+                    pass
+        finally:
+            try:
+                con.close()
+            except Exception:  # noqa: BLE001
+                pass
+    except Exception as e:  # noqa: BLE001
+        p_warn(f"ATR 就绪度检查异常（已忽略）: {e}")
+
+
 def check_mv_floor_gate() -> None:
     """P0-15：库内不得存在低于 120 亿入库底线的行。
 
@@ -1505,6 +1658,7 @@ def main() -> int:
     check_push_contract()
     check_signal_log_landed()
     check_mv_floor_gate()
+    check_atr_exit_readiness()
     check_ai_keys()
     check_daemon_singleton()
 

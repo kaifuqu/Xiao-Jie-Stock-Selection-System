@@ -57,21 +57,25 @@ DEPRECATED_FILE = "data/deprecated_strategies.json"
 def optimize_strategy_weights(
     db_conn,
     lookback_days: int = 30,
-    min_signals_promote: int = 10,
-    min_signals_demote: int = 20,
-    min_signals_deprecate: int = 30,
+    # 【2026-11-28 样本门槛上调 10/20/30 → 20/40/60】用户口径：样本还是多一点更好。
+    # 升/降/弃用的每一档都要求「至少这么多笔」才给结论，笔数不够就只进报表不进建议。
+    min_signals_promote: int = 20,
+    min_signals_demote: int = 40,
+    min_signals_deprecate: int = 60,
     promote_threshold: float = 0.70,
     demote_threshold: float = 0.45,
     deprecate_threshold: float = 0.30,
     auto_apply: bool = False,
-    min_n_for_auto_apply: int = 200,
+    # 【2026-11-28 200→400】自动改权重的总样本门槛同步抬高：权重一旦写进文件，
+    # 所有后续 signal_log 都会带着「被污染的口径」，事后无法区分战法真实有效性。
+    min_n_for_auto_apply: int = 400,
 ) -> Dict[str, Any]:
     """
     从 strategy_effectiveness 表读取胜率，自动调整权重。
 
     【V28.5 重要修改：默认 auto_apply=False（只统计，不自动改权重）】
     理由：
-      - 样本 < 200 时，胜率波动极大（30 个样本翻盘仅需 6 个）
+      - 样本 < 400 时，胜率波动极大（30 个样本翻盘仅需 6 个）
       - 权重震荡会污染 signal_log（无法追溯战法真实有效性）
       - 慢牛行情下升权等于全体 ×1.2，失去调节意义
 

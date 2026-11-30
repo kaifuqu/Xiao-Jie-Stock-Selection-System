@@ -49,7 +49,7 @@ def main() -> int:
 
     from contextlib import ExitStack
 
-    from core.stop_rule_backtest import StopRuleConfig, run_stop_rule_backtest, format_report
+    from core.stop_rule_backtest import StopRuleConfig, exit_cfg_kwargs_from_paper, run_stop_rule_backtest, format_report
 
     # 【2026-11-19 审计补丁A】与模拟盘同口径：默认参数从 paper_trading 配置加载；
     # 当日涨跌线处于 shadow（只记录不执行）时按 0 处理——工具里看到的必须就是引擎在跑的规则，
@@ -66,9 +66,13 @@ def main() -> int:
             day_rise_exit_pct=float(_pc.day_rise_exit_pct) if _enforce_day else 0.0,
             max_hold_days=int(getattr(_pc, "max_hold_days", 0)),
             slippage_pct=float(_pc.slippage_pct),
+            # 【2026-12 第二批】出场口径默认值必须跟模拟盘走：工具此前不带 exit_mode，
+            # 默认 legacy —— 引擎跑 ATR 阶梯时，这里看到的战法榜是「另一套规则」的数。
+            **exit_cfg_kwargs_from_paper(_pc),
         )
         print(
             f"[口径] 止盈+{cfg.take_profit_pct}% / 止损{cfg.stop_loss_pct}% / "
+            f"出场口径: {cfg.exit_mode} / "
             f"当日涨跌线: {'执行' if _enforce_day else '影子(不执行)'} / "
             f"持有: {'不限' if cfg.max_hold_days <= 0 else str(cfg.max_hold_days) + '交易日'} / "
             f"滑点{cfg.slippage_pct}%"

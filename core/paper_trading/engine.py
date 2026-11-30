@@ -55,6 +55,11 @@ SKIP_EXCLUDED_DELISTING = "EXCLUDED_DELISTING"
 SKIP_COHORT_CLOSED = "COHORT_CLOSED"
 SKIP_ACCOUNT_PAUSED = "ACCOUNT_PAUSED"
 SKIP_DISABLED = "DISABLED"
+# 【P1 2026-11-30】卖出冷却（rebuy cooldown）：最近一次卖出仍在冷却窗口内 → 禁止重开仓。
+# 背景：30 秒监控 + 2.5 分钟扫描的频率下，止损卖出的票当日就被扫描信号买回，
+# 形成「卖出 → 回买 → 再止损」的手续费绞肉机。冷却后 skip_reason 形如
+# REBUY_COOLDOWN:last_sell=20261130（P5 队列结算时按同一 SKIP 流水回查转 DROPPED）。
+SKIP_REBUY_COOLDOWN = "REBUY_COOLDOWN"
 
 EXIT_STOP_LOSS = "STOP_LOSS"
 EXIT_TAKE_PROFIT = "TAKE_PROFIT"
@@ -723,9 +728,15 @@ def _make_buy_order(
         "holding_days": None,
         "exit_reason": None,
         "skip_reason": None,
+        "reason_code": "",
         "note": f"cash_after={cash_after:.2f}",
-        # 【2026-11-19 审计补丁A】规则版本戳（归因按版本切分，不跨版本合并）
         "rule_version": str(getattr(cfg, "rule_version", "") or ""),
+        # 【2026-11-27】建仓侧的出场口径与环境键（二维归因的取数来源；
+        # sector/regime 由 _on_signals_tx 在建仓前写入 sig，此处只做透传）
+        "exit_mode": "atr" if getattr(cfg, "use_atr_exit", False) else "legacy",
+        "sector": str(sig.get("sector") or ""),
+        "regime_primary": str(sig.get("regime_primary") or ""),
+        "regime_sentiment": str(sig.get("regime_sentiment") or ""),
     }
 
 
@@ -889,6 +900,15 @@ def _shrink_to_affordable(shares: int, price: float, cfg: PaperTradingConfig, *,
 def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, force: bool = False) -> Optional[Dict[str, Any]]:
     """写 / 更新某交易日净值行。已存在且非 force 时跳过（幂等）。"""
     acct = store.load_account(con) or {}
+    # 【2026-11-27 实验重启】账户 start_date = 本轮第一天：早于它的净值行一律不写。
+    # 背景：实验清空后若在 11-27（周五）结算，会凭空多出一天净值 → 下周一的「第1天」
+    # 被算成第2天，cohort_start 也会错记成 11-27。早于首日的结算直接跳过。
+    _start = re.sub(r"\D", "", str(acct.get("start_date") or ""))
+    if _start and str(trade_date).replace("-", "") < _start:
+        _log.info(
+            "[模拟盘] 跳过 %s 结算：早于本轮实验首日 %s", trade_date, _start
+        )
+        return None
     cash = _f(acct.get("cash"), 0.0)
     mv = _market_value(con)
     total = cash + mv
@@ -957,7 +977,20 @@ def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, f
         "position_count": pos_n,
         "trade_count": day_trades,
         "total_fee": day_fee,
+        # 【2026-11-27】资金利用率 + 组合热度（每日落库）：
+        #   cash_pct 长期偏高 = 策略"空转"，期望值再高也没用；
+        #   risk_heat_pct 长期超预算 = 组合已超载，任何一次同步下跌都会击穿单日熔断。
+        "cash_pct": (cash / total * 100.0) if total > 0 else 0.0,
+        "risk_heat_pct": 0.0,   # 下面立刻按当前持仓算
+        "exit_mode": "atr" if getattr(cfg, "use_atr_exit", False) else "legacy",
     }
+    try:
+        from core.paper_trading import risk_gate as _rg
+
+        _heat = _rg.portfolio_heat(store.load_positions(con))
+        row["risk_heat_pct"] = (_heat / total * 100.0) if total > 0 else 0.0
+    except Exception as e:  # noqa: BLE001
+        _log.debug("组合热度统计失败（记 0）: %s", e)
     # 【2026-11-19 审计补丁A】规则版本戳 + 该版本 cohort 起始日（报表按版本切分依赖这两列）
     _rv = str(getattr(cfg, "rule_version", "") or "")
     _cohort_start = str(trade_date)
@@ -1044,6 +1077,10 @@ def _backfill_equity_gap_impl(
     if not prev:
         return out
     last_date = re.sub(r"\D", "", str(prev.get("trade_date") or ""))
+    # 本轮实验首日之前不补净值（同 _settle_trading_day 的重启守卫）
+    _start = re.sub(r"\D", "", str(acct.get("start_date") or ""))
+    if _start and last_date < _start:
+        last_date = _start
     today = store.today_yyyymmdd()
     if not last_date or last_date >= today:
         return out
@@ -1264,6 +1301,248 @@ def _load_lot_meta_map() -> Dict[str, str]:
     _LOT_META_CACHE_AT = now_mono
     return out
 
+
+# ==================== 【2026-11-27】ATR 阶梯出场：买入侧数据 ====================
+
+def _load_atr_bars(con: Any, codes: List[str], asof_ymd: str, *, need_bars: int = 60) -> Dict[str, Dict[str, List[float]]]:
+    """批量取每只票「买入日之前」的 OHLC 历史（升序），供 ATR / 结构位计算。
+
+    【为什么必须用独立只读连接】
+    事务内若某条 SQL 失败，整个 write_transaction 会被置为 aborted，
+    下一句必然抛 "Current transaction is aborted" —— 这是 2026-11-19 已经踩过的坑
+    （_load_ma_map 的修复）。取数失败最多丢「ATR 出场」，绝不能污染买卖事务。
+
+    asof_ymd：买入日（YYYYMMDD）；只取 trade_date < asof 的 bar，防前视。
+    """
+    bare = [str(c).split(".")[0] for c in codes if str(c)]
+    uniq = sorted({b for b in bare if b})
+    if not uniq:
+        return {}
+    try:
+        from data.db_core import get_read_conn
+
+        with get_read_conn(read_only=True) as rcon:
+            has_tbl = rcon.execute(
+                "SELECT 1 FROM information_schema.tables WHERE table_name = 'daily_data' LIMIT 1"
+            ).fetchone()
+            if not has_tbl:
+                return {}
+            ph = ",".join(["?"] * len(uniq))
+            rows = rcon.execute(
+                "SELECT code6, trade_date, open, high, low, close FROM ("
+                "  SELECT regexp_replace(CAST(ts_code AS VARCHAR), '\\.?[A-Z]+$', '') AS code6,"
+                "         REPLACE(CAST(trade_date AS VARCHAR), '-', '') AS trade_date,"
+                "         open, high, low, close,"
+                "         ROW_NUMBER() OVER (PARTITION BY regexp_replace(CAST(ts_code AS VARCHAR), '\\.?[A-Z]+$', '')"
+                "                        ORDER BY REPLACE(CAST(trade_date AS VARCHAR), '-', '') DESC) rn"
+                "  FROM daily_data"
+                f"  WHERE regexp_replace(CAST(ts_code AS VARCHAR), '\\.?[A-Z]+$', '') IN ({ph})"
+                "    AND REPLACE(CAST(trade_date AS VARCHAR), '-', '') < ?"
+                ") t WHERE rn <= ? ORDER BY code6, trade_date ASC",
+                [*uniq, str(asof_ymd), int(max(need_bars, 20))],
+            ).fetchall()
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘][atr] 读取历史 K 线失败（本批 ATR 出场降级为固定止损）: %s", e)
+        return {}
+    out: Dict[str, Dict[str, List[float]]] = {}
+    for r in rows or []:
+        c6 = str(r[0] or "")
+        if not c6:
+            continue
+        bucket = out.setdefault(c6, {"highs": [], "lows": [], "closes": []})
+        bucket["highs"].append(_f(r[3], 0.0))
+        bucket["lows"].append(_f(r[4], 0.0))
+        bucket["closes"].append(_f(r[5], 0.0))
+    # 归一化到「裸代码」键（调用方传什么格式都能命中）
+    return out
+
+
+def _build_exit_plan(
+    sig: Dict[str, Any],
+    code: str,
+    exec_price: float,
+    shares: int,
+    bars: Optional[Dict[str, List[float]]],
+    cfg: PaperTradingConfig,
+) -> Optional[Dict[str, Any]]:
+    """按 ATR 阶梯构造出场计划；返回可直接写入持仓行的 dict，失败返回 None。
+
+    失败（历史不足 / ATR 为 0 / 宽度异常）→ None，调用方此次**不建仓**。
+    fail-closed 的理由：没有可靠的止损宽度就没有仓位规模公式，
+    用固定 5 万硬上等于把这一笔的风险交给运气。
+    """
+    from core.paper_trading import exit_rules_v3 as _x3
+
+    if not bars:
+        return None
+    highs = list(bars.get("highs") or [])
+    lows = list(bars.get("lows") or [])
+    closes = list(bars.get("closes") or [])
+    need = max(int(cfg.atr_min_bars), int(cfg.atr_period) + 1, 22)
+    if len(closes) < need:
+        return None
+    asof = len(closes)
+    atr_abs = _x3.atr_for_entry(highs, lows, closes, asof_counter=asof, period=int(cfg.atr_period))
+    if atr_abs <= 0:
+        return None
+    struct_pct = _x3.structural_pct_for_entry(
+        exec_price, highs, lows, closes, asof_counter=asof
+    )
+    plan = _x3.plan_entry(
+        entry_price=exec_price,
+        shares=int(shares),
+        atr_abs=atr_abs,
+        structural_dist_pct=struct_pct,
+        k_atr=float(cfg.atr_k_stop),
+        stop_cap_ratio=float(cfg.stop_cap_ratio),
+        leg1_r=float(cfg.leg1_r),
+        leg2_r=float(cfg.leg2_r),
+        breakeven_fee_pct=float(cfg.breakeven_fee_ratio),
+    )
+    if plan is None:
+        return None
+    if plan.width_pct < float(cfg.min_stop_width_ratio):
+        return None
+    return {
+        "exit_mode": "atr",
+        "stop_width_pct": plan.width_pct,
+        "atr_abs": plan.atr_abs,
+        "atr_pct": plan.atr_pct,
+        "raw_width_pct": plan.raw_width_pct,
+        "stop_capped": plan.capped,
+        "leg1_price": plan.leg1_px,
+        "leg2_price": plan.leg2_px,
+        "leg1_shares": plan.leg1_shares,
+        "leg2_shares": plan.leg2_shares,
+        "breakeven_price": plan.breakeven_px,
+        "leg1_done": False,
+        "leg2_done": False,
+        "stop_loss_price": plan.stop_px,
+        # ATR 模式下没有「固定止盈价」：take_profit_price 只作为第一腿触发价的镜像，
+        # 保留它让老 UI / 报表不至于显示 0（真正的分批价在 leg1_price / leg2_price）。
+        "take_profit_price": plan.leg1_px,
+        "risk_amount": float(plan.width_pct) * float(exec_price) * int(shares),
+    }
+
+
+def _atr_sizing_shares(
+    *,
+    exec_price: float,
+    bars: Optional[Dict[str, List[float]]],
+    cfg: PaperTradingConfig,
+    total_asset: float,
+    slot_amount: float,
+    cash: float,
+    code: str,
+) -> Tuple[int, Optional[Dict[str, Any]]]:
+    """风险预算股数 + 出场计划（两步耦合，必须一起算）。
+
+    返回 (shares, plan)。plan 为 None 时 shares 仍是「按 ATR 算不出来时的保守股数」，
+    调用方据 plan is None 决定是否放弃建仓。
+
+    为什么必须先算宽度再算股数：
+      股数 = 风险预算 / (价格 × 宽度)。宽度来自 ATR（外部数据），
+      所以「先定 5 万再定止损」在数学上不可能让每笔风险相等。
+    """
+    from core.paper_trading import exit_rules_v3 as _x3
+
+    if not bars:
+        return 0, None
+    highs = list(bars.get("highs") or [])
+    lows = list(bars.get("lows") or [])
+    closes = list(bars.get("closes") or [])
+    need = max(int(cfg.atr_min_bars), int(cfg.atr_period) + 1, 22)
+    if len(closes) < need or exec_price <= 0:
+        return 0, None
+    asof = len(closes)
+    atr_abs = _x3.atr_for_entry(highs, lows, closes, asof_counter=asof, period=int(cfg.atr_period))
+    if atr_abs <= 0:
+        return 0, None
+    struct_pct = _x3.structural_pct_for_entry(exec_price, highs, lows, closes, asof_counter=asof)
+    raw_w = max(float(cfg.atr_k_stop) * (atr_abs / exec_price), max(struct_pct, 0.0))
+    if raw_w <= 0:
+        return 0, None
+    cap = float(cfg.stop_cap_ratio)
+    width = min(raw_w, cap) if cap > 0 else raw_w
+    if width < float(cfg.min_stop_width_ratio):
+        return 0, None
+
+    board = board_of(code)
+    lot = max(1, int(cfg.lot_size)) if board == "main" else 1
+    min_buy = int(MIN_BUY_SHARES_BY_BOARD.get(board, lot))
+
+    # ① 标准槽位（保证战法横向可比）
+    slot_shares = int(max(slot_amount, 0.0) // exec_price)
+    # ③ 单票市值上限
+    cap_shares = int(total_asset * float(cfg.max_position_pct) / 100.0 // exec_price)
+    # ④ 现金
+    cash_shares = int(max(cash, 0.0) // exec_price)
+
+    # 【P0-4 2026-11-30】股数口径由 sizing_mode 决定，出场计划两口径共用：
+    #   fixed_amount = 固定槽位（每只 5 万）：股数只受 槽位/市值上限/现金 约束；
+    #   risk_budget  = 再叠加单笔风险预算（ATR v3 原口径）。
+    _sizing = str(getattr(cfg, "sizing_mode", "fixed_amount") or "fixed_amount").strip().lower()
+    if _sizing == "risk_budget":
+        # ② 单笔风险上限（保证风险预算）
+        risk_shares = _x3.risk_budget_shares(
+            equity=total_asset, entry_price=exec_price, width_pct=width,
+            risk_pct=float(cfg.risk_pct_per_trade),
+            max_position_pct=100.0,   # 市值上限单独算，避免两个上限互相掩盖
+            lot=lot,
+        )
+        n = min(slot_shares, risk_shares, cap_shares, cash_shares)
+    else:
+        n = min(slot_shares, cap_shares, cash_shares)
+    if board == "main":
+        n = (n // lot) * lot
+    if n < min_buy:
+        return 0, None
+    plan = _x3.plan_entry(
+        entry_price=exec_price, shares=int(n), atr_abs=atr_abs,
+        structural_dist_pct=struct_pct,
+        k_atr=float(cfg.atr_k_stop), stop_cap_ratio=float(cfg.stop_cap_ratio),
+        leg1_r=float(cfg.leg1_r), leg2_r=float(cfg.leg2_r),
+        breakeven_fee_pct=float(cfg.breakeven_fee_ratio),
+    )
+    if plan is None:
+        return 0, None
+    return int(n), {
+        "exit_mode": "atr",
+        "stop_width_pct": plan.width_pct,
+        "atr_abs": plan.atr_abs,
+        "atr_pct": plan.atr_pct,
+        "raw_width_pct": plan.raw_width_pct,
+        "stop_capped": plan.capped,
+        "leg1_price": plan.leg1_px,
+        "leg2_price": plan.leg2_px,
+        "leg1_shares": plan.leg1_shares,
+        "leg2_shares": plan.leg2_shares,
+        "breakeven_price": plan.breakeven_px,
+        "leg1_done": False,
+        "leg2_done": False,
+        "stop_loss_price": plan.stop_px,
+        "take_profit_price": plan.leg1_px,
+        "risk_amount": float(plan.width_pct) * float(exec_price) * int(n),
+    }
+
+
+def _record_gate_shadow(rec: Dict[str, Any]) -> None:
+    """闸门影子记录（shadow 模式）：只记录「本会拦下的信号」，不改执行。"""
+    try:
+        import json as _json
+        import os as _os
+
+        root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        path = _os.path.join(root, "data", "runtime", "observability", "risk_gate_shadow.jsonl")
+        _os.makedirs(_os.path.dirname(path), exist_ok=True)
+        rec = dict(rec or {})
+        rec.setdefault("ts", store.now_bj().strftime("%Y-%m-%d %H:%M:%S"))
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(_json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+    except Exception:  # noqa: BLE001
+        pass
+
+
 @store.write_transaction
 def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: PaperTradingConfig, *, allow_new: bool) -> Dict[str, Any]:
     trade_date = store.today_yyyymmdd()
@@ -1284,6 +1563,128 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
     skipped = 0
     results: List[Dict[str, Any]] = []
     lot_meta = _load_lot_meta_map()
+
+    # ==================== 【2026-11-27】组合级风控上下文（每批信号只算一次）====================
+    # 四道闸门（行业集中度 / 组合热度 / 熔断 / regime）需要的现场数据在这里一次性取齐，
+    # 循环里只做纯判定 —— 避免在 60 只票的循环里反复查库（DuckDB 单写者，开销实打实）。
+    from core.paper_trading import risk_gate as _gate
+
+    total_now = _total_asset(con, cash)
+    positions_now = store.load_positions(con)
+    sector_map = _gate.load_sector_map() if int(cfg.max_per_sector) > 0 else {}
+    regime_now = _gate.get_regime_snapshot()
+    portfolio_risk_limit = float(getattr(cfg, "portfolio_risk_pct", 6.0) or 0.0)
+    sector_limit = int(getattr(cfg, "max_per_sector", 0) or 0)
+    gate_mode_enforce = bool(getattr(cfg, "regime_gate_enforced", False))
+    sizing_mode = str(getattr(cfg, "sizing_mode", "fixed_amount") or "fixed_amount").strip().lower()
+    atr_mode = bool(getattr(cfg, "use_atr_exit", False))
+
+    # 【P0-1/P0-2 2026-11-30】红牌战法 + H1 情绪硬闸的批次上下文（每批只取一次）。
+    # 红牌来源：go_live_gate.json 的 red_cards（此前只存在于报告层，从未拦过任何交易）；
+    # H1 来源：最近一次扫描写入的情绪状态文件（core/sentiment_shadow._state）。
+    try:
+        from core.red_card_gate import match_red_card as _rc_match_fn
+    except Exception:  # noqa: BLE001
+        _rc_match_fn = None
+    h1_gate: Dict[str, Any] = {"level": "ok", "score": None, "state": "", "reason": ""}
+    try:
+        from core.sentiment_shadow import entry_gate as _h1_entry_gate
+
+        h1_gate = _h1_entry_gate(pool_key) or h1_gate
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘][h1] 情绪闸读取失败（按放行处理）: %s", e)
+    if str(h1_gate.get("level") or "ok") in ("all_block", "p5_block"):
+        _log.warning(
+            "[模拟盘][h1] 情绪硬闸生效：level=%s score=%s state=%s → 本批禁新开仓（存量照常出场）",
+            h1_gate.get("level"), h1_gate.get("score"), h1_gate.get("state"),
+        )
+
+    # 【P1 2026-11-30】卖出冷却上下文：本批一次性取「每票最近卖出日」，
+    # 循环里只做交易日序号对比（不逐只查库）。
+    rebuy_cooldown_days = int(getattr(cfg, "rebuy_cooldown_days", 0) or 0)
+    last_sell_map: Dict[str, str] = {}
+    if rebuy_cooldown_days > 0:
+        try:
+            last_sell_map = store.last_sell_dates(con)
+        except Exception as e:  # noqa: BLE001
+            _log.debug("[模拟盘][cooldown] 最近卖出日读取失败（本批按无冷却处理）: %s", e)
+
+    # 熔断判定（单日跌幅 / 连亏 / 冷却窗口）：
+    #   · 单日跌幅用最近一条净值算（最新净值 = 上一交易日收盘口径，盘中无当日净值）
+    #   · 连亏笔数按「完整交易」算（分批腿不算），否则止盈第一腿会被误判成亏损
+    #   · 【2026-12 第二批】cb_cooldown_days 真正生效：触发 → 落盘冷却状态 → 冷却 N 个
+    #     交易日内禁新开；期满自动恢复，且连亏计数只从「触发日之后」的交易重算 ——
+    #     否则「禁新开 → 无新交易 → 连亏永远是 3」会把熔断锁成永久停机（自锁）。
+    cb_tripped = False
+    cb_reason = ""
+    if bool(getattr(cfg, "circuit_breaker_enabled", True)):
+        _cooldown_days = int(getattr(cfg, "cb_cooldown_days", 0) or 0)
+        _trip_state = _gate.load_cb_trip() if _cooldown_days > 0 else {}
+        _cool = _gate.cb_cooldown_check(
+            trip=_trip_state, today=trade_date, cooldown_days=_cooldown_days,
+            day_index_fn=_trade_day_index_since,
+        )
+        if _cool.get("active"):
+            cb_tripped = True
+            cb_reason = (
+                f"CB_COOLDOWN(触发日 {_cool.get('trip_date')}，"
+                f"冷却 {_cooldown_days} 交易日，原因 {_cool.get('reason') or '—'})"
+            )
+            _log.warning("[模拟盘] 组合熔断冷却中 → 本批禁止新开仓：%s", cb_reason)
+        else:
+            if _cool.get("expired"):
+                # 冷却期满：清状态，旧连亏作废（只从触发日之后新平仓的交易重算）
+                _gate.clear_cb_trip()
+            _today_pct = 0.0
+            try:
+                _prev_eq = store.latest_equity(con)
+                if _prev_eq and _f(_prev_eq.get("total_asset"), 0.0) > 0:
+                    _today_pct = (total_now - _f(_prev_eq.get("total_asset"), 0.0)) / _f(_prev_eq.get("total_asset"), 1.0)
+            except Exception as e:  # noqa: BLE001
+                _log.debug("[模拟盘] 熔断单日跌幅读取失败（按 0 处理）: %s", e)
+            _streak = 0
+            try:
+                _recent = store.load_recent_closed_trades(con, limit=20)
+                _cut = str(_cool.get("trip_date") or "")
+                if _cut and _cool.get("expired"):
+                    # 冷却期满：把触发日（含）之前的平仓流水剔出连亏计数，
+                    # 只让「冷却结束后新发生的交易」决定是否再次熔断。
+                    _recent = [
+                        t for t in (_recent or [])
+                        if str(t.get("sell_date") or t.get("trade_date") or "") > _cut
+                    ]
+                _streak = _gate.loss_streak(_recent)
+            except Exception as e:  # noqa: BLE001
+                _log.debug("[模拟盘] 熔断连亏读取失败（按 0 处理）: %s", e)
+            _cb = _gate.circuit_breaker(
+                today_pnl_pct=_today_pct, recent_loss_streak=_streak,
+                daily_loss_pct=float(getattr(cfg, "cb_daily_loss_pct", -2.5) or 0.0) / 100.0,
+                consecutive_losses=int(getattr(cfg, "cb_consecutive_losses", 3) or 0),
+            )
+            cb_tripped = bool(_cb.get("tripped"))
+            cb_reason = str(_cb.get("reason") or "")
+            if cb_tripped:
+                _log.warning("[模拟盘] 组合熔断触发 → 本批禁止新开仓：%s", cb_reason)
+                if _cooldown_days > 0:
+                    _gate.save_cb_trip(trade_date, cb_reason)
+
+    # ATR 历史 K 线：本批一次性取（每只票 60 根），失败则该批退化为固定止损
+    atr_bars_map: Dict[str, Dict[str, List[float]]] = {}
+    # 【P0-4 2026-11-30】固定金额口径（sizing_mode=fixed_amount）同样要取 ATR bar：
+    # 宽度用于出场阶梯，与股数口径解耦（fixed_amount 只改「买多少」，不改「怎么出场」）。
+    if atr_mode:
+        _codes = [str(s["code"]) for s in sigs if s.get("code")]
+        try:
+            atr_bars_map = _load_atr_bars(con, _codes, trade_date, need_bars=max(60, int(cfg.atr_period) + 20))
+        except Exception as e:  # noqa: BLE001
+            _log.warning("[模拟盘][atr] 批量取 K 线异常（退化为固定止损）: %s", e)
+            atr_bars_map = {}
+        if _codes and not atr_bars_map:
+            _log.warning(
+                "[模拟盘][atr] ATR 历史 K 线为空（%d 只候选）→ 本批按固定止损建仓，"
+                "出场阶梯与风险预算均未生效", len(_codes),
+            )
+
     for sig in sorted(sigs, key=sort_key):
         code = sig["code"]
         # 【V30.4 A股合规】退市整理期 / PT 标的：模拟盘不建仓。
@@ -1291,27 +1692,191 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             _record_skip(con, sig, reason="EXCLUDED_DELISTING", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
             skipped += 1
             continue
+        # ---- 【P0-1 2026-11-30】红牌战法硬闸：命中即不建仓（存量持仓照常按规则出场）----
+        if _rc_match_fn is not None:
+            try:
+                _rc_hit = _rc_match_fn(
+                    list(sig.get("strategy_ids") or []) + list(sig.get("strategy_names") or [])
+                )
+            except Exception:  # noqa: BLE001
+                _rc_hit = None
+            if _rc_hit:
+                _record_skip(
+                    con, sig, reason=f"RED_CARD:{_rc_hit}",
+                    pool=pool_key, trade_date=trade_date, order_ts=order_ts,
+                )
+                skipped += 1
+                continue
+        # ---- 【P0-2 2026-11-30】H1 情绪硬闸：all_block 全禁新开 / p5_block 仅 P5 ----
+        _h1_level = str(h1_gate.get("level") or "ok")
+        if _h1_level in ("all_block", "p5_block"):
+            _record_skip(
+                con, sig,
+                reason=("H1_ALL_BLOCK" if _h1_level == "all_block" else "H1_P5_BLOCK")
+                + f":score={h1_gate.get('score')}",
+                pool=pool_key, trade_date=trade_date, order_ts=order_ts,
+            )
+            skipped += 1
+            continue
+        # ---- 【2026-12 第二批】入场分数下限：综合分 < min_signal_score 不建仓 ----
+        # 与扫描侧 push_min_score 的区别：那个管「推不推送」，这个管「买不买」。
+        # shadow 模式只把「本会拦下」的信号写进 risk_gate_shadow.jsonl（五步法留痕），
+        # enforce 才真正 SKIP + 落流水；阈值 0 = 关闭，保持历史行为。
+        _min_score = float(getattr(cfg, "min_signal_score", 0.0) or 0.0)
+        if _min_score > 0.0:
+            _sig_score = float(sig.get("score") or 0.0)
+            if _sig_score < _min_score:
+                _msm = str(getattr(cfg, "min_signal_score_mode", "shadow") or "shadow").strip().lower()
+                _record_gate_shadow({
+                    "gate": "min_score", "pool": pool_key, "code": code, "name": sig.get("name"),
+                    "reason": f"MIN_SCORE({_sig_score:.1f} < {_min_score:.1f})",
+                    "score": _sig_score, "threshold": _min_score, "mode": _msm,
+                })
+                if _msm == "enforce":
+                    _record_skip(
+                        con, sig, reason=f"MIN_SCORE:{_sig_score:.1f}<{_min_score:.1f}",
+                        pool=pool_key, trade_date=trade_date, order_ts=order_ts,
+                    )
+                    skipped += 1
+                    continue
         if code in held:
             _record_skip(con, sig, reason=SKIP_ALREADY_HELD, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
             skipped += 1
             continue
+        # ---- 【P1 2026-11-30】卖出冷却：卖出后 N 个交易日内（含卖出当日）禁止重开仓 ----
+        # 判定 = 交易日序号差 < N。N=1：卖出当日禁回买，次一交易日恢复；N=2：次日也禁。
+        # 日历不可用（序号取不到）时至少拦「同一天」——宁可少拦一天，不误杀整周。
+        if rebuy_cooldown_days > 0:
+            _last_sell = last_sell_map.get(code)
+            if _last_sell:
+                _cool_gap = _trade_day_index_since(_last_sell, trade_date)
+                _cool_hit = (
+                    (_cool_gap is not None and int(_cool_gap) < rebuy_cooldown_days)
+                    or (_cool_gap is None and _last_sell == str(trade_date))
+                )
+                if _cool_hit:
+                    _record_skip(
+                        con, sig,
+                        reason=f"{SKIP_REBUY_COOLDOWN}:last_sell={_last_sell}",
+                        pool=pool_key, trade_date=trade_date, order_ts=order_ts,
+                    )
+                    skipped += 1
+                    continue
         if store.count_positions(con) >= int(cfg.max_positions):
             _record_skip(con, sig, reason="MAX_POSITIONS", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
             skipped += 1
             continue
+        # ---- 【2026-11-27】组合熔断：触发即整批不再开新仓（存量持仓照常按规则卖）----
+        if cb_tripped:
+            _record_skip(con, sig, reason=f"CIRCUIT_BREAKER:{cb_reason}", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+            skipped += 1
+            continue
+        # ---- 行业集中度闸门：防伪分散（60 只全在同一个板块 = 一个仓位）----
+        if sector_limit > 0:
+            _sec = _gate.sector_gate(
+                code=code, positions=positions_now, max_per_sector=sector_limit, sector_map=sector_map,
+            )
+            if not _sec["allowed"]:
+                _record_gate_shadow({
+                    "gate": "sector", "pool": pool_key, "code": code, "name": sig.get("name"),
+                    "reason": _sec["reason"], "sector": _sec["sector"], "count": _sec["count"],
+                    "mode": "enforce",
+                })
+                _record_skip(con, sig, reason=str(_sec["reason"]), pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                skipped += 1
+                continue
+        # ---- regime 闸门：冰点/退潮禁新开。shadow 模式只记录，不拦 ----
+        _gate_res = _gate.regime_gate(
+            regime=regime_now,
+            block_sentiment=list(getattr(cfg, "regime_block_sentiment", []) or []),
+            block_primary=list(getattr(cfg, "regime_block_primary", []) or []),
+        )
+        if not _gate_res["allowed"]:
+            if gate_mode_enforce:
+                _record_gate_shadow({
+                    "gate": "regime", "pool": pool_key, "code": code, "name": sig.get("name"),
+                    "reason": _gate_res["reason"], "mode": "enforce",
+                    "primary": _gate_res["primary"], "sentiment": _gate_res["sentiment"],
+                })
+                _record_skip(con, sig, reason=str(_gate_res["reason"]), pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                skipped += 1
+                continue
+            _record_gate_shadow({
+                "gate": "regime", "pool": pool_key, "code": code, "name": sig.get("name"),
+                "reason": _gate_res["reason"], "mode": "shadow",
+                "primary": _gate_res["primary"], "sentiment": _gate_res["sentiment"],
+            })
         price = float(sig["price"])
         exec_price = apply_slippage(price, "BUY", cfg.slippage_pct)
         board = board_of(code)
         min_buy = int(MIN_BUY_SHARES_BY_BOARD.get(board, 100))
         total = _total_asset(con, cash)
-        shares, _target, cash_limited = compute_shares(
-            cash=cash, total_asset=total, price=exec_price, cfg=cfg, code=code
-        )
+        slot_amount = cfg.position_amount(total)
+        exit_plan: Optional[Dict[str, Any]] = None
+        _atr_fallback = False
+        if atr_mode:
+            # ATR 阶梯：宽度先定，股数由风险预算反推
+            shares, exit_plan = _atr_sizing_shares(
+                exec_price=exec_price,
+                bars=atr_bars_map.get(str(code).split(".")[0]),
+                cfg=cfg, total_asset=total, slot_amount=slot_amount,
+                cash=cash, code=code,
+            )
+            if shares <= 0 or exit_plan is None:
+                if str(getattr(cfg, "atr_unavailable_action", "skip")).strip().lower() == "legacy_fixed":
+                    # 兜底：退回旧固定止损。必须显式标记数据来源，
+                    # 否则这批「宽度与波动无关」的样本会和真 ATR 样本混在一张归因表里。
+                    shares, _target, cash_limited = compute_shares(
+                        cash=cash, total_asset=total, price=exec_price, cfg=cfg, code=code
+                    )
+                    if shares > 0:
+                        _atr_fallback = True
+                        _log.warning(
+                            "[模拟盘][atr] %s 宽度不可得 → 兜底旧固定止损建仓"
+                            "（exit_mode=atr_fallback，归因需与该口径分组）", code,
+                        )
+                    else:
+                        reason = SKIP_INSUFFICIENT_CASH if cash_limited else SKIP_LOT_TOO_SMALL
+                        _record_skip(con, sig, reason=reason, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                        skipped += 1
+                        continue
+                else:
+                    _record_skip(con, sig, reason="ATR_WIDTH_UNAVAILABLE", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                    skipped += 1
+                    continue
+        else:
+            shares, _target, cash_limited = compute_shares(
+                cash=cash, total_asset=total, price=exec_price, cfg=cfg, code=code
+            )
         if shares <= 0:
-            reason = SKIP_INSUFFICIENT_CASH if cash_limited else SKIP_LOT_TOO_SMALL
-            _record_skip(con, sig, reason=reason, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+            if atr_mode:
+                _record_skip(con, sig, reason=SKIP_INSUFFICIENT_CASH, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+            else:
+                reason = SKIP_INSUFFICIENT_CASH if cash_limited else SKIP_LOT_TOO_SMALL
+                _record_skip(con, sig, reason=reason, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
             skipped += 1
             continue
+        # ---- 组合热度闸门：加完这笔后在险金额是否仍 ≤ 预算 ----
+        if portfolio_risk_limit > 0:
+            _new_risk = 0.0
+            if exit_plan:
+                _new_risk = float(exit_plan.get("risk_amount") or 0.0)
+            else:
+                _stopped = exec_price * cfg.resolve_stop_loss_ratio(code)
+                _new_risk = max(exec_price - _stopped, 0.0) * int(shares)
+            _heat = _gate.heat_gate(
+                total_asset=total, positions=positions_now,
+                portfolio_risk_pct=portfolio_risk_limit, new_risk_amount=_new_risk,
+            )
+            if not _heat["allowed"]:
+                _record_gate_shadow({
+                    "gate": "heat", "pool": pool_key, "code": code, "name": sig.get("name"),
+                    "reason": _heat["reason"], "mode": "enforce",
+                    "heat_pct": _heat.get("heat_pct"), "budget_pct": _heat.get("budget_pct"),
+                })
+                _record_skip(con, sig, reason=str(_heat["reason"]), pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                skipped += 1
+                continue
         # 【V30.4 A股合规】涨停封板买不到：现价已封在涨停价，买单只能排队，
         # 模拟盘按「信号价可成交」的前提建仓会把不可能成交的票算进胜率。
         # 新股上市初期（N/C/U/D 开头或上市前 5 个交易日）无涨跌幅限制，不套用。
@@ -1341,6 +1906,18 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
                 _record_skip(con, sig, reason=SKIP_INSUFFICIENT_CASH, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
                 skipped += 1
                 continue
+            # 股数被现金回缩后必须重算分批腿股数：否则 leg1+leg2 会超过实际持仓，
+            # 卖出时因「腿股数 > 持仓」被钳制，分批比例变成 50/50 而无人察觉。
+            if exit_plan:
+                _rebuilt = _build_exit_plan(
+                    sig, code, exec_price, int(shares),
+                    atr_bars_map.get(str(code).split(".")[0]), cfg,
+                )
+                if _rebuilt is None:
+                    _record_skip(con, sig, reason="ATR_WIDTH_UNAVAILABLE", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                    skipped += 1
+                    continue
+                exit_plan = _rebuilt
             fee = compute_fee(
                 price=exec_price,
                 shares=shares,
@@ -1359,11 +1936,22 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
         # 【V30.4 A股合规】止损/止盈价必须是可挂单的 0.01 元整数分，
         # 原 round(..., 4) 会产生 9.7158 这种根本不存在的委托价。
         # 【P0 修复 2026-10-19】止损比按 ts_code 板块差异化：主板 -3% / 创业板 -5% / 科创板 -5%
-        sl_ratio = cfg.resolve_stop_loss_ratio(code)
-        stop_px = round_price(price * sl_ratio)
-        take_px = round_price(price * cfg.take_profit_ratio)
+        # 【2026-11-27】ATR 模式下 stop/take 由出场计划给定（不再用固定 -3%/+6%）。
+        if exit_plan:
+            stop_px = float(exit_plan.get("stop_loss_price") or 0.0)
+            take_px = float(exit_plan.get("take_profit_price") or 0.0)
+        else:
+            sl_ratio = cfg.resolve_stop_loss_ratio(code)
+            stop_px = round_price(price * sl_ratio)
+            take_px = round_price(price * cfg.take_profit_ratio)
         if stop_px <= 0:
             stop_px = 0.01
+        _sector_now = _gate.sector_of(code, sector_map) if sector_map else ""
+        # 归因键写回 sig：买入流水要按「建仓当时的行业/环境」分组，
+        # 事后补算会用到"当前的行业分类"，历史分组就会漂移。
+        sig["sector"] = _sector_now
+        sig["regime_primary"] = str(regime_now.get("primary") or "")
+        sig["regime_sentiment"] = str(regime_now.get("sentiment") or "")
         pos = {
             "code": code,
             "name": sig["name"],
@@ -1392,8 +1980,52 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             "min_price_since_buy": float(price),
             "rule_version": str(getattr(cfg, "rule_version", "") or ""),
             "entry_signal_json": store.dumps(sig.get("signal_raw") or {}),
+            "sizing_scheme": (
+                (
+                    f"risk_budget:{float(cfg.risk_pct_per_trade):g}%"
+                    if sizing_mode == "risk_budget"
+                    else f"fixed_slot:{slot_amount:g}"
+                )
+                if (exit_plan and not _atr_fallback)
+                else f"{cfg.position_mode}:{slot_amount:g}"
+            ),
+            # ---- 【2026-11-27】出场阶梯 v3 状态（分批必须持久化，否则重启会重复卖同一腿）----
+            # exit_mode 必须如实反映数据来源：atr_fallback 的仓位走的是旧固定止损，
+            # 若混记成 atr，归因会把「宽度与波动无关」的样本当成新规则的效果。
+            "exit_mode": (
+                "atr_fallback" if _atr_fallback
+                else str((exit_plan or {}).get("exit_mode") or "legacy")
+            ),
+            "stop_width_pct": (exit_plan or {}).get("stop_width_pct"),
+            "atr_abs": (exit_plan or {}).get("atr_abs"),
+            "atr_pct": (exit_plan or {}).get("atr_pct"),
+            "raw_width_pct": (exit_plan or {}).get("raw_width_pct"),
+            "stop_capped": (exit_plan or {}).get("stop_capped"),
+            "leg1_price": (exit_plan or {}).get("leg1_price"),
+            "leg2_price": (exit_plan or {}).get("leg2_price"),
+            "leg1_shares": (exit_plan or {}).get("leg1_shares"),
+            "leg2_shares": (exit_plan or {}).get("leg2_shares"),
+            "breakeven_price": (exit_plan or {}).get("breakeven_price"),
+            "leg1_done": False,
+            "leg2_done": False,
+            "peak_price_since_buy": float(price),
+            "risk_amount": (
+                float((exit_plan or {}).get("risk_amount") or 0.0)
+                if exit_plan
+                else max(exec_price - stop_px, 0.0) * int(shares)
+            ),
+            # ---- 组合风控 / 二维归因的分组键（建仓当时的环境，事后不可改）----
+            "sector": _sector_now,
+            "regime_primary": str(regime_now.get("primary") or ""),
+            "regime_sentiment": str(regime_now.get("sentiment") or ""),
+            # Trade 级唯一键：分批各腿都继承它，归因按它聚回"一笔交易"
+            "position_key": f"{code}|{trade_date}",
         }
         store.insert_position(con, pos)
+        # 新仓位进入内存视图：后续同批信号的热度/行业上限判定必须看到它，
+        # 否则同一批 10 个同行业信号会全部放行（闸门只对"上一批"生效）。
+        positions_now.append(pos)
+        held.add(code)
         order = _make_buy_order(
             cfg,
             sig,
@@ -1441,6 +2073,52 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
     if not sigs:
         return {"pool": "p5", "bought": 0, "skipped": 0, "pending": 0, "reason": "NO_SIGNAL"}
 
+    # 【P0-1/P0-2 2026-11-30】入队前硬闸：红牌战法 / H1 情绪（p5_block 或 all_block）直接不进队列。
+    # 次日竞价执行时 _on_signals_tx 还会再拦一次（双保险：防队列在闸门收紧前就已埋单）。
+    blocked_red = 0
+    blocked_h1 = 0
+    _keep: List[Dict[str, Any]] = []
+    try:
+        from core.red_card_gate import match_red_card as _rc_match_fn
+    except Exception:  # noqa: BLE001
+        _rc_match_fn = None
+    _h1_level = "ok"
+    try:
+        from core.sentiment_shadow import entry_gate as _h1_entry_gate
+
+        _h1_level = str((_h1_entry_gate("p5") or {}).get("level") or "ok")
+    except Exception:  # noqa: BLE001
+        _h1_level = "ok"
+    for sig in sigs:
+        _rc_hit = None
+        if _rc_match_fn is not None:
+            try:
+                _rc_hit = _rc_match_fn(
+                    list(sig.get("strategy_ids") or []) + list(sig.get("strategy_names") or [])
+                )
+            except Exception:  # noqa: BLE001
+                _rc_hit = None
+        if _rc_hit:
+            blocked_red += 1
+            _log.info("[模拟盘][p5] 入队红牌拦截 %s（战法=%s）", sig.get("code"), _rc_hit)
+            continue
+        if _h1_level in ("all_block", "p5_block"):
+            blocked_h1 += 1
+            continue
+        _keep.append(sig)
+    if blocked_red or blocked_h1:
+        _log.warning(
+            "[模拟盘][p5] 入队硬闸：红牌拦截=%d 情绪拦截=%d（level=%s）",
+            blocked_red, blocked_h1, _h1_level,
+        )
+    sigs = _keep
+    if not sigs:
+        return {
+            "pool": "p5", "bought": 0, "skipped": 0, "pending": 0,
+            "blocked_red": blocked_red, "blocked_h1": blocked_h1,
+            "reason": "HARD_GATE_BLOCKED",
+        }
+
     @store.write_transaction
     def _tx(con: Any) -> int:
         signal_date = store.today_yyyymmdd()
@@ -1481,6 +2159,8 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
         "bought": 0,
         "skipped": 0,
         "pending": queued,
+        "blocked_red": blocked_red,
+        "blocked_h1": blocked_h1,
         "reason": "QUEUED" if queued else "NO_NEW",
     }
 
@@ -1835,7 +2515,12 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
                 sigs.append(sig)
         if pk == "p5":
             out = _queue_pending_p5(sigs, c)
-            _log.info("[模拟盘][p5] 入队=%d（次日按集合竞价价近似成交）", int(out.get("pending") or 0))
+            _log.info(
+                "[模拟盘][p5] 入队=%d（次日按集合竞价价近似成交）| 红牌拦截=%d 情绪拦截=%d",
+                int(out.get("pending") or 0),
+                int(out.get("blocked_red") or 0),
+                int(out.get("blocked_h1") or 0),
+            )
             return out
         pre: Optional[Dict[str, Any]] = None
         if pk == "p2":
@@ -2006,6 +2691,275 @@ def _load_ma_map(con: Any, codes: List[str], today: str, period: int) -> Dict[st
     return out
 
 
+def _atr_exit_decision(
+    *,
+    pos: Dict[str, Any],
+    price: float,
+    day_high: float,
+    day_low: float,
+    today: str,
+    now_minute: int,
+    late_minute: int,
+    ma20_map: Dict[str, float],
+    ma10_map: Dict[str, float],
+    ma_enabled: bool,
+    pre_close: float,
+    cfg: PaperTradingConfig,
+):
+    """ATR 阶梯仓位的本拍出场决策（纯判定，不改库）。
+
+    把「持仓行里持久化的分批状态」翻译成 exit_rules_v3.decide_exit 的入参。
+    任何一项状态缺失都按「该腿尚未消化」处理 —— 保守方向是「还不卖」，
+    而不是「再卖一次」：重复卖同一腿是真实的资金错误（超卖），
+    晚卖一腿最多是少赚几个点。
+    """
+    from core.paper_trading import exit_rules_v3 as _x3
+
+    buy_px = _f(pos.get("buy_price_exec"), 0.0) or _f(pos.get("buy_price_raw"), 0.0)
+    width = _f(pos.get("stop_width_pct"), 0.0)
+    if buy_px <= 0 or width <= 0:
+        # 状态不全（理论上不该发生）：退回硬止损，至少不会让仓位裸奔
+        stop_px = _f(pos.get("stop_loss_price"), 0.0)
+        if stop_px > 0:
+            fill = _touch_stop_fill(price, day_low, stop_px)
+            if fill is not None:
+                return _x3.ExitDecision(
+                    leg=_x3.LEG_STOP, fill_px=float(fill),
+                    shares=int(pos.get("shares") or 0), close_all=True,
+                    reason_code="STOP_LOSS",
+                )
+        return None
+
+    shares_held = int(pos.get("shares") or 0)
+    leg1_done = bool(pos.get("leg1_done"))
+    leg2_done = bool(pos.get("leg2_done"))
+    ma20 = _f(ma20_map.get(str(pos.get("code"))), 0.0) if ma_enabled else 0.0
+    ma10 = _f(ma10_map.get(str(pos.get("code"))), 0.0) if ma_enabled else 0.0
+
+    # 时间止损要「持有交易日数」：日历日差会高估（周末/停牌），
+    # 用交易日索引，取不到就退化为自然日差（宁可晚一天，不早一天误杀）。
+    td_held = _trade_day_index_since(str(pos.get("buy_date") or ""), str(today))
+    if td_held is None:
+        td_held = _holding_days(str(pos.get("buy_date") or ""), str(today))
+
+    day_drop_px = 0.0
+    day_rise_px = 0.0
+    _mode = str(getattr(cfg, "day_exit_mode", "shadow") or "shadow").strip().lower()
+    if _mode == "enforce":
+        ref = pre_close if pre_close > 0 else _resolve_pre_close({"code": pos.get("code")}, today)
+        if ref > 0:
+            _dp = float(getattr(cfg, "day_drop_exit_pct", 0.0) or 0.0)
+            if _dp < 0:
+                day_drop_px = round_price(ref * (1.0 + _dp / 100.0))
+            _rp = float(getattr(cfg, "day_rise_exit_pct", 0.0) or 0.0)
+            if _rp > 0:
+                day_rise_px = round_price(ref * (1.0 + _rp / 100.0))
+
+    return _x3.decide_exit(
+        price=price,
+        day_high=day_high,
+        day_low=day_low,
+        shares_held=shares_held,
+        entry_price=buy_px,
+        width_pct=width,
+        stop_px=_f(pos.get("stop_loss_price"), 0.0),
+        leg1_px=_f(pos.get("leg1_price"), 0.0),
+        leg2_px=_f(pos.get("leg2_price"), 0.0),
+        leg1_shares=int(pos.get("leg1_shares") or 0),
+        leg2_shares=int(pos.get("leg2_shares") or 0),
+        breakeven_px=_f(pos.get("breakeven_price"), 0.0),
+        atr_abs=_f(pos.get("atr_abs"), 0.0),
+        peak_price=_f(pos.get("peak_price_since_buy"), 0.0) or price,
+        leg1_done=leg1_done,
+        leg2_done=leg2_done,
+        trading_days_held=int(td_held or 0),
+        time_stop_days=int(getattr(cfg, "time_stop_days", 3) or 0),
+        time_stop_min_r=float(getattr(cfg, "time_stop_min_r", 0.5) or 0.0),
+        trail_k=float(getattr(cfg, "trail_k_atr", 1.5) or 1.5),
+        sellable=True,   # T+1 由调用方判（它还要记录 skip 原因）
+        ma20=ma20,
+        ma10=ma10,
+        ma10_late=bool(ma_enabled and now_minute >= late_minute),
+        day_drop_px=day_drop_px,
+        day_rise_px=day_rise_px,
+        timeout=_should_force_timeout(
+            str(pos.get("buy_date") or ""), today, getattr(cfg, "max_hold_days", 0)
+        ),
+        ma_after_breakeven_only=bool(getattr(cfg, "ma_after_breakeven_only", True)),
+    )
+
+
+def _atr_execute_exit(
+    con: Any,
+    pos: Dict[str, Any],
+    *,
+    decision: Any,
+    price: float,
+    day_high: float,
+    day_low: float,
+    order_ts: str,
+    today: str,
+    pre_close: float,
+    cash: float,
+    cfg: PaperTradingConfig,
+) -> float:
+    """执行一笔 ATR 阶梯卖出（可能只卖一腿）。返回更新后的现金。
+
+    对账恒等式（每一腿各自成立）：
+      cost_released = 剩余 net_cost × (卖出股数 / 卖出前股数)
+      pnl           = 卖出现金流入 − cost_released
+      Σ(各腿 pnl)   = 整笔交易净盈亏   ← 这是分腿记账正确的唯一定义
+    """
+    from core.paper_trading import exit_rules_v3 as _x3
+
+    code = str(pos.get("code"))
+    name = str(pos.get("name") or "")
+    shares_before = int(pos.get("shares") or 0)
+    qty = min(int(decision.shares), shares_before)
+    if qty <= 0:
+        return cash
+    exec_price = apply_slippage(float(decision.fill_px or price), "SELL", cfg.slippage_pct)
+    fee = compute_fee(
+        price=exec_price,
+        shares=qty,
+        side="SELL",
+        commission_rate=cfg.commission_rate,
+        commission_min=cfg.commission_min,
+        stamp_tax_rate=cfg.stamp_tax_rate,
+        transfer_fee_rate=cfg.transfer_fee_rate,
+    )
+    net_cost = _f(pos.get("net_cost"), 0.0)
+    cost_released = net_cost * (float(qty) / float(shares_before)) if shares_before > 0 else net_cost
+    pnl = fee.cash_delta - cost_released
+    pnl_pct = (pnl / cost_released) if cost_released > 0 else 0.0
+    buy_px = _f(pos.get("buy_price_exec"), 0.0) or _f(pos.get("buy_price_raw"), 0.0)
+    width = _f(pos.get("stop_width_pct"), 0.0)
+
+    # MFE / MAE / 捕获率（腿级也要记：第一腿的捕获率才是最该看的那个数）
+    _peak = max(
+        _f(pos.get("peak_price_since_buy"), 0.0),
+        _f(pos.get("max_price_since_buy"), 0.0),
+        price, day_high,
+    )
+    _min_raw = _f(pos.get("min_price_since_buy"), 0.0)
+    _min_cands = [v for v in (_min_raw if _min_raw > 0 else None, day_low, price) if v and v > 0]
+    _min_since = min(_min_cands) if _min_cands else price
+    mfe_pct = ((_peak / buy_px) - 1.0) * 100.0 if buy_px > 0 else None
+    mae_pct = ((_min_since / buy_px) - 1.0) * 100.0 if buy_px > 0 else None
+    r_mult = _x3.r_multiple(pnl_pct=pnl_pct, width_pct=width) if width > 0 else None
+    capture = _x3.mfe_capture_ratio(
+        realized_pct=pnl_pct * 100.0, mfe_pct=float(mfe_pct or 0.0)
+    )
+
+    note = (
+        f"last={price:.3f} exec={exec_price:.3f} leg={decision.leg} "
+        f"w={width*100:.2f}%"
+    )
+    if r_mult is not None:
+        note += f" r={r_mult:+.2f}R"
+    if pre_close > 0:
+        note += f" dchg={(price / pre_close - 1.0) * 100.0:.2f}%"
+    if mfe_pct is not None and mae_pct is not None:
+        note += f" mfe={mfe_pct:.2f}% mae={mae_pct:.2f}%"
+    if capture is not None:
+        note += f" cap={capture:.2f}"
+
+    cash += fee.cash_delta
+    seq = _next_seq(con, today, code)
+    store.insert_order(
+        con,
+        {
+            "order_id": _order_id("S", today, code, seq),
+            "client_order_id": f"{ACCOUNT_ID}|{code}|SELL|{today}|{seq}",
+            "side": "SELL",
+            "order_ts": order_ts,
+            "trade_date": today,
+            "pool": str(pos.get("pool") or ""),
+            "code": code,
+            "name": name,
+            "strategy_ids": str(pos.get("strategy_ids") or ""),
+            "strategy_names": str(pos.get("strategy_names") or ""),
+            "signal_score": _f(pos.get("signal_score"), 0.0),
+            "exec_price": exec_price,
+            "shares": int(qty),
+            "gross_amount": fee.gross_amount,
+            "commission": fee.commission,
+            "stamp_tax": fee.stamp_tax,
+            "transfer_fee": fee.transfer_fee,
+            "total_fee": fee.total_fee,
+            "cash_delta": fee.cash_delta,
+            "buy_price_raw": buy_px,
+            "pnl": pnl,
+            "pnl_pct": pnl_pct,
+            "holding_days": _holding_days(str(pos.get("buy_date") or ""), today),
+            "exit_reason": str(decision.reason_code or decision.leg),
+            "skip_reason": None,
+            "note": note,
+            "mfe_pct": mfe_pct,
+            "mae_pct": mae_pct,
+            "both_touched": False,
+            # 【P0 2026-11-30】版本戳继承「仓位进场版本」而非当前配置：
+            # 11-30 前建的 legacy 仓在新版本期被卖出时，流水仍盖旧戳 → 归因表里
+            # 它永远留在旧版本桶（对照组），不会因为「卖出发生在新版本」被混入主组。
+            "rule_version": str(pos.get("rule_version") or getattr(cfg, "rule_version", "") or ""),
+            "sizing_scheme": str(pos.get("sizing_scheme") or ""),
+            # 【2026-11-27】腿级归因
+            "exit_leg": str(decision.leg),
+            "exit_mode": "atr",
+            "r_multiple": r_mult,
+            "peak_price": _peak,
+            "mfe_capture_ratio": capture,
+            "sector": str(pos.get("sector") or ""),
+            "regime_primary": str(pos.get("regime_primary") or ""),
+            "regime_sentiment": str(pos.get("regime_sentiment") or ""),
+            "position_key": str(pos.get("position_key") or f"{code}|{pos.get('buy_date') or today}"),
+        },
+    )
+    remaining = shares_before - qty
+    if remaining <= 0:
+        store.delete_position(con, code)
+        _log.info(
+            "[模拟盘][atr] 清仓 %s %s qty=%d price=%.3f leg=%s pnl=%.2f (%.2f%%)",
+            code, name, qty, exec_price, decision.leg, pnl, pnl_pct * 100.0,
+        )
+    else:
+        store.apply_partial_exit(
+            con, code,
+            sold_shares=int(qty),
+            remaining_shares=int(remaining),
+            cost_released=float(cost_released),
+            new_stop_px=decision.new_stop_px,
+            mark_leg1_done=bool(decision.mark_leg1_done),
+            mark_leg2_done=bool(decision.mark_leg2_done),
+            last_price=price,
+            price_ts=order_ts,
+            peak_price=_peak,
+        )
+        _log.info(
+            "[模拟盘][atr] 分批卖出 %s %s qty=%d/%d price=%.3f leg=%s pnl=%.2f (%.2f%%) 剩余=%d 新止损=%s",
+            code, name, qty, shares_before, exec_price, decision.leg, pnl, pnl_pct * 100.0,
+            remaining, f"{decision.new_stop_px:.3f}" if decision.new_stop_px else "不变",
+        )
+    return cash
+
+
+_LEGACY_LEG_MAP = {
+    EXIT_STOP_LOSS: "STOP",
+    EXIT_TAKE_PROFIT: "LEGACY_TP",
+    EXIT_DAY_DROP: "DAY_DROP",
+    EXIT_DAY_RISE: "DAY_RISE",
+    EXIT_MA20_BREAK: "MA20",
+    EXIT_MA10_LATE_BREAK: "MA10",
+    EXIT_TIMEOUT: "TIMEOUT",
+    EXIT_EXPERIMENT_END: "TIMEOUT",
+}
+
+
+def _legacy_leg_label(reason: Any) -> Optional[str]:
+    """把 legacy 的 exit_reason 映射到统一的腿标签（归因按腿分桶的唯一口径）。"""
+    return _LEGACY_LEG_MAP.get(str(reason or "").strip().upper())
+
+
 @store.write_transaction
 def _on_tick_tx(
     con: Any,
@@ -2100,6 +3054,41 @@ def _on_tick_tx(
         else:
             day_high = price
             day_low = price
+        # ==================== 【2026-11-27】ATR 阶梯出场分支 ====================
+        # 关键：用**持仓行自己的 exit_mode** 决定走哪套规则，而不是当前配置。
+        # 理由：config 从 legacy 切到 atr 时，存量仓位是在旧规则下建的（止损 -3%、无止盈腿），
+        # 半路换成 ATR 阶梯等于「用一个仓位没被优化过的止损宽度去管它」——
+        # 那会把两种口径的样本混在一起，配对差分直接作废。新老仓位各走各的，直到平仓。
+        _pos_exit_mode = str(pos.get("exit_mode") or "legacy").strip().lower()
+        if _pos_exit_mode == "atr":
+            _decision = _atr_exit_decision(
+                pos=pos, price=price, day_high=day_high, day_low=day_low,
+                today=today, now_minute=now_minute, late_minute=late_minute,
+                ma20_map=ma20_map, ma10_map=ma10_map, ma_enabled=ma_enabled,
+                pre_close=pre_close, cfg=cfg,
+            )
+            if _decision is None:
+                held += 1
+                store.update_position_quote(
+                    con, code, last_price=price, price_ts=order_ts,
+                    extreme_high=day_high, extreme_low=day_low,
+                )
+                continue
+            if not _sellable_today(
+                str(pos.get("buy_date") or ""), today, enforce_t_plus_1=bool(cfg.enforce_t_plus_1)
+            ):
+                skipped.append({"code": code, "reason": "T_PLUS_1_LOCKED"})
+                store.update_position_quote(
+                    con, code, last_price=price, price_ts=order_ts,
+                    extreme_high=day_high, extreme_low=day_low,
+                )
+                continue
+            cash = _atr_execute_exit(
+                con, pos, decision=_decision, price=price, day_high=day_high, day_low=day_low,
+                order_ts=order_ts, today=today, pre_close=pre_close, cash=cash, cfg=cfg,
+            )
+            sold += 1
+            continue
         # 【2026-11-19 审计修复】止盈=限价单语义（日内高点触及即成交）；
         # 止损=条件单语义（日内低点穿越即触发；已在线下按采样价=穿价的诚实口径）
         take_fill = _touch_take_fill(price, day_high, take_px)
@@ -2274,7 +3263,17 @@ def _on_tick_tx(
                 "mfe_pct": mfe_pct,
                 "mae_pct": mae_pct,
                 "both_touched": bool(both_touched),
-                "rule_version": str(getattr(cfg, "rule_version", "") or ""),
+                # 【P0 2026-11-30】继承仓位进场版本戳（同 ATR 分支注释：legacy 仓不混入新版本桶）
+                "rule_version": str(pos.get("rule_version") or getattr(cfg, "rule_version", "") or ""),
+                "sizing_scheme": str(pos.get("sizing_scheme") or ""),
+                # 【2026-11-27】legacy 口径也要落腿标签：归因表按 exit_leg 分桶，
+                # legacy 组若全为 NULL，就永远无法与 atr 组同表比较。
+                "exit_leg": _legacy_leg_label(reason),
+                "exit_mode": "legacy",
+                "sector": str(pos.get("sector") or ""),
+                "regime_primary": str(pos.get("regime_primary") or ""),
+                "regime_sentiment": str(pos.get("regime_sentiment") or ""),
+                "position_key": str(pos.get("position_key") or f"{code}|{pos.get('buy_date') or today}"),
             },
         )
         store.delete_position(con, code)

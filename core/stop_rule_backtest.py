@@ -52,8 +52,10 @@ if __package__ in (None, ""):
 
 _log = logging.getLogger(__name__)
 
-MIN_SAMPLE = 10
-STRONG_SAMPLE = 30
+# 【2026-11-28 10→20 / 30→60】与 honest_report 同口径：样本多一点才好下结论。
+# 「样本中等」区间（20~59 笔）只做展示，不参与可信度背书与最优评选。
+MIN_SAMPLE = 20
+STRONG_SAMPLE = 60
 LOT_SIZE = 100
 # 每笔回测的名义本金（用于把「百分比收益」换算成「赚多少钱」的直觉；不参与胜率统计）
 NOMINAL_NOTIONAL = 100000.0
@@ -82,6 +84,24 @@ class StopRuleConfig:
     transfer_fee_rate: float = 0.00001
     # 买入方式：'next_open'（次日开盘，最真实）| 'push_price'（信号价，偏乐观）
     entry_mode: str = "next_open"
+    # ==================== 【2026-11-27 出场阶梯 v3】====================
+    # exit_mode：legacy = 旧固定 -X%/+Y% 规则；atr = ATR 阶梯（与 engine 同一套参数）。
+    # 【为什么回测必须支持新规则】「测的和跑的不是一套规则」是本模块存在的唯一理由；
+    # 引擎切到 ATR 阶梯后回测若仍按 -3%/+6% 算，诚实报告会立刻与现实脱节。
+    exit_mode: str = "legacy"
+    atr_period: int = 14
+    atr_k_stop: float = 1.2
+    stop_cap_ratio: float = 0.045
+    atr_min_bars: int = 15
+    leg1_r: float = 0.8
+    leg2_r: float = 1.5
+    leg1_frac: float = 1.0 / 3.0
+    leg2_frac: float = 1.0 / 3.0
+    breakeven_fee_pct: float = 0.005
+    trail_k_atr: float = 1.5
+    time_stop_days: int = 3
+    time_stop_min_r: float = 0.5
+    ma_after_breakeven_only: bool = True
     # 【2026-11-19 审计补丁A·反事实A/B】出场触发语义（配对差分的唯一变量）：
     #   ohlc       = 现行引擎语义：止盈看日内 high（限价单）、止损看日内 low（条件单）
     #   close_only = 旧 30 秒采样近似：止盈只在「收盘价」越过止盈线时触发（冲高全部丢失）；
@@ -143,6 +163,105 @@ def _fees(buy_px: float, sell_px: float, shares: int, cfg: StopRuleConfig):
     return fb, fs
 
 
+def _simulate_atr_one(
+    buy_px: float,
+    bars: List[Dict[str, Any]],
+    buy_idx: int,
+    cfg: StopRuleConfig,
+) -> Tuple[float, str, int, bool, float]:
+    """ATR 阶梯出场回测（与 engine 的 _atr_exit_decision 同规则、同优先级）。
+
+    返回 (卖出价, 出场原因, 出场下标, 是否双触, 峰值价)。
+
+    【纪律】这里的任何一条判定都必须与 core/paper_trading/exit_rules_v3.decide_exit
+    保持一致 —— 两处规则一旦分叉，「回测口径 = 实盘口径」的承诺就断了。
+    共用的是同一个 decide_exit 函数，本函数只负责把日线 bar 喂成 tick。
+    """
+    from core.paper_trading import exit_rules_v3 as _x3
+
+    # ATR 只用买入日之前的 bar（防前视，与引擎一致）
+    pre_h = [b.get("high", 0.0) for b in bars[:buy_idx]]
+    pre_l = [b.get("low", 0.0) for b in bars[:buy_idx]]
+    pre_c = [b.get("close", 0.0) for b in bars[:buy_idx]]
+    need = max(int(cfg.atr_min_bars), int(cfg.atr_period) + 1)
+    atr_abs = 0.0
+    struct_pct = 0.0
+    if len(pre_c) >= need:
+        atr_abs = _x3.atr_for_entry(pre_h, pre_l, pre_c, asof_counter=len(pre_c),
+                                    period=int(cfg.atr_period))
+        struct_pct = _x3.structural_pct_for_entry(buy_px, pre_h, pre_l, pre_c,
+                                                  asof_counter=len(pre_c))
+    if atr_abs <= 0:
+        # 宽度不可得 → 与引擎 fail-closed 一致：不产生交易（调用方标 pending）
+        return 0.0, "ATR_UNAVAILABLE", buy_idx, False, buy_px
+    shares = 1000  # 股数只影响分批取整口径，不影响收益率
+    plan = _x3.plan_entry(
+        entry_price=buy_px, shares=shares, atr_abs=atr_abs,
+        structural_dist_pct=struct_pct, k_atr=float(cfg.atr_k_stop),
+        stop_cap_ratio=float(cfg.stop_cap_ratio),
+        leg1_r=float(cfg.leg1_r), leg2_r=float(cfg.leg2_r),
+        breakeven_fee_pct=float(cfg.breakeven_fee_pct),
+    )
+    if plan is None:
+        return 0.0, "ATR_UNAVAILABLE", buy_idx, False, buy_px
+
+    shares_left = plan.leg1_shares + plan.leg2_shares + plan.remainder_shares
+    leg1_done = leg2_done = False
+    peak = buy_px
+    # 分批：按「加权平均卖出价」还原总收益（每腿独立计入股数）
+    proceeds = 0.0
+    sold = 0
+    exit_reason = ""
+    exit_idx = buy_idx
+    both = False
+    stop_px = plan.stop_px
+
+    for j in range(buy_idx + 1, len(bars)):
+        b = bars[j]
+        o, h, l, c = (float(b.get(k) or 0.0) for k in ("open", "high", "low", "close"))
+        if o <= 0 or h <= 0 or l <= 0 or c <= 0:
+            continue
+        peak = max(peak, h)
+        # 跳空：开盘已越过止损/止盈 → 按开盘价（诚实，更差）
+        d = _x3.decide_exit(
+            price=c, day_high=h, day_low=l,
+            shares_held=shares_left, entry_price=buy_px, width_pct=plan.width_pct,
+            stop_px=stop_px, leg1_px=plan.leg1_px, leg2_px=plan.leg2_px,
+            leg1_shares=plan.leg1_shares, leg2_shares=plan.leg2_shares,
+            breakeven_px=plan.breakeven_px, atr_abs=atr_abs, peak_price=peak,
+            leg1_done=leg1_done, leg2_done=leg2_done,
+            trading_days_held=j - buy_idx,
+            time_stop_days=int(cfg.time_stop_days),
+            time_stop_min_r=float(cfg.time_stop_min_r),
+            trail_k=float(cfg.trail_k_atr),
+        )
+        if d is None:
+            continue
+        fill = float(d.fill_px)
+        # 跳空修正：开盘方向更差时按开盘价
+        if d.close_all and o < fill and o <= stop_px + 1e-9:
+            fill = o
+        qty = min(int(d.shares), shares_left)
+        if qty <= 0:
+            continue
+        proceeds += fill * qty
+        sold += qty
+        shares_left -= qty
+        exit_idx = j
+        exit_reason = d.leg
+        if d.mark_leg1_done:
+            leg1_done = True
+            stop_px = max(stop_px, plan.breakeven_px)
+        if d.mark_leg2_done:
+            leg2_done = True
+        if shares_left <= 0:
+            break
+    if sold <= 0:
+        return 0.0, "NO_EXIT", buy_idx, False, peak
+    avg_sell = proceeds / sold
+    return avg_sell, exit_reason, exit_idx, both, peak
+
+
 def simulate_one(
     entry: Dict[str, Any],
     bars: List[Dict[str, Any]],
@@ -152,7 +271,18 @@ def simulate_one(
     ts_code = str(entry.get("ts_code") or "")
     strat = entry.get("strategy_ids") or []
     if isinstance(strat, str):
-        strat = [x.strip() for x in strat.replace("|", ",").split(",") if x.strip()]
+        # 【2026-11-30 P0 修复·碎片】signal_log.strategy_ids 是列表字符串
+        # （'["P5-05A", "P5-03A", "P5-08"]'）。旧实现按逗号 split，产出
+        # '["P5-05A"' / '"P5-03A"' / '"P5-08"]' —— 每个战法都被拆成带 JSON 引号/括号的碎片，
+        # 回测聚合按字符串分桶 → 同一战法被拆成 3~4 个桶，红牌表据此落盘出 '"P5-13C"' 这类脏 ID。
+        # 改为走 registry 的原子 ID 抽取（正则），一次把碎片还原成 P5-05A / P5-03A / P5-08。
+        try:
+            from core.strategy_id_registry import parse_atomic_strategy_ids
+
+            _ids = parse_atomic_strategy_ids(strat)
+        except Exception:
+            _ids = []
+        strat = _ids if _ids else [x.strip() for x in strat.replace("|", ",").split(",") if x.strip()]
     tr = Trade(
         ts_code=ts_code, strategy_ids=list(strat),
         name=str(entry.get("name") or ""), pool=str(entry.get("pool") or ""),
@@ -199,6 +329,35 @@ def simulate_one(
         tr.status = "pending"
         return tr
     tr.entry_price = buy_px
+
+    # ==================== 【2026-11-27】ATR 阶梯分支 ====================
+    # 用同一套 decide_exit 规则跑日线；与引擎的区别只有「喂 tick 的粒度」
+    # （引擎 30 秒采样 + 日内 high/low，回测用日线 OHLC）。
+    if str(getattr(cfg, "exit_mode", "legacy") or "legacy").strip().lower() == "atr":
+        avg_sell, _leg, _eidx, _both, _peak = _simulate_atr_one(buy_px, bars, buy_idx, cfg)
+        if avg_sell <= 0 or _leg in ("ATR_UNAVAILABLE", "NO_EXIT"):
+            tr.status = "pending"
+            return tr
+        sell_px = _slip(avg_sell, "SELL", cfg.slippage_pct)
+        if sell_px <= 0:
+            tr.status = "pending"
+            return tr
+        tr.exit_price = sell_px
+        tr.exit_reason = _leg
+        tr.exit_date = str(bars[_eidx].get("trade_date") or "")
+        tr.holding_days = _eidx - buy_idx
+        tr.both_touched = bool(_both)
+        shares = int(NOMINAL_NOTIONAL / buy_px) // LOT_SIZE * LOT_SIZE
+        if shares <= 0:
+            shares = LOT_SIZE
+        tr.shares = shares
+        fb, fs = _fees(buy_px, sell_px, shares, cfg)
+        tr.net_pnl = fs.cash_delta + fb.cash_delta
+        cost_basis = -fb.cash_delta
+        tr.net_pnl_pct = (tr.net_pnl / cost_basis * 100.0) if cost_basis > 0 else 0.0
+        tr.status = "ok"
+        return tr
+
     take_px = _round_price(buy_px * (1.0 + cfg.take_profit_pct / 100.0))
     stop_px = _round_price(buy_px * (1.0 + cfg.stop_loss_pct / 100.0))
 
@@ -326,8 +485,27 @@ def simulate_one(
     return tr
 
 
-def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict[str, Any]:
-    """按战法聚合已成交（status=ok）的交易。"""
+def aggregate(
+    trades: List[Trade],
+    cfg: Optional[StopRuleConfig] = None,
+    *,
+    signal_dates: Optional[Dict[int, str]] = None,
+) -> Dict[str, Any]:
+    """按战法聚合已成交（status=ok）的交易。
+
+    【2026-11-30 P0 修复·代际归一】
+    旧实现直接拿 Trade.strategy_ids 分桶，而该字段来自 signal_log.strategy_ids
+    的逗号 split —— 两个叠加的污染：
+      ① 碎片桶：'["P5-05A"' / '"P5-05A"]' / '"P5-05A"' 被当成三个不同战法；
+      ② 裸号跨代际混账：旧 08（超级中军点火）与新 08（趋势质量）落在同一个 "P5-08" 桶。
+    结果红牌表「拦错方向」。现在统一走 core.strategy_generations：
+      先按信号日折算到现行编号（旧号迁移、已删除别名丢弃），再分桶。
+    没有任何一行的编号能披露代际时（signal_dates 缺省），按交易日实际行为准 ——
+    Trade.signal_date 本身可用于判定期次，故这里优先用它。
+    """
+    from core.strategy_generations import canonicalize_many
+    from core.strategy_id_registry import parse_atomic_strategy_ids
+
     ok = [t for t in trades if t.status == "ok"]
     agg: Dict[str, Dict[str, Any]] = {}
 
@@ -339,7 +517,13 @@ def aggregate(trades: List[Trade], cfg: Optional[StopRuleConfig] = None) -> Dict
         return agg[cid]
 
     for t in ok:
-        for cid in t.strategy_ids:
+        # 期次以该笔信号自己的 signal_date 为准（Trade.signal_date 已是 YYYYMMDD）
+        era_date = t.signal_date or (signal_dates or {}).get(id(t)) or ""
+        # 兜底：即便上游仍传进带 JSON 引号/括号的碎片，也在这里还原成原子 ID
+        raw_ids: List[str] = []
+        for x in (t.strategy_ids or []):
+            raw_ids.extend(parse_atomic_strategy_ids(x) or [str(x)])
+        for cid in canonicalize_many(raw_ids, era_date):
             b = _bucket(cid)
             b["n"] += 1
             b["pnls"].append(t.net_pnl)
@@ -476,6 +660,34 @@ def load_signal_entries(
     return entries, since
 
 
+def exit_cfg_kwargs_from_paper(pc: Any) -> Dict[str, Any]:
+    """从模拟盘配置对象提取「出场口径」参数（StopRuleConfig 可直接 ** 展开）。
+
+    【2026-12 唯一来源】出场阶梯 v3 参数此前在三处各抄一份：
+      · run_stop_rule_backtest(use_paper_config=True) 的默认加载；
+      · honest_report 正向/悲观两条回测；
+      · tools 里的手动回测。
+    悲观口径漏传 exit_mode 的断层就是这么来的（引擎跑 ATR、悲观口径按 legacy 算）。
+    现在所有路径都从这里取，口径再分叉只可能是有人绕开本函数。
+    """
+    return {
+        "exit_mode": str(getattr(pc, "exit_mode", "legacy") or "legacy"),
+        "atr_period": int(getattr(pc, "atr_period", 14)),
+        "atr_k_stop": float(getattr(pc, "atr_k_stop", 1.2)),
+        "stop_cap_ratio": float(getattr(pc, "stop_cap_ratio", 0.045)),
+        "atr_min_bars": int(getattr(pc, "atr_min_bars", 15)),
+        "leg1_r": float(getattr(pc, "leg1_r", 0.8)),
+        "leg2_r": float(getattr(pc, "leg2_r", 1.5)),
+        "leg1_frac": float(getattr(pc, "leg1_frac", 1.0 / 3.0)),
+        "leg2_frac": float(getattr(pc, "leg2_frac", 1.0 / 3.0)),
+        "breakeven_fee_pct": float(getattr(pc, "breakeven_fee_ratio", 0.005)),
+        "trail_k_atr": float(getattr(pc, "trail_k_atr", 1.5)),
+        "time_stop_days": int(getattr(pc, "time_stop_days", 3)),
+        "time_stop_min_r": float(getattr(pc, "time_stop_min_r", 0.5)),
+        "ma_after_breakeven_only": bool(getattr(pc, "ma_after_breakeven_only", True)),
+    }
+
+
 def run_stop_rule_backtest(
     con: Any,
     *,
@@ -508,6 +720,9 @@ def run_stop_rule_backtest(
                 commission_min=pc.commission_min,
                 stamp_tax_rate=pc.stamp_tax_rate,
                 transfer_fee_rate=pc.transfer_fee_rate,
+                # 【2026-11-27】出场口径必须同源：引擎切 ATR 阶梯后，回测若仍按
+                # 固定 -3%/+6% 算，诚实报告/战法榜立刻与现实脱节（「测的≠跑的」）。
+                **exit_cfg_kwargs_from_paper(pc),
             )
         except Exception as e:  # noqa: BLE001
             _log.warning("[止损规则回测] 读模拟盘配置失败，用默认值: %s", e)
@@ -685,6 +900,7 @@ __all__ = [
     "aggregate",
     "run_stop_rule_backtest",
     "format_report",
+    "exit_cfg_kwargs_from_paper",
     "MIN_SAMPLE",
     "STRONG_SAMPLE",
 ]

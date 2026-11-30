@@ -18,8 +18,8 @@ core/go_live_gate.py — 实盘放行门禁（负期望期唯一的刹车）
   · 给未来任何"实盘执行器"一个 assert_live_allowed()，不通过就抛异常。
 
 【放行标准（全部满足才 allowed=true）】
-  1. 样本量：已平仓笔数 >= MIN_TRADES(60)
-  2. 独立样本：覆盖 >= MIN_INDEPENDENT_DAYS(20) 个不同信号日
+  1. 样本量：已平仓笔数 >= MIN_TRADES(100)
+  2. 独立样本：覆盖 >= MIN_INDEPENDENT_DAYS(30) 个不同信号日
      —— 167 笔落在 15 天里，本质是「1 个样本」，不能当 167 个独立证据
   3. 悲观口径期望 > 0（用悲观口径，不用乐观口径）
   4. 悲观口径盈利因子 >= MIN_PROFIT_FACTOR(1.2)
@@ -43,11 +43,14 @@ _log = logging.getLogger(__name__)
 
 BJ_TZ = timezone(timedelta(hours=8))
 
-MIN_TRADES = 60
-MIN_INDEPENDENT_DAYS = 20
+# 【2026-11-28 样本门槛上调 60→100 / 20→30 / 红牌 20→30】用户口径：样本还是多一点更好。
+# 60 笔 + 20 天在统计上仍偏薄（均值 CI 宽度随 1/√n 收缩，60 笔的 ±1.6σ 下界很松），
+# 而门禁管的是真钱 —— 门槛高一档的代价只是「多等一个月」，门槛低一档的代价是持续放血。
+MIN_TRADES = 100
+MIN_INDEPENDENT_DAYS = 30
 MIN_PROFIT_FACTOR = 1.2
 # 红牌：样本 >= RED_CARD_MIN_TRADES 且期望 <= RED_CARD_MAX_EXPECTANCY(%) → 停用
-RED_CARD_MIN_TRADES = 20
+RED_CARD_MIN_TRADES = 30
 RED_CARD_MAX_EXPECTANCY = -1.0
 # 置信度倍数：单侧 95% → z=1.645（正态近似；n>=60 时足够）
 Z_95 = 1.645
@@ -166,9 +169,20 @@ def evaluate(
         pf_raw = use.get("profit_factor")
         pf = None if pf_raw == float("inf") else _f(pf_raw, 0.0)
 
-        # 逐笔净收益率（用于置信区间）。rows 只有聚合值，这里按战法样本近似重建：
-        # 无法逐笔还原时退化为「按笔数加权离散度」——用全局均值与战法均值之差估方差。
-        pcts = _approx_trade_pcts(rows)
+        # 逐笔净收益率（用于置信区间）。
+        # 【2026-12 第二批·CI 真实逐笔】优先用报告里的真实逐笔样本（honest_report
+        # 在回测结果里带出 trade_pcts，悲观/乐观口径各一份）。旧实现只在聚合行上
+        # 「按战法均值重复 n 次」重建样本 —— 组内方差被抹掉 → CI 系统性偏窄 → 门禁偏松。
+        # 真实逐笔拿不到时（旧报告/异常）才退回聚合近似，并显式标记口径。
+        real_pcts = pess.get("trade_pcts") if ps else None
+        if not real_pcts:
+            real_pcts = report.get("trade_pcts")
+        if real_pcts:
+            pcts = [float(x) for x in real_pcts if isinstance(x, (int, float))]
+            ci_basis = "per_trade"
+        else:
+            pcts = _approx_trade_pcts(rows)
+            ci_basis = "aggregate_approx"
         ci_low = ci_lower_bound(pcts) if pcts else None
         if independent_days is None:
             independent_days = count_independent_days(con)
@@ -209,6 +223,7 @@ def evaluate(
                 "win_rate": round(wr, 1),
                 "profit_factor": pf,
                 "ci_lower_95": None if ci_low is None else round(ci_low, 2),
+                "ci_basis": ci_basis,
                 "caliber": "pessimistic" if ps else "optimistic",
                 "poll_lag_slippage_pct": pess.get("poll_lag_slippage_pct"),
             },
@@ -221,6 +236,9 @@ def evaluate(
             },
             "red_cards": red_cards,
             "sample_ok": n >= MIN_TRADES and independent_days >= MIN_INDEPENDENT_DAYS,
+            # 【P0-1 2026-11-30】标出红牌表的编号代际口径。旧表（无此字段）由
+            # red_card_gate 按旧→新折算；新表为 current，红牌闸直接可用。
+            "strategy_id_era": "current",
         }
         return verdict
     except Exception as e:  # noqa: BLE001
@@ -232,16 +250,17 @@ def evaluate(
             "metrics": {},
             "red_cards": [],
             "sample_ok": False,
+            "strategy_id_era": "current",
         }
 
 
 def _approx_trade_pcts(rows: List[Dict[str, Any]]) -> List[float]:
     """用「每个战法的样本数 + 期望值」重建近似逐笔样本，供 CI 估计使用。
 
-    说明：stop_rule_backtest 的 rows 只有聚合值。这里按 n 次重复每组的均值，
-    得到的是**保守偏窄**的方差估计（组内方差被忽略 → CI 更容易通过）。
-    为了不因此变宽松，另加一条硬约束：组间极差必须显著（见 evaluate 的 pf/期望门槛）。
-    真实逐笔数据的 CI 在 signals 层面（signal_pnl）可另行计算，后续可替换。
+    【2026-12 第二批】这是**降级兜底**：正常路径已改用报告里的真实逐笔
+    （honest_report → trade_pcts / pessimistic.trade_pcts）。本函数只在旧报告或
+    逐笔样本缺失时使用 —— 它按 n 次重复每组的均值，组内方差被忽略 → CI 偏窄 → 门禁偏松，
+    所以 verdict.metrics.ci_basis 会标记 aggregate_approx，报表必须照实披露。
     """
     pcts: List[float] = []
     for r in rows or []:
@@ -365,7 +384,7 @@ def _self_test() -> None:
     # 红牌：样本够 + 期望 <= -1% 才红牌；样本不足不红牌
     # 【V35】fixtures 用新编号（旧05A→P5-07、旧13C→P5-19、旧08→P5-13）
     reds = build_red_cards([
-        {"strategy_id": "P5-07", "n": 25, "avg_pnl_pct": -3.1, "win_rate": 20.0, "profit_factor": 0.4},
+        {"strategy_id": "P5-07", "n": 35, "avg_pnl_pct": -3.1, "win_rate": 20.0, "profit_factor": 0.4},
         {"strategy_id": "P5-19", "n": 5, "avg_pnl_pct": -9.0, "win_rate": 0.0, "profit_factor": 0.0},
         {"strategy_id": "P5-13", "n": 30, "avg_pnl_pct": -0.5, "win_rate": 45.0, "profit_factor": 0.9},
     ])
@@ -390,6 +409,16 @@ def _self_test() -> None:
     assert v["metrics"]["caliber"] == "pessimistic"
     assert abs(v["metrics"]["avg_pnl_pct"] - (-2.43)) < 1e-6
     assert len(v["red_cards"]) == 2, v["red_cards"]
+    # 【2026-12 第二批】无逐笔样本 → 降级聚合近似，且必须如实标记口径
+    assert v["metrics"].get("ci_basis") == "aggregate_approx", v["metrics"]
+
+    # 真实逐笔优先：带 trade_pcts 时 CI 必须按逐笔方差算（高离散 → 下限明显低于均值重复法）
+    fake2 = dict(fake_report)
+    fake2["pessimistic"] = dict(fake_report["pessimistic"],
+                                trade_pcts=[3.0, -9.0] * 30)
+    v2 = evaluate(None, report=fake2, independent_days=31)
+    assert v2["metrics"].get("ci_basis") == "per_trade", v2["metrics"]
+    assert v2["metrics"]["ci_lower_95"] is not None and v2["metrics"]["ci_lower_95"] < 0, v2["metrics"]
 
     # 体检不可用 → fail-closed
     assert evaluate(None, report={"available": False, "error": "boom"})["allowed"] is False

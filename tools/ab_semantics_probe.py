@@ -52,9 +52,11 @@ def main() -> int:
             print("  样例:", s)
     except Exception as e:  # noqa: BLE001
         print(f"  [WARN] signal_log 体检失败: {e}")
-    from core.stop_rule_backtest import StopRuleConfig, run_stop_rule_backtest
+    from core.stop_rule_backtest import StopRuleConfig, exit_cfg_kwargs_from_paper, run_stop_rule_backtest
 
     # 与模拟盘同参：当日两条线处于 shadow（不执行）→ 回测按 0；只切换成交语义这一个变量
+    # 【2026-12 第二批】出场口径（exit_mode/ATR 阶梯）同样从模拟盘配置取：对比必须发生在
+    # 「引擎正在跑的规则」上，否则反事实 A/B 验证的是另一套规则里的语义差异。
     try:
         from core.paper_trading.config import load_config as _load_paper_cfg
 
@@ -66,7 +68,9 @@ def main() -> int:
             day_rise_exit_pct=0.0,
             max_hold_days=int(getattr(_pc, "max_hold_days", 0)),
             slippage_pct=float(_pc.slippage_pct),
+            **exit_cfg_kwargs_from_paper(_pc),
         )
+        print(f"[口径] 出场={base.get('exit_mode')}（与模拟盘同源）")
     except Exception as e:  # noqa: BLE001
         print(f"[口径] 读取模拟盘配置失败（用模块默认）: {e}")
         base = {}

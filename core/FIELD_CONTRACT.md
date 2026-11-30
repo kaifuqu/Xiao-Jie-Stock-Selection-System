@@ -443,7 +443,7 @@ avg_excess_blend / beat_blend_rate`。
 | `avg_return` / `avg_excess` / `avg_max_drawdown` / `avg_max_profit` | float \| None | 同上 NULL 安全 |
 | `pools` | list[str] | 小写池名；缺省时从 `pool_rows` 回填 |
 | `pool_rows` | list[dict] | `{pool, n_days, n_signals, win_rate}`，脏行已剔除 |
-| `sample_tier` | str | 零样本 / 样本偏少(1-9) / 样本中等(10-29) / 样本充足(≥30) |
+| `sample_tier` | str | 零样本 / 样本偏少(1-19) / 样本中等(20-59) / 样本充足(≥60) |
 
 **口径冻结（代码级强制）**：
 `normalize_stats()` 会**物理 pop** 掉 `FORBIDDEN_FIELDS`

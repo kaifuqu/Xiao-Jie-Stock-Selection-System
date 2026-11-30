@@ -1,4 +1,4 @@
-﻿# 小杰AI选股系统 Pro V26.88 — Streamlit 主程序与核心引擎依赖快照（交钥匙部署用 pip 安装）
+# 小杰AI选股系统 Pro V26.88 — Streamlit 主程序与核心引擎依赖快照（交钥匙部署用 pip 安装）
 # 安装：python -m pip install -r requirements.txt
 #
 # 【重要 · V30.1 2026-10-16】本文件是「版本下限」，pip 会解析成各包最新版。
@@ -22,3 +22,10 @@ aiohttp>=3.9.0
 altair>=5.0.0
 openpyxl>=3.1.0
 filelock>=3.13.0
+
+# ---- 开发/测试依赖（生产部署可跳过；跑回归时安装）----
+# 安装：python -m pip install -r requirements.txt pytest
+# 运行：python -m pytest tests/ -q
+# 说明：tests/ 覆盖 p*_screener 纯函数、评分契约、config↔YAML 死键棘轮。
+#       pytest 不进 requirements.lock（生产运行不需要测试框架）。
+pytest>=8.0.0

@@ -29,7 +29,9 @@ from core.paper_trading.schema import ALL_TABLES
 
 _log = logging.getLogger(__name__)
 
-MIN_SAMPLE = 10
+# 样本门槛【2026-11-28 10→20 / 「样本充足」30→60：样本多一点才好下结论】
+MIN_SAMPLE = 20
+STRONG_SAMPLE = 60
 
 
 def _f(v: Any, d: float = 0.0) -> float:
@@ -429,7 +431,7 @@ def _build_leaderboard(
             "day_rise_rate": (b["day_rise_count"] / n * 100.0) if n > 0 else 0.0,
             "avg_holding_days": (sum(b["holding_days_list"]) / n) if n > 0 else 0.0,
             "sample_ok": n >= MIN_SAMPLE,
-            "sample_label": ("样本充足" if n >= 30 else ("样本中等" if n >= MIN_SAMPLE else "样本不足")),
+            "sample_label": ("样本充足" if n >= STRONG_SAMPLE else ("样本中等" if n >= MIN_SAMPLE else "样本不足")),
         }
         out.append(row)
     out.sort(key=lambda r: (r["sample_ok"], r["win_rate"], r["total_pnl"]), reverse=True)

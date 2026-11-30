@@ -33,8 +33,12 @@ from typing import Any, Dict, List, Optional
 
 _log = logging.getLogger(__name__)
 
-MIN_SAMPLE = 10
-STRONG_SAMPLE = 30
+# 【2026-11-28 样本门槛上调 10→20 / 30→60】用户口径：样本还是多一点更好。
+# 10 笔时胜率标准误约 ±16pct，60 笔时降到 ±6pct —— 这才是「能下结论」的量级。
+# 上调后短期内更多战法会落进「样本不足」，那正是想要的效果：
+# 宁可在报告里写「不知道」，也不要拿三四笔的运气当结论。
+MIN_SAMPLE = 20
+STRONG_SAMPLE = 60
 
 
 def _f(v: Any, d: float = 0.0) -> float:
@@ -45,6 +49,26 @@ def _f(v: Any, d: float = 0.0) -> float:
         return d if fv != fv else fv
     except (TypeError, ValueError):
         return d
+
+
+def _collect_trade_pcts(trades: List[Dict[str, Any]]) -> List[float]:
+    """从回测逐笔流水提取净收益率样本（%）。
+
+    【2026-12】供 go_live_gate 的 95% 置信下限使用：聚合行（rows）只有战法均值，
+    用它重复 n 次会系统性低估方差 → CI 偏窄 → 门禁偏松。这里给真实逐笔值，
+    方差才是真的。非法/缺失的行直接跳过（不拿 0 当收益去稀释样本）。
+    """
+    out: List[float] = []
+    for t in trades or []:
+        try:
+            if str(t.get("status") or "") != "ok":
+                continue
+            v = float(t.get("net_pnl_pct"))
+            if v == v:  # NaN 过滤
+                out.append(v)
+        except (TypeError, ValueError):
+            continue
+    return out
 
 
 def build_honest_report(
@@ -74,6 +98,18 @@ def build_honest_report(
         # 【2026-11-17】当日跌幅/涨幅离场阈值同样取自模拟盘配置（与引擎实时口径一致）
         day_drop_pct: Optional[float] = None
         day_rise_pct: Optional[float] = None
+        # 【2026-11-27】出场口径参数：默认从模拟盘配置读，保证「测的 == 跑的」。
+        # 引擎切 ATR 阶梯后，这些默认值必须跟着走，否则本报告会拿旧规则的数字
+        # 去评价新规则的引擎 —— 那正是本模块当初被创建出来要消灭的错误。
+        #
+        # 【2026-12 修复·悲观口径补 ATR】此前悲观口径 pess_cfg 只传了 tp/sl/滑点，
+        # exit_mode 缺省 legacy —— 引擎跑 ATR、悲观回测却按旧规则重算，
+        # 放行门禁（按悲观口径判）拿的是「另一套规则」的钱，恰好违反本模块红线。
+        # 现在出场口径统一从 stop_rule_backtest.exit_cfg_kwargs_from_paper 取，
+        # 正向/悲观两条回测共用同一份参数，悲观口径的唯一变量只剩「滑点」。
+        from core.stop_rule_backtest import exit_cfg_kwargs_from_paper
+
+        exit_cfg_kwargs: Dict[str, Any] = exit_cfg_kwargs_from_paper(None)
         if take_profit_pct is None or stop_loss_pct is None or slippage_pct is None or max_hold_days is None:
             try:
                 from core.paper_trading.config import load_config
@@ -85,6 +121,7 @@ def build_honest_report(
                 max_hold_days = int(getattr(pc, "max_hold_days", 0)) if max_hold_days is None else max_hold_days
                 day_drop_pct = float(getattr(pc, "day_drop_exit_pct", -3.0))
                 day_rise_pct = float(getattr(pc, "day_rise_exit_pct", 6.0))
+                exit_cfg_kwargs = exit_cfg_kwargs_from_paper(pc)
                 # 【2026-11-19 审计修复·双锚点冲突】当日两条线在模拟盘是 shadow（只记录不执行）时，
                 # 回测也必须按 0 处理：保证「测的和跑的是同一套规则」，否则回测会系统性地
                 # 假设两条噪声线存在，持续低估/歪曲所有战法表现。
@@ -99,6 +136,14 @@ def build_honest_report(
                 # 配置不可读 → 与引擎默认口径一致：当日两条线按 shadow（0）处理
                 day_drop_pct = 0.0
                 day_rise_pct = 0.0
+        _exit_mode = str(exit_cfg_kwargs.get("exit_mode") or "legacy")
+        _atr_period = int(exit_cfg_kwargs.get("atr_period") or 14)
+        _atr_k_stop = float(exit_cfg_kwargs.get("atr_k_stop") or 1.2)
+        _stop_cap_ratio = float(exit_cfg_kwargs.get("stop_cap_ratio") or 0.045)
+        _leg1_r = float(exit_cfg_kwargs.get("leg1_r") or 0.8)
+        _leg2_r = float(exit_cfg_kwargs.get("leg2_r") or 1.5)
+        _trail_k_atr = float(exit_cfg_kwargs.get("trail_k_atr") or 1.5)
+        _time_stop_days = int(exit_cfg_kwargs.get("time_stop_days") or 3)
 
         cfg = StopRuleConfig(
             take_profit_pct=float(take_profit_pct),
@@ -107,6 +152,8 @@ def build_honest_report(
             day_rise_exit_pct=float(6.0 if day_rise_pct is None else day_rise_pct),
             max_hold_days=int(max_hold_days),
             slippage_pct=float(slippage_pct),
+            # 【2026-11-27】出场口径必须与引擎同源（否则「诚实报告」会按旧规则算新规则的钱）
+            **exit_cfg_kwargs,
         )
         res = run_stop_rule_backtest(con, cfg=cfg, pool=pool, lookback_days=lookback_days)
         if not res.get("available"):
@@ -118,6 +165,7 @@ def build_honest_report(
         losing = [r for r in rows if r["n"] >= MIN_SAMPLE and r["avg_pnl_pct"] < 0]
         # 悲观口径：出场监控 30s 一拍，真实成交劣于回测假设价，追加轮询滞后滑点重算一遍。
         # 放行门禁按悲观口径判（go_live_gate），乐观口径只用于和历史数字对齐。
+        # 【2026-12 修复】出场口径与正向回测完全同源（exit_cfg_kwargs），唯一变量 = 滑点。
         pess: Optional[Dict[str, Any]] = None
         pess_slippage = float(slippage_pct) + float(poll_lag_slippage_pct)
         try:
@@ -128,6 +176,7 @@ def build_honest_report(
                 day_rise_exit_pct=float(6.0 if day_rise_pct is None else day_rise_pct),
                 max_hold_days=int(max_hold_days),
                 slippage_pct=pess_slippage,
+                **exit_cfg_kwargs,
             )
             pres = run_stop_rule_backtest(con, cfg=pess_cfg, pool=pool, lookback_days=lookback_days)
             if pres.get("available"):
@@ -135,6 +184,8 @@ def build_honest_report(
                     "summary": pres.get("summary") or {},
                     "poll_lag_slippage_pct": float(poll_lag_slippage_pct),
                     "slippage_pct": pess_slippage,
+                    # 【2026-12】悲观口径的逐笔净收益样本（CI/门禁用它算真实方差，勿再用聚合均值近似）
+                    "trade_pcts": _collect_trade_pcts(pres.get("trades") or []),
                 }
         except Exception as e:  # noqa: BLE001
             _log.warning("[诚实报告] 悲观口径回测失败（已跳过）: %s", e)
@@ -145,6 +196,9 @@ def build_honest_report(
             "best": best,
             "losing": losing,
             "pessimistic": pess,
+            # 【2026-12】乐观口径逐笔净收益（与 pessimistic.trade_pcts 同构），
+            # go_live_gate 的 CI 用真实逐笔方差，而不是「按战法均值重复 n 次」的假样本。
+            "trade_pcts": _collect_trade_pcts(res.get("trades") or []),
             "pending_count": int(res.get("pending_count") or 0),
             "config": {
                 "take_profit_pct": take_profit_pct,
@@ -153,6 +207,14 @@ def build_honest_report(
                 "day_rise_exit_pct": (6.0 if day_rise_pct is None else day_rise_pct),
                 "max_hold_days": max_hold_days,
                 "slippage_pct": slippage_pct,
+                "exit_mode": _exit_mode,
+                "atr_period": _atr_period,
+                "atr_k_stop": _atr_k_stop,
+                "stop_cap_pct": _stop_cap_ratio * 100.0,
+                "leg1_r": _leg1_r,
+                "leg2_r": _leg2_r,
+                "trail_k_atr": _trail_k_atr,
+                "time_stop_days": _time_stop_days,
                 "pool": pool or "全池",
             },
         }
@@ -191,10 +253,25 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
     if _dd < 0 or _dr > 0:
         _day_txt = f"当日跌幅{_dd}%离场 / 当日涨幅+{_dr}%离场 / "
     else:
-        # 【2026-11-19 审计修复】当日两条线处于影子模式：回测不再模拟它们
+        # 当日两条线未启用时（shadow 只记录不执行）必须说清楚：
+        # 报告写着「-3% 离场」而引擎其实不执行，是最典型的自欺。
         _day_txt = "当日涨跌线：影子模式（仅记录不执行） / "
+    _exit_mode = str(cfg.get("exit_mode") or "legacy").strip().lower()
+    if _exit_mode == "atr":
+        # 【2026-11-27】ATR 阶梯口径必须显式写进报告头：
+        # 读者只有看到「宽度由波动决定 + 分批 + 保本 + 时间止损」，
+        # 才能把这份报告的数字和旧 -3%/+6% 的报告区分开（口径不同不可横比）。
+        _rule_txt = (
+            f"ATR{int(cfg.get('atr_period') or 14)}止损"
+            f"（{float(cfg.get('atr_k_stop') or 1.2):.1f}×ATR，上限{float(cfg.get('stop_cap_pct') or 4.5):.1f}%）"
+            f" / 分批 +{float(cfg.get('leg1_r') or 0.8):.1f}R→+{float(cfg.get('leg2_r') or 1.5):.1f}R"
+            f"（各自卖 1/3，首腿后保本）/ 余仓 {float(cfg.get('trail_k_atr') or 1.5):.1f}×ATR 移动止盈"
+            f" / T+{int(cfg.get('time_stop_days') or 3)} 时间止损 / "
+        )
+    else:
+        _rule_txt = f"+{cfg.get('take_profit_pct')}%止盈 / {cfg.get('stop_loss_pct')}%止损 / "
     lines.append(
-        f"> 规则：+{cfg.get('take_profit_pct')}%止盈 / {cfg.get('stop_loss_pct')}%止损 / "
+        f"> 规则：{_rule_txt}"
         f"{_day_txt}"
         f"{_hold_txt}滑点{cfg.get('slippage_pct')}% / "
         f"次日开盘买入 / 全部费用已扣（净口径）"
@@ -360,10 +437,10 @@ def _self_test() -> None:
     fake = {
         "available": True,
         "rows": [
-            {"strategy_id": "P5-13", "n": 35, "win_rate": 65.7, "avg_pnl_pct": 3.21,
+            {"strategy_id": "P5-13", "n": 65, "win_rate": 65.7, "avg_pnl_pct": 3.21,
              "take_rate": 60.0, "stop_rate": 25.7, "avg_hold_days": 3.2,
              "profit_factor": 2.4, "sample_ok": True, "sample_label": "样本充足"},
-            {"strategy_id": "P5-07", "n": 60, "win_rate": 33.3, "avg_pnl_pct": -5.1,
+            {"strategy_id": "P5-07", "n": 80, "win_rate": 33.3, "avg_pnl_pct": -5.1,
              "take_rate": 20.0, "stop_rate": 70.0, "avg_hold_days": 2.1,
              "profit_factor": 0.55, "sample_ok": True, "sample_label": "样本充足"},
             {"strategy_id": "P5-19", "n": 4, "win_rate": 75.0, "avg_pnl_pct": 2.0,
@@ -372,10 +449,10 @@ def _self_test() -> None:
         ],
         "summary": {"n_trades": 99, "win_rate": 45.5, "avg_pnl_pct": -1.2,
                     "profit_factor": 0.88, "total_pnl_amt": -12000.0},
-        "best": {"strategy_id": "P5-13", "n": 35, "win_rate": 65.7, "avg_pnl_pct": 3.21,
+        "best": {"strategy_id": "P5-13", "n": 65, "win_rate": 65.7, "avg_pnl_pct": 3.21,
                  "take_rate": 60.0, "stop_rate": 25.7, "avg_hold_days": 3.2,
                  "profit_factor": 2.4, "sample_ok": True, "sample_label": "样本充足"},
-        "losing": [{"strategy_id": "P5-07", "n": 60, "win_rate": 33.3, "avg_pnl_pct": -5.1,
+        "losing": [{"strategy_id": "P5-07", "n": 80, "win_rate": 33.3, "avg_pnl_pct": -5.1,
                     "take_rate": 20.0, "stop_rate": 70.0, "avg_hold_days": 2.1,
                     "profit_factor": 0.55, "sample_ok": True, "sample_label": "样本充足"}],
         "pending_count": 12,

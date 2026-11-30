@@ -54,12 +54,14 @@ def main() -> int:
     import duckdb
 
     from core.stop_rule_backtest import (
-        StopRuleConfig, _load_bars, load_signal_entries, simulate_one,
+        StopRuleConfig, _load_bars, exit_cfg_kwargs_from_paper, load_signal_entries, simulate_one,
     )
 
     con = duckdb.connect(args.db, read_only=True)
 
-    # 基参：与模拟盘同口径（当日两条线 shadow 中 → 按 0），A/B 只差 touch_mode
+    # 基参：与模拟盘同口径（当日两条线 shadow 中 → 按 0），A/B 只差 touch_mode。
+    # 【2026-12 第二批】出场口径（exit_mode/ATR 阶梯）也必须与模拟盘同源：
+    # 否则 A/B 两组都在按 legacy 测，「语义修复的净效果」和真实引擎无关。
     try:
         from core.paper_trading.config import load_config as _load_paper_cfg
 
@@ -71,8 +73,10 @@ def main() -> int:
             day_rise_exit_pct=0.0,
             max_hold_days=int(getattr(pc, "max_hold_days", 0)),
             slippage_pct=float(pc.slippage_pct),
+            **exit_cfg_kwargs_from_paper(pc),
         )
         print(f"[口径] +{base['take_profit_pct']}% / {base['stop_loss_pct']}% / "
+              f"出场={base.get('exit_mode')} / "
               f"hold={'不限' if base['max_hold_days'] <= 0 else base['max_hold_days']} / "
               f"slip={base['slippage_pct']}% / 当日涨跌线=影子(0)")
     except Exception as e:  # noqa: BLE001
