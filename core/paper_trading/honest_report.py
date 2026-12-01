@@ -40,6 +40,21 @@ _log = logging.getLogger(__name__)
 MIN_SAMPLE = 20
 STRONG_SAMPLE = 60
 
+# 【2026-12-01 U4/U9 校准】悲观口径的止损执行成本模型（详见
+# docs/EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md，35 个 legacy −3% 止损回合实测）：
+#   额外往返 = 费用缓冲 0.05%（名义真实约 0.10%，悲观按 0.15% 计）
+#            + 跳空拖累 gap_p50 × trigger_rate ≈ 0.57 × 0.78 ≈ 0.44%  → 合计 ≈ 0.49%
+#   压力口径（gap p90 3.75%）≈ 2.19% 往返，只做警示展示、不参与放行判定。
+#   poll_lag_slippage_pct 历史上是「单边加到 slippage」（回测两端各加 → 往返≈2×），
+#   校准后传往返的一半。重标定条件：ATR cohort 攒满 ≥20 笔 STOP_LOSS 后按同脚本重跑更新。
+PESSIMISTIC_FEE_BUFFER_PCT = 0.05
+GAP_TRIGGER_RATE = 0.57
+GAP_P50_PCT = 0.78
+GAP_P90_PCT = 3.75
+PESSIMISTIC_EXTRA_RT_PCT = PESSIMISTIC_FEE_BUFFER_PCT + GAP_TRIGGER_RATE * GAP_P50_PCT
+PESSIMISTIC_STRESS_RT_PCT = PESSIMISTIC_FEE_BUFFER_PCT + GAP_TRIGGER_RATE * GAP_P90_PCT
+DEF_POLL_LAG_SLIPPAGE_PCT = round(PESSIMISTIC_EXTRA_RT_PCT / 2.0, 3)
+
 
 def _f(v: Any, d: float = 0.0) -> float:
     try:
@@ -80,7 +95,7 @@ def build_honest_report(
     slippage_pct: Optional[float] = None,
     lookback_days: int = 180,
     pool: Optional[str] = None,
-    poll_lag_slippage_pct: float = 0.5,
+    poll_lag_slippage_pct: Optional[float] = None,
 ) -> Dict[str, Any]:
     """跑真实止损规则回测并汇总成报告数据。
 
@@ -88,9 +103,14 @@ def build_honest_report(
     保证报告口径与模拟盘/实盘实际执行的规则一致。
 
     返回的 ``pessimistic`` 是悲观口径汇总（slippage 追加 poll_lag_slippage_pct
-    的出场轮询滞后成本），放行门禁优先使用它；``gate`` 不在本函数内计算，
+    的出场轮询滞后成本；【2026-12-01 U4/U9】该值缺省为 gap 模型校准值
+    DEF_POLL_LAG_SLIPPAGE_PCT ≈ 0.25 单边，即费用缓冲+跳空拖累 ≈ 0.49% 往返），
+    放行门禁优先使用它；``gate`` 不在本函数内计算，
     由调用方拿到门禁结论后挂到返回值字典上（避免与 go_live_gate 循环依赖）。
     """
+    # 【2026-12-01 U4/U9 校准】未显式传入时使用校准值（见 docs/EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md）
+    if poll_lag_slippage_pct is None:
+        poll_lag_slippage_pct = DEF_POLL_LAG_SLIPPAGE_PCT
     try:
         from core.stop_rule_backtest import StopRuleConfig, run_stop_rule_backtest
 
@@ -180,12 +200,26 @@ def build_honest_report(
             )
             pres = run_stop_rule_backtest(con, cfg=pess_cfg, pool=pool, lookback_days=lookback_days)
             if pres.get("available"):
+                _p_avg = _f((pres.get("summary") or {}).get("avg_pnl_pct"), 0.0)
                 pess = {
                     "summary": pres.get("summary") or {},
                     "poll_lag_slippage_pct": float(poll_lag_slippage_pct),
                     "slippage_pct": pess_slippage,
                     # 【2026-12】悲观口径的逐笔净收益样本（CI/门禁用它算真实方差，勿再用聚合均值近似）
                     "trade_pcts": _collect_trade_pcts(pres.get("trades") or []),
+                    # 【2026-12-01 U4/U9】口径校准明细 + 压力口径解析近似（只警示，不参与放行判定）
+                    "calibration": {
+                        "fee_buffer_pct": PESSIMISTIC_FEE_BUFFER_PCT,
+                        "gap_trigger_rate": GAP_TRIGGER_RATE,
+                        "gap_p50_pct": GAP_P50_PCT,
+                        "gap_p90_pct": GAP_P90_PCT,
+                        "extra_round_trip_pct": round(PESSIMISTIC_EXTRA_RT_PCT, 3),
+                        "stress_round_trip_pct": round(PESSIMISTIC_STRESS_RT_PCT, 3),
+                        "source": "EXP_U9 2026-12-01 n=35 legacy stops",
+                    },
+                    "stress_avg_pnl_pct": round(
+                        _p_avg - (PESSIMISTIC_STRESS_RT_PCT - PESSIMISTIC_EXTRA_RT_PCT), 2
+                    ),
                 }
         except Exception as e:  # noqa: BLE001
             _log.warning("[诚实报告] 悲观口径回测失败（已跳过）: %s", e)
@@ -277,7 +311,8 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
         f"次日开盘买入 / 全部费用已扣（净口径）"
     )
     lines.append(
-        f"> 范围：{cfg.get('pool')} | 可评估成交 **{n}** 笔 | 未成熟待观察 {int(rep.get('pending_count') or 0)} 条"
+        f"> 范围：{cfg.get('pool')} | 可评估回合 **{n}** 个（建仓→清仓；加仓/分批不重复计数）"
+        f" | 未成熟待观察 {int(rep.get('pending_count') or 0)} 条"
     )
     lines.append("")
 
@@ -299,7 +334,7 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
     # 全局结论
     verdict = "可继续观察" if avg > 0 else "当前为负期望，需谨慎"
     icon = "✅" if avg > 0 else "⚠️"
-    lines.append(f"{icon} **整体期望值：{avg:+.2f}% / 笔**（{verdict}）")
+    lines.append(f"{icon} **整体期望值：{avg:+.2f}% / 回合**（{verdict}）")
     lines.append(
         f"　胜率 {wr:.1f}% | 盈利因子 {pf_s} | "
         f"累计净盈亏 ¥{float(s.get('total_pnl_amt') or 0.0):,.0f}（按每笔10万名义本金折算）"
@@ -309,11 +344,29 @@ def format_honest_report(rep: Dict[str, Any]) -> str:
     if _p_sum:
         _p_pf = _p_sum.get("profit_factor")
         _p_pf_s = ("∞" if _p_pf == float("inf") else ("%.2f" % _p_pf)) if _p_pf is not None else "—"
-        lines.append(
-            f"　悲观口径（+{float(pess.get('poll_lag_slippage_pct') or 0.0):.1f}% 轮询滞后滑点）："
-            f"期望 {float(_p_sum.get('avg_pnl_pct') or 0.0):+.2f}% / 笔 | 盈利因子 {_p_pf_s}"
-            f"（放行门禁按此口径判定）"
-        )
+        _cal = pess.get("calibration") or {}
+        if _cal:
+            lines.append(
+                f"　悲观口径（gap 校准：费用缓冲 {float(_cal.get('fee_buffer_pct') or 0.0):.2f}% + 跳空 "
+                f"{float(_cal.get('gap_p50_pct') or 0.0):.2f}%×触发率 {float(_cal.get('gap_trigger_rate') or 0.0):.2f}"
+                f" ≈ +{float(_cal.get('extra_round_trip_pct') or 0.0):.2f}% 往返）："
+                f"期望 {float(_p_sum.get('avg_pnl_pct') or 0.0):+.2f}% / 回合 | 盈利因子 {_p_pf_s}"
+                f"（放行门禁按此口径判定）"
+            )
+            if pess.get("stress_avg_pnl_pct") is not None:
+                lines.append(
+                    f"　压力口径（gap p90 {float(_cal.get('gap_p90_pct') or 0.0):.2f}% 解析近似"
+                    f" ≈ +{float(_cal.get('stress_round_trip_pct') or 0.0):.2f}% 往返）："
+                    f"期望 {float(pess.get('stress_avg_pnl_pct') or 0.0):+.2f}% / 回合"
+                    f"（仅警示，不参与放行判定）"
+                )
+        else:
+            # 旧报告兼容：无校准明细时退回历史文案
+            lines.append(
+                f"　悲观口径（+{float(pess.get('poll_lag_slippage_pct') or 0.0):.1f}% 轮询滞后滑点）："
+                f"期望 {float(_p_sum.get('avg_pnl_pct') or 0.0):+.2f}% / 回合 | 盈利因子 {_p_pf_s}"
+                f"（放行门禁按此口径判定）"
+            )
     lines.append("")
     lines.append(
         "　判读：期望>0 才有长期赚钱可能；盈利因子 >1.5 健康、>2 优秀；<1 意味着每笔平均亏。"

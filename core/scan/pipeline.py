@@ -1828,6 +1828,9 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             except (TypeError, ValueError):
                                 _p4_phase_bar = 0.0
                         if final_score >= (min_pass + _p4_phase_bar) and not p4_observation_only and not _is_rescue_item:
+                            # 【2026-12-01 P0-1 票源统一】官方行（与 signal_log 同一集合）才允许进入模拟盘买入；
+                            # 影子/观察/救援/注入票无此标记，由 daemon 侧按 paper_source_unify_mode 过滤。
+                            normalized_row["__paper_ok__"] = True
                             # 【V37】救援票不写正式 signal_log：它们是观察信号，
                             # 混进正式样本会污染 T+N 回看与战法有效性统计。
                             # 观察样本由模拟盘/影子账本单独记账。

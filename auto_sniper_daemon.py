@@ -1320,13 +1320,244 @@ def _daemon_is_market_closed_authoritative() -> bool:
 #  · 全部逻辑收敛在 core/paper_trading/daemon_hooks.py，本文件只保留薄调用点。
 
 
+# 【2026-12-01 U14】P3 delay-not-drop：09:30–09:45 只登记缓单，09:46 后刷新价重放。
+# 09:25 集合竞价（P5 次日竞价链）不受影响；09:30 反事实价与 09:46 锚价全部落 delay 日志，
+# 供验收⑤（成交价偏差 p50 ≤0.2%）用干净口径核对。
+_P3_DELAY_WINDOW_START = 9 * 60 + 30
+_P3_DELAY_WINDOW_END = 9 * 60 + 46
+
+
+def _p3_delay_mode() -> str:
+    """P3 延迟成交模式：off=不延迟 | shadow=照常执行仅记反事实 | enforce=真延迟（默认）。"""
+    try:
+        from core.paper_trading.config import load_config
+
+        return str(getattr(load_config(), "p3_delay_mode", "enforce") or "enforce").strip().lower()
+    except Exception:  # noqa: BLE001
+        return "enforce"
+
+
+def _p3_delay_paths() -> Tuple[str, str]:
+    _root = os.path.dirname(os.path.abspath(__file__))
+    _buf = os.path.join(_root, "data", "runtime", "state", "p3_delay_pending.json")
+    _logp = os.path.join(_root, "data", "runtime", "observability", "p3_delay_log.jsonl")
+    return _buf, _logp
+
+
+def _p3_delay_buffer(pool_key: str, rows: list, now: datetime) -> int:
+    """缓存 P3 批次（09:30–09:45 窗口内）。返回缓存条数；-1 表示落盘失败（调用方 fail-open）。"""
+    import json as _json
+
+    _buf, _ = _p3_delay_paths()
+    _day = now.strftime("%Y%m%d")
+    _items = []
+    for r in rows or []:
+        try:
+            _items.append({"row": r, "counterfactual_px": float((r or {}).get("现价") or 0.0)})
+        except Exception:  # noqa: BLE001
+            continue
+    _payload = {"trade_date": _day, "buffered_at": now.strftime("%Y-%m-%d %H:%M:%S"), "items": _items}
+    try:
+        os.makedirs(os.path.dirname(_buf), exist_ok=True)
+        _old = None
+        try:
+            with open(_buf, "r", encoding="utf-8") as f:
+                _old = _json.load(f)
+        except Exception:  # noqa: BLE001
+            _old = None
+        if isinstance(_old, dict) and str(_old.get("trade_date")) == _day:
+            _old.setdefault("items", []).extend(_items)
+            _payload = _old
+        with open(_buf, "w", encoding="utf-8") as f:
+            _json.dump(_payload, f, ensure_ascii=False, default=str)
+        return len(_items)
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[模拟盘][p3延迟] 缓存落盘失败: %s", e)
+        return -1
+
+
+def _p3_delay_flush_safe() -> None:
+    """09:46 后把缓存的 P3 批次刷新价重放（delay-not-drop）；异常全部吞掉、缓存跨日丢弃。"""
+    try:
+        import json as _json
+
+        if _p3_delay_mode() == "off":
+            return
+        _buf, _logp = _p3_delay_paths()
+        if not os.path.exists(_buf):
+            return
+        _now = _now_bj()
+        if (_now.hour * 60 + _now.minute) < _P3_DELAY_WINDOW_END:
+            return
+        try:
+            with open(_buf, "r", encoding="utf-8") as f:
+                _payload = _json.load(f) or {}
+        except Exception:  # noqa: BLE001
+            return
+        _day = _now.strftime("%Y%m%d")
+        if str(_payload.get("trade_date")) != _day:
+            os.remove(_buf)
+            logger.warning("[模拟盘][p3延迟] 缓存日期非今日（已丢弃，不跨日补买）")
+            return
+        _items = _payload.get("items") or []
+        if not _items:
+            os.remove(_buf)
+            return
+        _rows = [it.get("row") for it in _items if isinstance(it, dict) and isinstance(it.get("row"), dict)]
+        if not _rows:
+            os.remove(_buf)
+            return
+        _anchor_map: Dict[str, Any] = {}
+        try:
+            from data.api_fetcher import fetch_realtime_batch
+
+            _codes = [str((r or {}).get("代码") or "").strip()[:6] for r in _rows]
+            _anchor_map = fetch_realtime_batch([c for c in _codes if c]) or {}
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[模拟盘][p3延迟] 09:46 行情刷新失败（按缓存价重放）: %s", e)
+            _anchor_map = {}
+        _entries = []
+        for _r in _rows:
+            _code = str((_r or {}).get("代码") or "").strip()[:6]
+            _q = _anchor_map.get(_code) if isinstance(_anchor_map, dict) else None
+            if not isinstance(_q, dict):
+                _q = {}
+            _anchor_px = 0.0
+            try:
+                _anchor_px = float(_q.get("price") or 0.0)
+            except (TypeError, ValueError):
+                _anchor_px = 0.0
+            if _anchor_px > 0:
+                _r["现价"] = _anchor_px
+            _cf = 0.0
+            for _it in _items:
+                if isinstance(_it, dict) and str(((_it.get("row") or {}).get("代码") or "")).strip()[:6] == _code:
+                    try:
+                        _cf = float(_it.get("counterfactual_px") or 0.0)
+                    except (TypeError, ValueError):
+                        _cf = 0.0
+                    break
+            _entries.append({
+                "trade_date": _day, "code": _code,
+                "counterfactual_px": _cf, "anchor_px": _anchor_px,
+                "buffered_at": str(_payload.get("buffered_at") or ""),
+                "flush_ts": _now.strftime("%Y-%m-%d %H:%M:%S"),
+            })
+        # 重放（此刻已过 09:46 窗口，wrapper 不会再缓存）
+        _paper_on_signals_safe("p3", _rows)
+        try:
+            os.makedirs(os.path.dirname(_logp), exist_ok=True)
+            with open(_logp, "a", encoding="utf-8") as f:
+                for e in _entries:
+                    f.write(_json.dumps(e, ensure_ascii=False) + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+        os.remove(_buf)
+        logger.info(
+            "[模拟盘][p3延迟] 已重放 %d 条（09:46 锚价刷新 %d 条）",
+            len(_rows), sum(1 for e in _entries if e["anchor_px"] > 0),
+        )
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[模拟盘][p3延迟] 重放异常（已吞，缓存保留到下拍）: %s", e)
+
+
+def _paper_source_unify_mode() -> str:
+    """P0-1 票源统一模式：off=不过滤 | shadow=只留痕（默认）| enforce=真过滤。"""
+    try:
+        from core.paper_trading.config import load_config
+
+        cfg = load_config()
+        return str(getattr(cfg, "paper_source_unify_mode", "shadow") or "shadow").strip().lower()
+    except Exception:  # noqa: BLE001 —— 读不到配置时宁可不改变行为
+        return "shadow"
+
+
+def _today_p1_domain_codes() -> Any:
+    """当日 P1 池域（p1_cache 当日行）。当日无行（降级日）返回 None → fail-open 放行。"""
+    try:
+        from data.db_core import get_read_conn
+
+        _today = _now_bj().strftime("%Y%m%d")
+        with get_read_conn(read_only=True) as _con:
+            _rows = _con.execute(
+                "SELECT ts_code FROM p1_cache WHERE CAST(trade_date AS VARCHAR) = ?", [_today]
+            ).fetchall()
+        if not _rows:
+            return None
+        return {str(r[0]).split(".")[0][:6] for r in _rows}
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _row_code6(row: Any) -> str:
+    try:
+        raw = str((row or {}).get("代码") or (row or {}).get("code") or "").strip()
+        return raw.split(".")[0][:6]
+    except Exception:  # noqa: BLE001
+        return ""
+
+
 def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
-    """把扫描正式行交给模拟盘引擎；异常全部吞掉，仅记日志。"""
+    """把扫描正式行交给模拟盘引擎；异常全部吞掉，仅记日志。
+
+    【P0-1 2026-12-01】票源统一：模拟盘买入必须与「官方信号」同一集合 ——
+      ① 行带 __paper_ok__（pipeline 官方块打标，集合 = signal_log 同一批）；
+      ② 代码在当日 P1 池域内（拦截涨停池注入等域外票）。
+    shadow（默认）只把「本会拦下」的行写 risk_gate_shadow.jsonl，不改变买入行为；
+    enforce（Cohort C 切换时一并生效）才真正过滤。
+    """
     try:
         from core.paper_trading.daemon_hooks import paper_on_signals_safe
 
-        paper_on_signals_safe(pool_key, rows)
-    except Exception as e:
+        _rows = rows if isinstance(rows, list) else []
+        _mode = _paper_source_unify_mode()
+        if (not _rows) or _mode == "off":
+            paper_on_signals_safe(pool_key, rows)
+            return
+        _domain = _today_p1_domain_codes()
+        _kept, _blocked = [], []
+        for _r in _rows:
+            _code6 = _row_code6(_r)
+            _official = bool((_r or {}).get("__paper_ok__"))
+            if _official and (_domain is None or _code6 in _domain):
+                _kept.append(_r)
+            else:
+                _blocked.append(_r)
+        if _blocked:
+            try:
+                from core.paper_trading.engine import _record_gate_shadow
+
+                for _b in _blocked[:20]:
+                    _record_gate_shadow({
+                        "gate": "paper_source",
+                        "pool": pool_key,
+                        "code": _row_code6(_b),
+                        "name": str((_b or {}).get("名称") or ""),
+                        "reason": "OUT_OF_DOMAIN" if (_b or {}).get("__paper_ok__") else "NOT_OFFICIAL",
+                        "mode": _mode,
+                    })
+            except Exception:  # noqa: BLE001
+                pass
+            logger.info("[模拟盘][%s] 票源统一(%s)：拦 %d / 共 %d", pool_key, _mode, len(_blocked), len(_rows))
+        # 【2026-12-01 U14】P3 delay-not-drop：09:30–09:45 窗口内只登记缓单，09:46 由监控 tick
+        # 刷新锚价后重放（缓单落盘失败 → fail-open 立即执行，绝不丢单）。
+        if pool_key == "p3" and _mode != "off":
+            _now_d = _now_bj()
+            _nm_d = _now_d.hour * 60 + _now_d.minute
+            if _P3_DELAY_WINDOW_START <= _nm_d < _P3_DELAY_WINDOW_END:
+                _delay_mode = _p3_delay_mode()
+                if _delay_mode == "enforce":
+                    _n_buf = _p3_delay_buffer(pool_key, _kept, _now_d)
+                    if _n_buf >= 0:
+                        logger.info(
+                            "[模拟盘][p3延迟] 缓存 %d 条（09:30–09:45 禁下单，09:46 刷新锚价重放）",
+                            _n_buf,
+                        )
+                        return
+                elif _delay_mode == "shadow":
+                    logger.info("[模拟盘][p3延迟] shadow：本批 %d 条仍按原时点执行（仅留 09:30 反事实价）", len(_kept))
+        paper_on_signals_safe(pool_key, _kept if _mode == "enforce" else _rows)
+    except Exception as e:  # noqa: BLE001
         logger.warning("[模拟盘][%s] 挂钩异常（已吞）: %s", pool_key, e)
 
 
@@ -1439,6 +1670,8 @@ def _paper_monitor_loop() -> None:
                     if sold:
                         _PAPER_MONITOR_STATS["sold"] += sold
                         _PAPER_MONITOR_STATS["last_sold_bj"] = _now_bj().strftime("%H:%M:%S")
+                    # 【2026-12-01 U14】09:46 后重放 P3 延迟批次（窗口外为空操作，异常已吞）
+                    _p3_delay_flush_safe()
                 # 间隔可能被运行时改配置 → 每轮重读一次（成本可忽略）
                 interval = _paper_monitor_interval()
             except Exception as e:  # noqa: BLE001

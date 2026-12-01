@@ -55,6 +55,14 @@ RED_CARD_MAX_EXPECTANCY = -1.0
 # 置信度倍数：单侧 95% → z=1.645（正态近似；n>=60 时足够）
 Z_95 = 1.645
 
+# 【2026-12-01 U7】单一战法 PnL 集中度闸（收缩估计口径）：
+#   每战法笔均向组合均值收缩（权重 n/(n+K)）后再乘笔数得贡献，只对正贡献求占比；
+#   200 回合阶段阈值 60%（噪声>信号，40% 等于抛硬币），400 回合起收紧到 40%。
+CONTRIB_SHRINK_K = 20.0
+CONTRIB_MANY_ROUNDS = 400
+CONTRIB_MAX_SHARE_FEW = 0.60
+CONTRIB_MAX_SHARE_MANY = 0.40
+
 
 def _now_bj() -> datetime:
     return datetime.now(BJ_TZ)
@@ -202,6 +210,15 @@ def evaluate(
         if ci_low is not None and ci_low <= 0:
             reasons.append(f"期望值的 95% 置信下限 {ci_low:+.2f}% ≤ 0（无法排除「其实是亏的」）")
 
+        # 【2026-12-01 U7】单一战法 PnL 集中度（收缩估计）：防「一个战法撑全表」。
+        _share = max_strategy_pnl_share(rows, _f(os_.get("avg_pnl_pct"), 0.0))
+        _share_thr = CONTRIB_MAX_SHARE_MANY if n >= CONTRIB_MANY_ROUNDS else CONTRIB_MAX_SHARE_FEW
+        if _share is not None and _share > _share_thr:
+            reasons.append(
+                f"单一战法贡献 {_share * 100:.0f}% > {_share_thr * 100:.0f}%"
+                f"（集中度闸：200 回合阶段 ≤60%，400 回合起 ≤40%；收缩估计口径）"
+            )
+
         red_cards = build_red_cards(rows)
         if red_cards:
             worst = red_cards[0]
@@ -226,6 +243,7 @@ def evaluate(
                 "ci_basis": ci_basis,
                 "caliber": "pessimistic" if ps else "optimistic",
                 "poll_lag_slippage_pct": pess.get("poll_lag_slippage_pct"),
+                "max_strategy_pnl_share": None if _share is None else round(_share, 3),
             },
             "thresholds": {
                 "min_trades": MIN_TRADES,
@@ -233,6 +251,10 @@ def evaluate(
                 "min_profit_factor": MIN_PROFIT_FACTOR,
                 "red_card_min_trades": RED_CARD_MIN_TRADES,
                 "red_card_max_expectancy": RED_CARD_MAX_EXPECTANCY,
+                "contrib_shrink_k": CONTRIB_SHRINK_K,
+                "contrib_many_rounds": CONTRIB_MANY_ROUNDS,
+                "contrib_max_share_few": CONTRIB_MAX_SHARE_FEW,
+                "contrib_max_share_many": CONTRIB_MAX_SHARE_MANY,
             },
             "red_cards": red_cards,
             "sample_ok": n >= MIN_TRADES and independent_days >= MIN_INDEPENDENT_DAYS,
@@ -270,6 +292,30 @@ def _approx_trade_pcts(rows: List[Dict[str, Any]]) -> List[float]:
         v = _f(r.get("avg_pnl_pct"), 0.0)
         pcts.extend([v] * min(n, 200))
     return pcts
+
+
+def max_strategy_pnl_share(rows: List[Dict[str, Any]], ensemble_avg_pct: float) -> Optional[float]:
+    """单一战法对总正贡献的最大占比（收缩估计）。
+
+    【2026-12-01 U7】200 回合阶段，5–10 个战法各 20–40 笔，原始占比的随机波动
+    比信号大（一个战法随机贡献 40% 是常态）——所以先做收缩：
+    笔均向组合均值收缩，权重 n/(n+K)，小样本战法被拉向均值、不虚张。
+    只统计正贡献（收缩后笔均 >0 的战法的 n×笔均），除以正贡献总和；
+    全体为负或样本为空时返回 None（不判卷，期望负已被其他条件拦下）。
+    """
+    pos: List[float] = []
+    for r in rows or []:
+        n = int(_f(r.get("n"), 0))
+        if n <= 0:
+            continue
+        v = _f(r.get("avg_pnl_pct"), 0.0)
+        shrunk = (n * v + CONTRIB_SHRINK_K * float(ensemble_avg_pct)) / (n + CONTRIB_SHRINK_K)
+        if shrunk > 0:
+            pos.append(n * shrunk)
+    total = sum(pos)
+    if total <= 0:
+        return None
+    return max(pos) / total
 
 
 def save_verdict(verdict: Dict[str, Any]) -> str:

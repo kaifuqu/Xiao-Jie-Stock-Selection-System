@@ -95,7 +95,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 规则：仓位/订单/净值行都盖 rule_version；归因报表按版本出表、不跨版本合并；
     # 版本切换日即新 cohort 起点（报表用 MIN(trade_date) WHERE rule_version=X 作为 cohort_start）。
     # 历史 NULL 行 = 版本化之前的混账期（11-04~11-19），报表需单独标注、不得与版本行合并。
-    # 【P0 2026-11-30】v2026-11-19A → v2026-11-30A：exit_mode 切 atr（ATR 阶梯/风险预算）、
+    # 【P0 2026-11-30】v2026-11-19A → v2026-12-01A：exit_mode 切 atr（ATR 阶梯/风险预算）、
     # 红牌+H1 情绪硬闸、卖出冷却上线。存量 17 只 legacy 仓仍含旧戳（进场版本），
     # 卖出流水按「仓位进场版本」继承（engine SELL 落库已改），新旧口径永不混表。
     "rule_version": "v2026-11-30A",
@@ -329,12 +329,29 @@ class PaperTradingConfig:
     # ATR 不可得时的兜底：skip（不买）| legacy_fixed（退回旧固定止损，单独标记口径）
     atr_unavailable_action: str = "skip"
     max_per_sector: int = 3
+    # 【2026-12-01 P0-1/U11】票源统一模式：off=不过滤 | shadow=只留痕（默认）| enforce=真过滤
+    paper_source_unify_mode: str = "shadow"
+    # 【2026-12-01 U2 · Cohort C】fixed_amount 净值 clamp：单票 = clamp(pct×当日在册净值, min, max)
+    # 逐笔按下单时点净值重算（任何 -5% 净值事件在下一笔即生效）；顺周期降杠杆是主动选择。
+    fixed_amount_nav_clamp: bool = True
+    fixed_amount_pct_nav: float = 0.0167
+    fixed_amount_min: float = 40000.0
+    fixed_amount_max: float = 60000.0
+    # 【2026-12-01 U5 · Cohort C】临时分数带（分池 × 批内分位 20–90 通过；expires_on = P0-2 新刻度落地）
+    temp_score_band_mode: str = "enforce"
+    temp_score_band_lo_pct: float = 20.0
+    temp_score_band_hi_pct: float = 90.0
+    # 【2026-12-01 U14】P3 delay-not-drop：09:30–09:45 仅登记缓单，09:46 刷新锚价重放（09:25 竞价不受影响）
+    p3_delay_mode: str = "enforce"
     sector_column: str = "industry"
     regime_gate_mode: str = "shadow"
     regime_block_sentiment: List[str] = field(default_factory=lambda: ["冰点"])
     regime_block_primary: List[str] = field(default_factory=lambda: ["退潮防守"])
     circuit_breaker_enabled: bool = True
     cb_daily_loss_pct: float = -2.5
+    # 【2026-12-01 U3b】盘中 NAV 代理三级：黄灯（只告警展示）与全清（BREAKER_EXIT）
+    cb_warn_pct: float = -2.0
+    cb_intraday_full_exit_pct: float = -3.5
     cb_consecutive_losses: int = 3
     cb_cooldown_days: int = 2
     commission_rate: float = 0.0003
@@ -622,6 +639,15 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
                 else "skip"
             ),
             max_per_sector=int(_safe_pos(merged.get("max_per_sector", 3), 3, 1, 60)),
+            paper_source_unify_mode=str(merged.get("paper_source_unify_mode", "shadow") or "shadow").strip().lower(),
+            fixed_amount_nav_clamp=bool(merged.get("fixed_amount_nav_clamp", True)),
+            fixed_amount_pct_nav=float(merged.get("fixed_amount_pct_nav", 0.0167) or 0.0167),
+            fixed_amount_min=float(merged.get("fixed_amount_min", 40000.0) or 40000.0),
+            fixed_amount_max=float(merged.get("fixed_amount_max", 60000.0) or 60000.0),
+            temp_score_band_mode=str(merged.get("temp_score_band_mode", "enforce") or "enforce").strip().lower(),
+            temp_score_band_lo_pct=float(merged.get("temp_score_band_lo_pct", 20.0) or 20.0),
+            temp_score_band_hi_pct=float(merged.get("temp_score_band_hi_pct", 90.0) or 90.0),
+            p3_delay_mode=str(merged.get("p3_delay_mode", "enforce") or "enforce").strip().lower(),
             sector_column=str(merged.get("sector_column", "industry") or "industry").strip() or "industry",
             regime_gate_mode=safe_gate_mode,
             regime_block_sentiment=_str_list(
@@ -632,6 +658,10 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             ),
             circuit_breaker_enabled=bool(merged.get("circuit_breaker_enabled", True)),
             cb_daily_loss_pct=float(safe_cb_daily),
+            cb_warn_pct=-_safe_pos(abs(_f_num(merged.get("cb_warn_pct", -2.0), 2.0)), 2.0, 0.1, 30.0),
+            cb_intraday_full_exit_pct=-_safe_pos(
+                abs(_f_num(merged.get("cb_intraday_full_exit_pct", -3.5), 3.5)), 3.5, 0.1, 30.0
+            ),
             cb_consecutive_losses=int(_safe_pos(merged.get("cb_consecutive_losses", 3), 3, 1, 30)),
             cb_cooldown_days=int(_safe_pos(merged.get("cb_cooldown_days", 2), 2, 0, 30)),
             # 【P1 2026-11-30】卖出冷却（0=关闭；1=卖出当日禁回买）

@@ -148,7 +148,15 @@ def paper_settle_job(trade_date: Optional[str] = None) -> Optional[Dict[str, Any
                 _log.warning("[模拟盘] 缺口回填完成：%s", gap)
         except Exception as e:  # noqa: BLE001 —— 回填失败绝不影响当日结算
             _log.warning("[模拟盘] 缺口回填异常（继续当日结算）: %s", e)
-        return daily_settle(trade_date=trade_date)
+        _settled = daily_settle(trade_date=trade_date)
+        try:
+            # 【2026-12-01 U11】治理停机条件（学费上限 / 反证截止）——结算后的独立检查
+            from core.paper_trading.governance import check_governance_daily
+
+            check_governance_daily()
+        except Exception as e:  # noqa: BLE001 —— 治理检查失败绝不影响结算主链路
+            _log.warning("[模拟盘] 治理检查异常（已吞）: %s", e)
+        return _settled
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘] daily_settle 外层异常（已吞）: %s", e)
         return None

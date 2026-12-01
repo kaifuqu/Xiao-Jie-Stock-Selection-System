@@ -83,6 +83,8 @@ EXIT_MA10_LATE_BREAK = "MA10_LATE_BREAK"
 # 按当时价格强制平仓。此前模拟盘完全没有超期逻辑 —— 只要没碰到 ±3%/8% 就无限期持有，
 # 与回测「T+10 收盘强平」口径不一致，导致两套结果永远对不上。
 EXIT_TIMEOUT = "TIMEOUT"
+# 【2026-12-01 U3b】盘中熔断全清：NAV 代理 ≤ -3.5%（绝对降级口径）触发，成交=采样现价+滑点
+EXIT_BREAKER = "BREAKER_EXIT"
 EXIT_EXPERIMENT_END = "END_OF_EXPERIMENT"
 
 OBS_TIER = "C"
@@ -819,6 +821,18 @@ def compute_shares(
     if price <= 0:
         return 0, 0.0, True
     target = cfg.position_amount(total_asset)
+    # 【2026-12-01 U2】fixed_amount 改为净值比例 + 上下限（防净值回撤时现金底线被固定额压穿）：
+    # 单票 = clamp(fixed_amount_pct_nav × 当日在册净值, min, max)。逐笔按下单时点净值重算——
+    # 任何 -5% 净值事件都会在下一笔下单时立即体现（覆盖同样的风险窗口）。
+    # 被动含义：顺周期降杠杆 —— 回撤时仓位自动变小，是主动选择，不是缺陷。
+    if bool(getattr(cfg, "fixed_amount_nav_clamp", False)) and str(
+        getattr(cfg, "sizing_mode", "fixed_amount") or "fixed_amount"
+    ).strip().lower() == "fixed_amount":
+        _nav_pct = float(getattr(cfg, "fixed_amount_pct_nav", 0.0167) or 0.0167)
+        _nav_lo = float(getattr(cfg, "fixed_amount_min", 40000.0) or 40000.0)
+        _nav_hi = float(getattr(cfg, "fixed_amount_max", 60000.0) or 60000.0)
+        _nav_ta = max(0.0, float(total_asset or 0.0))
+        target = max(_nav_lo, min(_nav_hi, _nav_pct * _nav_ta))
     board = board_of(code) if code else "main"
     lot = max(1, int(cfg.lot_size))
     min_buy = int(MIN_BUY_SHARES_BY_BOARD.get(board, lot))
@@ -1569,9 +1583,42 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
     # 循环里只做纯判定 —— 避免在 60 只票的循环里反复查库（DuckDB 单写者，开销实打实）。
     from core.paper_trading import risk_gate as _gate
 
+    # 【2026-12-01 U5 · Cohort C】临时分数带闸（分池 × 批内分位 20–90 通过）：
+    # 替代已被 U1 实验否决的 min_signal_score=45 绝对地板（docs/EXP_U1_FINAL_SCORE_GATE_20261201.md）。
+    # 证据：final_score 呈倒 U（中段 50–74 net−excess 最好、两端差）；P1 综合分 ≥75 最差。
+    # 标签：临时止血值 —— expires_on = P0-2 新刻度落地；影子账本按分数桶继续跟踪。
+    # 批次样本 < 15 时分位无意义 → 本批放行（fail-open）。
+    _band_mode = str(getattr(cfg, "temp_score_band_mode", "enforce") or "enforce").strip().lower()
+    _band_lo = float(getattr(cfg, "temp_score_band_lo_pct", 20.0) or 20.0)
+    _band_hi = float(getattr(cfg, "temp_score_band_hi_pct", 90.0) or 90.0)
+    _band_pct_map: Dict[int, float] = {}
+    if _band_mode in ("shadow", "enforce") and len(sigs) >= 15:
+        import bisect as _bisect
+
+        _scs = sorted(float(s.get("score") or 0.0) for s in sigs)
+        for _s in sigs:
+            _sc = float(_s.get("score") or 0.0)
+            _band_pct_map[id(_s)] = round(_bisect.bisect_right(_scs, _sc) / max(1, len(_scs)) * 100.0, 1)
+
+    # 【2026-12-01 U8】止血阀：滚动 60 回合悲观期望 < -0.3%/回合（70 回合确认）→ 暂停新开。
+    # 阀值由 governance.check_stop_valve 在每日结算后计算并落 state；此处只读状态，不重复查库。
+    try:
+        from core.paper_trading.governance import stop_valve_active
+
+        _sv = stop_valve_active()
+        if _sv.get("active"):
+            allow_new = False
+            _log.info("[模拟盘] 止血阀生效：暂停新开（%s）", _sv.get("reason") or "—")
+    except Exception as _sv_err:  # noqa: BLE001 —— 状态读取失败按不拦处理（结算侧会重算）
+        _log.debug("[模拟盘] 止血阀状态读取失败: %s", _sv_err)
+
     total_now = _total_asset(con, cash)
     positions_now = store.load_positions(con)
     sector_map = _gate.load_sector_map() if int(cfg.max_per_sector) > 0 else {}
+    # 【2026-12-01 P0-4】缓存/瞬时读失败会把整只票 sector 写成空（归因丢列、行业闸失效）；
+    # 空映射且行业闸启用时强制重读一次（dim_security 覆盖 5925/5925，读空才是异常）。
+    if int(cfg.max_per_sector) > 0 and not sector_map:
+        sector_map = _gate.load_sector_map(force=True)
     regime_now = _gate.get_regime_snapshot()
     portfolio_risk_limit = float(getattr(cfg, "portfolio_risk_pct", 6.0) or 0.0)
     sector_limit = int(getattr(cfg, "max_per_sector", 0) or 0)
@@ -1731,10 +1778,41 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
                     "gate": "min_score", "pool": pool_key, "code": code, "name": sig.get("name"),
                     "reason": f"MIN_SCORE({_sig_score:.1f} < {_min_score:.1f})",
                     "score": _sig_score, "threshold": _min_score, "mode": _msm,
+                    # 【2026-12-01 U17】影子账本分桶：供 U1 复核 / P0-2 新刻度重推
+                    "score_band": (
+                        "<0" if _sig_score < 0 else
+                        "0-45" if _sig_score < 45 else
+                        "45-60" if _sig_score < 60 else
+                        "60-75" if _sig_score < 75 else ">=75"
+                    ),
                 })
                 if _msm == "enforce":
                     _record_skip(
                         con, sig, reason=f"MIN_SCORE:{_sig_score:.1f}<{_min_score:.1f}",
+                        pool=pool_key, trade_date=trade_date, order_ts=order_ts,
+                    )
+                    skipped += 1
+                    continue
+        # 【2026-12-01 U5 · Cohort C】临时分数带（shadow 留痕 / enforce 真拦）——详见本函数头部说明
+        if _band_mode in ("shadow", "enforce") and id(sig) in _band_pct_map:
+            _u5_bp = _band_pct_map[id(sig)]
+            if _u5_bp < _band_lo or _u5_bp > _band_hi:
+                _u5_sc = float(sig.get("score") or 0.0)
+                _record_gate_shadow({
+                    "gate": "temp_score_band", "pool": pool_key, "code": code, "name": sig.get("name"),
+                    "reason": f"BAND({_u5_bp:.1f}% not in [{_band_lo:g},{_band_hi:g}]%)",
+                    "score": _u5_sc, "mode": _band_mode,
+                    # U17：分数桶留痕（供 P0-2 新刻度重推）
+                    "score_band": (
+                        "<0" if _u5_sc < 0 else
+                        "0-45" if _u5_sc < 45 else
+                        "45-60" if _u5_sc < 60 else
+                        "60-75" if _u5_sc < 75 else ">=75"
+                    ),
+                })
+                if _band_mode == "enforce":
+                    _record_skip(
+                        con, sig, reason=f"TEMP_SCORE_BAND:{_u5_bp:.1f}%",
                         pool=pool_key, trade_date=trade_date, order_ts=order_ts,
                     )
                     skipped += 1
@@ -2961,6 +3039,120 @@ def _legacy_leg_label(reason: Any) -> Optional[str]:
 
 
 @store.write_transaction
+def _intraday_breaker_probe(
+    con: Any,
+    cfg: PaperTradingConfig,
+    now: datetime,
+    quotes: Dict[str, Dict[str, Any]],
+    positions: List[Dict[str, Any]],
+    cash: float,
+) -> bool:
+    """【2026-12-01 U3b】盘中 NAV 代理熔断探针（绝对降级口径）。
+
+    · NAV 代理 = cash + Σ(最新报价价 × 持股)；对照上一交易日收盘权益
+      （paper_equity_daily 中 trade_date < 今日的最新一行 = 昨收；15:05 结算前今日行不存在）。
+    · 黄灯 ≤ cb_warn_pct（默认 -2.0%）：只写状态 + 告警一次，不拦新开、不清仓。
+    · 全清 ≤ cb_intraday_full_exit_pct（默认 -3.5%）：每交易日只触发一次 force；
+      14:55（now_minute>=895）后触发改为挂次日（pending_next_day，由次日首拍执行）。
+    · 卖不掉的（停牌/跌停/T+1）循环内已 skip，尾部再写 pending_next_day 兜底。
+    · 指数实时不可得 → 签字版降级口径：绝对值 + mode=absolute_degraded。
+    返回 True 表示本拍执行全清（调用方按 _breaker_force 处理）。
+    """
+    try:
+        import json as _json
+        import os as _os
+
+        _root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+        _path = _os.path.join(_root, "data", "runtime", "state", "intraday_breaker.json")
+        _today = now.strftime("%Y%m%d")
+        try:
+            with open(_path, "r", encoding="utf-8") as f:
+                _state: Dict[str, Any] = _json.load(f) or {}
+        except Exception:  # noqa: BLE001
+            _state = {}
+        _prev_total = 0.0
+        try:
+            _r = con.execute(
+                "SELECT total_asset FROM paper_equity_daily WHERE trade_date < ? "
+                "ORDER BY trade_date DESC LIMIT 1",
+                [_today],
+            ).fetchone()
+            _prev_total = float(_r[0]) if _r and _r[0] is not None else 0.0
+        except Exception:  # noqa: BLE001
+            _prev_total = 0.0
+        if _prev_total <= 0:
+            return False
+        _nav = float(cash or 0.0)
+        for _p in positions or []:
+            _q = (quotes or {}).get(str(_p.get("code") or "")) or {}
+            _px = _f(_q.get("price"), 0.0) or _f(_p.get("last_price"), 0.0)
+            try:
+                _nav += float(_px) * int(_p.get("shares") or 0)
+            except Exception:  # noqa: BLE001
+                continue
+        _day_pct = (_nav / _prev_total - 1.0) * 100.0
+        _warn_pct = float(getattr(cfg, "cb_warn_pct", -2.0) or -2.0)
+        _full_pct = float(getattr(cfg, "cb_intraday_full_exit_pct", -3.5) or -3.5)
+        _now_minute = int(now.hour * 60 + now.minute)
+        _force = False
+        _changed = False
+        if _state.get("trade_date") != _today:
+            # 新交易日：继承昨日 14:55 后挂的全清（今日首拍执行）
+            _force = bool(_state.get("pending_next_day"))
+            _state = {
+                "trade_date": _today, "pending_next_day": False, "full_exit_done": False,
+                "warn_notified": False, "inherit_pending": _force,
+            }
+            _changed = True
+        if (not _state.get("pending_next_day")) and (not _state.get("full_exit_done")) and _day_pct <= _full_pct:
+            if _now_minute < 895:
+                _force = True
+                _state["full_exit_done"] = True
+            else:
+                _state["pending_next_day"] = True
+            _state["full_exit_trigger_pct"] = round(_day_pct, 3)
+            _changed = True
+        if _day_pct <= _warn_pct and not _state.get("warn_notified"):
+            _state["warn_notified"] = True
+            _state["warn_pct"] = round(_day_pct, 3)
+            _changed = True
+            try:
+                from core.config_manager import get_notification_config
+                from core.notification.gateway import get_wechat_gateway
+
+                _ncfg = get_notification_config()
+                _url = str(_ncfg.get("wechat_webhook_url") or "").strip()
+                if _ncfg.get("enabled") and _url:
+                    get_wechat_gateway(_url).push_markdown_async(
+                        f"## 黄灯：盘中 NAV 代理 {_day_pct:+.2f}% ≤ {_warn_pct}%\n"
+                        "> 仅展示告警，不拦新开、不清仓（三级熔断：-2.5% 停新开 / -3.5% 全清）。"
+                    )
+            except Exception:  # noqa: BLE001
+                pass
+        _state["nav_proxy"] = round(_nav, 2)
+        _state["prev_total"] = round(_prev_total, 2)
+        _state["day_pct"] = round(_day_pct, 3)
+        _state["mode"] = "absolute_degraded"  # 指数实时不可得时的签字版降级口径
+        _state["last_check"] = now.strftime("%Y-%m-%d %H:%M:%S")
+        if _force:
+            _state["force_ts"] = _state["last_check"]
+            _log.warning(
+                "[模拟盘] 盘中 NAV 代理 %+.2f%% ≤ %.2f%% → 触发全清（%s）",
+                _day_pct, _full_pct, EXIT_BREAKER,
+            )
+        if _changed or True:
+            try:
+                _os.makedirs(_os.path.dirname(_path), exist_ok=True)
+                with open(_path, "w", encoding="utf-8") as f:
+                    _json.dump(_state, f, ensure_ascii=False, indent=2)
+            except Exception:  # noqa: BLE001
+                pass
+        return bool(_force)
+    except Exception as e:  # noqa: BLE001 —— 探针失败按「不触发」，绝不影响正常监控
+        _log.debug("[模拟盘] 盘中熔断探针异常（按不触发）: %s", e)
+        return False
+
+
 def _on_tick_tx(
     con: Any,
     quotes: Dict[str, Dict[str, Any]],
@@ -2998,6 +3190,8 @@ def _on_tick_tx(
     held = 0
     skipped: List[Dict[str, str]] = []
     cash = _f((store.load_account(con) or {}).get("cash"), 0.0)
+    # 【2026-12-01 U3b】盘中 NAV 代理熔断探针（绝对降级口径）：黄灯只展示；≤-3.5% 返回全清 force。
+    _breaker_force = _intraday_breaker_probe(con, cfg, now, quotes, positions, cash)
     for pos in positions:
         code = str(pos.get("code"))
         name = str(pos.get("name") or "")
@@ -3060,7 +3254,7 @@ def _on_tick_tx(
         # 半路换成 ATR 阶梯等于「用一个仓位没被优化过的止损宽度去管它」——
         # 那会把两种口径的样本混在一起，配对差分直接作废。新老仓位各走各的，直到平仓。
         _pos_exit_mode = str(pos.get("exit_mode") or "legacy").strip().lower()
-        if _pos_exit_mode == "atr":
+        if _pos_exit_mode == "atr" and not _breaker_force:  # U3b：熔断全清强制走 legacy 全额卖出路径
             _decision = _atr_exit_decision(
                 pos=pos, price=price, day_high=day_high, day_low=day_low,
                 today=today, now_minute=now_minute, late_minute=late_minute,
@@ -3161,7 +3355,7 @@ def _on_tick_tx(
         hit_timeout = _should_force_timeout(
             str(pos.get("buy_date") or ""), today, getattr(cfg, "max_hold_days", 0)
         )
-        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise or hit_ma20 or hit_ma10_late):
+        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise or hit_ma20 or hit_ma10_late or _breaker_force):
             held += 1
             store.update_position_quote(
                 con, code, last_price=price, price_ts=order_ts,
@@ -3179,7 +3373,10 @@ def _on_tick_tx(
         # 【2026-11-19 审计修复】出场原因与成交价（优先级：止损 > 当日跌幅 > 止盈 > 当日涨幅 > 破MA20 > 破MA10 > 到期）
         # 止盈/止损按「限价单/条件单语义」的触发价成交（见 _touch_* 帮助函数），
         # 不再用「采样那一刻的现价」——那会系统性丢掉冲高止盈、留下破位止损。
-        if hit_stop:
+        if _breaker_force:
+            # 【2026-12-01 U3b】熔断全清优先级最高：市价清仓（成交=采样现价+滑点）
+            reason, fill_px = EXIT_BREAKER, price
+        elif hit_stop:
             reason, fill_px = EXIT_STOP_LOSS, stop_fill
         elif hit_day_drop:
             reason, fill_px = EXIT_DAY_DROP, drop_fill
@@ -3284,6 +3481,21 @@ def _on_tick_tx(
             "[模拟盘] 卖出 %s %s price=%.3f reason=%s pnl=%.2f (%.2f%%)",
             code, name, exec_price, reason, pnl, pnl_pct * 100.0,
         )
+    # 【2026-12-01 U3b】全清未尽（停牌/跌停/T+1 锁定 → 循环内已 skip）→ 挂次日首拍重试
+    if _breaker_force and (len(positions) - sold) > 0:
+        try:
+            import json as _json
+            import os as _os
+
+            _root = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
+            _p = _os.path.join(_root, "data", "runtime", "state", "intraday_breaker.json")
+            _st = _json.load(open(_p, "r", encoding="utf-8")) if _os.path.exists(_p) else {}
+            _st["pending_next_day"] = True
+            _st["pending_reason"] = f"unsold={len(positions) - sold}"
+            with open(_p, "w", encoding="utf-8") as _f2:
+                _json.dump(_st, _f2, ensure_ascii=False, indent=2)
+        except Exception as e:  # noqa: BLE001
+            _log.warning("[模拟盘] 熔断挂单落盘失败: %s", e)
     store.update_account(con, cash=cash)
     return {
         "checked": len(positions), "sold": sold, "held": held, "skipped": skipped, "cash": cash,
@@ -3363,6 +3575,8 @@ def _self_test() -> None:
     """引擎纯逻辑自检（不碰 DuckDB）：阈值边界 + 股数整手 + 板块涨跌停。"""
     cfg = load_config()
     cfg.enabled = True
+    # 【2026-12-01 U2】历史断言按「固定 5 万」口径保留，显式关闭净值 clamp；clamp 专项断言在下方。
+    cfg.fixed_amount_nav_clamp = False
     # 【V30.11】仓位口径：fixed_amount 模式 → 每只固定 5 万，与总资产脱钩。
     # 10 元 → 5万/10 = 5000 股（主板 100 股整手）
     n, target, cash_limited = compute_shares(cash=1_000_000.0, total_asset=1_000_000.0, price=10.0, cfg=cfg)
@@ -3388,6 +3602,18 @@ def _self_test() -> None:
     # fixed_amount 模式下 target 不随 total_asset 变化（实验口径：每只风险敞口一致）
     _n5, t5, _c5 = compute_shares(cash=1_000_000.0, total_asset=10_000.0, price=10.0, cfg=cfg)
     assert abs(t5 - 50000.0) < 1e-6, t5
+    # 【2026-12-01 U2】净值 clamp 专项：300 万 → 50,100（区间内）；240 万 → 40,080；100 万 → 40,000 下限；
+    # 500 万 → 60,000 上限。防的正是 NAV 240 万时 50×5万=250 万 > NAV 的自毁场景。
+    cfg.fixed_amount_nav_clamp = True
+    _n6, t6, _c6 = compute_shares(cash=1_000_000.0, total_asset=3_000_000.0, price=10.0, cfg=cfg)
+    assert abs(t6 - 50100.0) < 1e-6, t6
+    _n7, t7, _c7 = compute_shares(cash=1_000_000.0, total_asset=2_400_000.0, price=10.0, cfg=cfg)
+    assert abs(t7 - 40080.0) < 1e-6, t7
+    _n8, t8, _c8 = compute_shares(cash=1_000_000.0, total_asset=1_000_000.0, price=10.0, cfg=cfg)
+    assert abs(t8 - 40000.0) < 1e-6, t8
+    _n9, t9, _c9 = compute_shares(cash=10_000_000.0, total_asset=5_000_000.0, price=10.0, cfg=cfg)
+    assert abs(t9 - 60000.0) < 1e-6, t9
+    cfg.fixed_amount_nav_clamp = False
     # 阈值：买入 10 元 → 止损 9.70 / 止盈 10.60（2026-11-17 用户调整：+6% / -3%）
     assert abs(cfg.stop_loss_ratio - 0.97) < 1e-9
     assert abs(cfg.take_profit_ratio - 1.06) < 1e-9
