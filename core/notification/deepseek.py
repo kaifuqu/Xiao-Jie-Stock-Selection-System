@@ -1223,8 +1223,23 @@ def _build_deepseek_stock_payload(pool_key: str, stock_dict: Dict[str, Any]) -> 
         return json.dumps(safe_payload, ensure_ascii=False, sort_keys=False)
 
 
-def _append_deepseek_advice(content: str, advice: str) -> str:
-    block = f"\n\n【DeepSeek分析建议】\n{_trim_deepseek_advice(advice)}"
+def _append_deepseek_advice(content: str, advice: str, *, failed: bool = False) -> str:
+    """把 AI 建议追加到卡片末尾。
+
+    【V32.2 2026-12-02】失败态必须**在卡片上可辨认**，不能和正常点评长一样。
+    旧实现不论成败都渲染成「【DeepSeek分析建议】暂无法分析，按原策略观察。」，
+    读者完全无法区分「AI 看空」与「AI 根本没跑出来」，事后也无从追溯。
+    现在失败态加 ⚠️ 前缀并显式说明去哪查原因（fact_ai_analysis_log 里有 error_type）。
+    """
+    _advice_txt = _trim_deepseek_advice(advice)
+    _is_failure = bool(failed) or _advice_txt == _DEEPSEEK_FALLBACK_ADVICE
+    if _is_failure:
+        block = (
+            "\n\n【DeepSeek分析建议】⚠️ AI 点评缺失（超时/截断/鉴权等原因，未取得结论）"
+            "\n> 已按原策略执行；失败类型与原文见 fact_ai_analysis_log"
+        )
+    else:
+        block = f"\n\n【DeepSeek分析建议】\n{_advice_txt}"
     merged = f"{str(content or '').rstrip()}{block}"
     if len(merged) > 3800:
         merged = merged[: 3780].rstrip() + "\n…(已截断)"
@@ -1453,10 +1468,15 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
 
     def _do_request(payload_local: Dict[str, Any], tag: str) -> Dict[str, Any]:
         started_local = time.perf_counter()
+        # 【V32.2 2026-12-02】连接超时 / 读取超时分开给，并把读取超时提到配置值本身。
+        # 旧实现读超时是 timeout_seconds+10，但上层配置被夹到 30 秒（见 config_manager），
+        # 于是 V4-Pro 思考模式 30 秒拿不到结论必然抛 ReadTimeout → 被 classify 成
+        # 「请求超时」→ 清一色兜底文案。现在配置想给多久就给多久（上限 240）。
+        _connect_timeout = min(10.0, timeout_seconds)
         resp = requests.post(
             base_url,
             json=payload_local,
-            timeout=(min(5.0, timeout_seconds), timeout_seconds + 10.0),
+            timeout=(_connect_timeout, timeout_seconds),
             headers={
                 "Authorization": f"Bearer {api_key}",
                 "Content-Type": "application/json; charset=utf-8",
@@ -1490,7 +1510,10 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
 
     code = _norm_ts_code(stock_dict.get("代码") if isinstance(stock_dict, dict) else None)
     # [V26.88+10-8 修复] 1st 截断后需要降级到 fallback_model, 截断也属于降级触发条件之一
-    _FALLBACK_TRIGGERS = ("限速", "额度", "服务端", "未知异常", "网络", "返回截断")
+    # 【V32.2 2026-12-02】补「超时」：旧名单没有超时，导致 V4-Pro 思考超时后直接走
+    # 兜底文案而不试 flash —— 明明降到 flash 大概率能出结论，却把「模型太慢」表现成
+    # 「AI 不可用」。超时是**最该降级**的一种失败（换个快的模型即可），必须在内。
+    _FALLBACK_TRIGGERS = ("限速", "额度", "服务端", "未知异常", "网络", "返回截断", "超时")
     final_model_tag = model
     used_fallback = False
     # [V26.88+10-8 修复] 1st 是否开 thinking 跟随配置 thinking_enabled, 而不是硬编码 False
@@ -1498,7 +1521,13 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
     _first_enable_thinking = bool(thinking_enabled)
     # [V26.88+10-8 修复] 1st max_tokens 下限 640: flash 模型在 320 tokens 内即使开 thinking
     # 也常因 preamble 被截断, 640 给"开头客套话 + 50字结论"留出充足余量
+    # 【V32.2 2026-12-02】思考模式的 max_tokens 是「思考 + 输出」的**共享预算**：
+    # reasoning_content 动辄上千 token，配 800 必然把正式回答挤成 finish_reason=length。
+    # 这是「AI 点评经常为空/兜底」的头号成因之一（与配置上限 600 截断叠加）。
+    # 思考模式下限提到 2048，给推理过程留真实空间。
     first_token_budget = max(int(max_tokens), 640)
+    if _first_enable_thinking:
+        first_token_budget = max(first_token_budget, 2048)
     try:
         first_try = _do_request(
             _build_payload(
@@ -1509,8 +1538,18 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
             ),
             "thinking-pass" if _first_enable_thinking else "primary-pass",
         )
+        _raw_first = str(first_try["content"] or "").strip()
         advice = _trim_deepseek_advice(first_try["content"])
-        if not (first_try["finish_reason"] == "length" and len(str(first_try["content"] or "").strip()) < 16):
+        # 【V32.2 2026-12-02】空回复不得记成功。
+        # 旧判据只看「finish_reason==length 且内容<16 字」，于是 content="" 但
+        # finish_reason="stop" 的情况被当作 success 返回 —— 返回值其实只是兜底文案
+        # 「暂无法分析」，指标却记 success，日志也记 success=True。
+        # 结果：AI 全挂时监控一片绿，fact_ai_analysis_log 里全是"成功"的空行，
+        # 这正是「AI 点评缺失不可追溯」的根因。
+        # 现改为：空内容 / 只拿到兜底文案，一律按「截断」走重试与降级链，并如实记失败。
+        _is_empty_or_fallback = (not _raw_first) or (advice == _DEEPSEEK_FALLBACK_ADVICE)
+        _is_truncated = first_try["finish_reason"] == "length" and len(_raw_first) < 16
+        if not _is_truncated and not _is_empty_or_fallback:
             _log_deepseek_analysis(
                 pool_key=pk,
                 stock_dict=stock_dict,
@@ -1524,11 +1563,18 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
             )
             _record_deepseek_metric(model, "success", first_try["elapsed_ms"])
             return advice
+        if _is_empty_or_fallback and not _is_truncated:
+            logger.warning(
+                "【DeepSeek空回复】pool=%s code=%s model=%s finish_reason=%s content_len=%d "
+                "→ 按截断处理并进入降级链（旧实现会把它记成 success）",
+                pk, code, model, first_try["finish_reason"], len(_raw_first),
+            )
 
         _record_deepseek_metric(model, "truncate", first_try["elapsed_ms"])
 
         logger.warning(
-            "【DeepSeek重试】type=返回截断 pool=%s code=%s model=%s first_elapsed_ms=%.0f finish_reason=%s content=%r",
+            "【DeepSeek重试】type=%s pool=%s code=%s model=%s first_elapsed_ms=%.0f finish_reason=%s content=%r",
+            "返回空/兜底" if (_is_empty_or_fallback and not _is_truncated) else "返回截断",
             pk, code, model,
             float(first_try["elapsed_ms"]),
             first_try["finish_reason"],
@@ -1583,7 +1629,9 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
             f"DeepSeek 二次重试后仍未得到有效结论 | first_finish={first_try['finish_reason']} "
             f"first_content={first_try['content']!r} second_finish={second_try['finish_reason']} second_content={second_try['content']!r}"
         )
-        err_type = "返回截断"
+        # 【V32.2】空回复与截断分开记：截断可以靠加大 max_tokens 解决，
+        # 空回复多半是提示词/模型侧问题。混成一个类型会导致"调了 token 上限也不见好"。
+        err_type = "返回空" if (_is_empty_or_fallback and not _is_truncated) else "返回截断"
     except Exception as e:
         err_msg = str(e)
         err_type = _classify_deepseek_error(e)

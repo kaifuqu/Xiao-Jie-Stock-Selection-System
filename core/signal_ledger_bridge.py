@@ -561,8 +561,27 @@ def summarize(rep: Dict[str, Any]) -> str:
     A("  pushed = TRUE         : %s" % rep.get("log_pushed_true"))
     A("  pushed = FALSE        : %s" % rep.get("log_pushed_false"))
     A("  pushed = NULL         : %s" % rep.get("log_pushed_null"))
-    A("可匹配到推送历史        : %s" % rep.get("matched"))
+    A("可匹配到推送历史        : %s（严格 %s + 跨池兜底 %s）" % (
+        int(rep.get("matched") or 0) + int(rep.get("matched_cross_pool") or 0),
+        rep.get("matched"),
+        rep.get("matched_cross_pool", 0),
+    ))
     A("推送历史有但账本无      : %s" % rep.get("history_not_in_log"))
+    # 【V32.2】账本对不上的原因要直接说清，别让人自己猜是「没推」还是「匹配口径错」。
+    # 这三种成因的修法完全不同：前者查推送链路，后者查池口径 / 交易日口径。
+    _unm = int(rep.get("unmatched_history") or 0)
+    if _unm > 0:
+        _tot = max(1, int(rep.get("log_total") or 0))
+        _ratio = _unm / _tot * 100.0
+        A("未匹配候选              : %s（%.1f%%）" % (_unm, _ratio))
+        if rep.get("matched_cross_pool"):
+            A("  ↳ 其中同类问题主要靠「池无关兜底」修复：push_history 记的池（多为 p1）")
+            A("    与 signal_log 记的池（p3/p5）不一致，严格匹配必然落空。")
+        if _ratio >= 50.0:
+            A("  ↳ 超过半数对不上：优先核对 push_history 的 date 口径（YYYY-MM-DD vs YYYYMMDD）")
+            A("    与 pool 口径，其次才是「是否真的没推」。")
+    if rep.get("examples_unmatched"):
+        A("未匹配样例              : %s" % ", ".join(rep["examples_unmatched"][:5]))
     A("-" * 78)
     for pool, node in (rep.get("by_pool") or {}).items():
         A("池 %-4s  候选=%-5s 已推送=%-5s 未推送=%-5s NULL=%s" % (

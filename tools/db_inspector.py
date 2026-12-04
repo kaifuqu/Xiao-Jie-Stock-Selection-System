@@ -261,7 +261,35 @@ def _normalize_date_series(series: pd.Series) -> pd.Series:
     return s[s.str.len() == 8]
 
 
-def _date_range_report(dates: List[str]) -> Dict[str, Any]:
+def _trade_calendar_open_days(
+    con: duckdb.DuckDBPyConnection, start_yyyymmdd: str, end_yyyymmdd: str
+) -> List[str]:
+    """读 dim_trade_calendar 在区间内的开市日（YYYYMMDD 升序）。取不到返回 []。
+
+    【V32.2 2026-12-02】为什么必须换成交易日历：
+      `_date_range_report` 原先用 `pd.date_range(freq="B")`（工作日常规日历）算窗内
+      「应该有哪些交易日」，于是国庆/春节/清明等长假必然被报成 gaps。
+      实测每个长假后 db_inspector 检查 4 都产出一串「缺失交易日」，
+      实际是休市日 —— 告警疲劳的直接来源，真缺口反而被淹没在噪声里。
+    """
+    try:
+        if not _object_exists(con, "dim_trade_calendar"):
+            return []
+        df = _load_df(
+            con,
+            "SELECT cal_date, is_open FROM dim_trade_calendar "
+            "WHERE is_open = TRUE AND REPLACE(CAST(cal_date AS VARCHAR), '-', '') BETWEEN ? AND ?",
+            [start_yyyymmdd, end_yyyymmdd],
+        )
+        if df is None or df.empty:
+            return []
+        col = "cal_date" if "cal_date" in df.columns else df.columns[0]
+        return _sorted_unique(_normalize_date_series(df[col]).tolist())
+    except Exception:
+        return []
+
+
+def _date_range_report(dates: List[str], open_days: Optional[List[str]] = None) -> Dict[str, Any]:
     if not dates:
         return {"count": 0, "start": "", "end": "", "gaps": []}
     d = (
@@ -272,13 +300,20 @@ def _date_range_report(dates: List[str]) -> Dict[str, Any]:
     )
     if d.empty:
         return {"count": 0, "start": "", "end": "", "gaps": []}
-    expected = pd.date_range(d.iloc[0], d.iloc[-1], freq="B")
-    missing = sorted(set(expected.strftime("%Y%m%d")) - set(d.dt.strftime("%Y%m%d")))
+    have = set(d.dt.strftime("%Y%m%d"))
+    # 优先用真实交易日历；只有日历不可用时才退回工作日近似（并标注 degraded）
+    if open_days:
+        expected = [x for x in open_days if d.iloc[0].strftime("%Y%m%d") <= x <= d.iloc[-1].strftime("%Y%m%d")]
+        missing = sorted(set(expected) - have)
+    else:
+        expected_b = pd.date_range(d.iloc[0], d.iloc[-1], freq="B")
+        missing = sorted(set(expected_b.strftime("%Y%m%d")) - have)
     return {
         "count": int(d.shape[0]),
         "start": d.iloc[0].strftime("%Y-%m-%d"),
         "end": d.iloc[-1].strftime("%Y-%m-%d"),
         "gaps": missing,
+        "calendar_source": "dim_trade_calendar" if open_days else "business_day_fallback",
     }
 
 
@@ -529,7 +564,11 @@ def verify_date_integrity(con: duckdb.DuckDBPyConnection) -> Dict[str, Any]:
             if not df.empty and "trade_date" in df.columns
             else []
         )
-        rr = _date_range_report(dates)
+        # 【V32.2】gaps 用真实交易日历判定（长假不再报假缺口）
+        _od: List[str] = []
+        if dates:
+            _od = _trade_calendar_open_days(con, dates[0], dates[-1])
+        rr = _date_range_report(dates, _od)
         report[tbl] = {
             "exists": True,
             "rows": _safe_count(con, f'SELECT COUNT(*) FROM "{tbl}"'),
@@ -537,6 +576,7 @@ def verify_date_integrity(con: duckdb.DuckDBPyConnection) -> Dict[str, Any]:
             "start": rr["start"],
             "end": rr["end"],
             "gaps": rr["gaps"],
+            "calendar_source": rr.get("calendar_source", ""),
         }
     # 主表与分层表日期差集
     if _table_exists(con, "daily_data"):
@@ -1051,7 +1091,11 @@ def _print_date_integrity(di: Dict[str, Any]) -> None:
         )
         gaps = info.get("gaps", []) or []
         if gaps:
-            print(f"       gaps={len(gaps)} 例如: {', '.join(gaps[:10])}")
+            # 【V32.2】标注缺口是「按交易日历」还是「按工作日近似」算的，
+            # 后者在长假前后会产假缺口，看到这个标注就知道该先修日历表再采信告警。
+            _src = info.get("calendar_source") or ""
+            _hint = "" if _src == "dim_trade_calendar" else "（⚠ 日历不可用，按工作日近似，长假前后可能有假缺口）"
+            print(f"       gaps={len(gaps)} 例如: {', '.join(gaps[:10])}{_hint}")
         m = info.get("missing_vs_daily_data") or []
         x = info.get("extra_vs_daily_data") or []
         if m or x:

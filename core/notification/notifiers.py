@@ -485,7 +485,6 @@ def format_p1_high_score_pool_markdown(
     *,
     total_main: int = 0,
     total_backup: int = 0,
-    main_score: float = 75.0,
 ) -> str:
     """组装「P1 核心战略底仓 (高分池)」企微 markdown 正文"""
     lines: List[str] = []
@@ -549,7 +548,6 @@ def notify_p1_high_score_pool_after_wash(
     base_items: Union[List[Dict[str, Any]], Any],
     *,
     min_score: float = 60.0,
-    main_score: float = 75.0,
     max_items: int = 10,
 ) -> None:
     """在 UI 完成「全量洗盘」且 P1 底仓列表已落盘之后调用"""
@@ -585,7 +583,6 @@ def notify_p1_high_score_pool_after_wash(
         return
 
     min_score = float(min_score)
-    main_score = float(main_score)
     max_items = max(1, int(max_items))
 
     filtered = [r for r in parsed if float(r.get("综合分", 0.0)) >= min_score]
@@ -627,7 +624,6 @@ def notify_p1_high_score_pool_after_wash(
             shown,
             total_main=len(main_rows),
             total_backup=len(backup_rows),
-            main_score=85.0,
         )
     except Exception as e:
         logger.warning("format_p1_high_score_pool_markdown 异常: %s", e, exc_info=True)

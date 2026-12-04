@@ -942,23 +942,121 @@ def _read_pipeline_state() -> Dict[str, Any]:
         return {}
 
 
+def _is_past_evening_sync_window() -> bool:
+    """当前是否已过 19:45 晚间增量窗口（此后当日行情「理应」已在库）。
+
+    与 verify_system._is_after_daily_data_publish_window 同一口径。
+    用途：区分「当日数据缺失 = 漏更（必须告警）」与
+         「当日数据缺失 = 盘前正常态（应以上一交易日为准）」。
+    """
+    now = _now_bj()
+    return (now.hour, now.minute) >= (19, 45)
+
+
+def _latest_daily_data_day() -> str:
+    """库内 daily_data 实际最新交易日（YYYYMMDD），取不到返回空串。
+
+    【V32.2】三级兜底，因为这条链是「盘前补建按最近已落库交易日判质量」的基石：
+      ① daily_data 直查（最权威）
+      ② pipeline_state.last_sync_ok_bj_date（daemon 每日必写，权威标记）
+      ③ 空
+    只依赖 ① 的话，任何一次读库失败（只读连接与写单例冲突、库被占锁）
+    都会让回退链整段失效 → 退化回「unknown 判降级」的老毛病。
+    实测：daemon 运行时独立进程只读直连会 IOException（独占锁），
+    此时 ② 是唯一还能拿到「数据日」的来源。
+    """
+    try:
+        from data.db_core import get_latest_daily_data_trade_date_yyyymmdd
+
+        v = str(get_latest_daily_data_trade_date_yyyymmdd() or "").strip()[:8]
+        if len(v) == 8 and v.isdigit():
+            return v
+    except Exception as e:
+        logger.debug("读取 daily_data 最新交易日失败: %s", e)
+
+    # ② pipeline_state 兜底：last_sync_ok_bj_date 就是「该日数据已落库」的权威标记。
+    #    注意不能用 p1_cache_*.json 文件名 —— 那是「建池时间」，08:59 建池用的其实是
+    #    上一交易日的收盘数据，拿它当日数据日会相差一天，比不判更危险。
+    try:
+        st = _read_pipeline_state()
+        v = str(st.get("last_sync_ok_bj_date") or "").strip()[:8]
+        if len(v) == 8 and v.isdigit():
+            return v
+    except Exception as e:
+        logger.debug("pipeline_state 兜底读取最新数据日失败: %s", e)
+    return ""
+
+
 def _read_today_data_quality(day: str) -> Dict[str, Any]:
     """读当日三态数据质量（ok / degraded / failed）。
 
     读不到时返回 status="unknown" —— 调用方必须把 unknown 视为「不可标 ok」。
     若在读取失败时默认按正常处理，监控本身一坏，整个防线就静默变成「一切正常」，
     这恰好是 2026-11-13 那次静默降级的翻版。
-    """
-    try:
-        from data.fetcher._health_record import read_day_quality
 
-        q = read_day_quality(day) or {}
+    【V32.2 2026-12-02】修复两个叠加的日期口径错误：
+
+      ① 账本缺记录时按库内真实数据补判（见 ensure_day_quality_record）。
+         根因：质量账本只在「真的发起下载」时写；19:45「库内已最新→跳过」、
+         断点续传跳过、早盘整段跳过，都不会写。于是 19:55 P1 读到永远是
+         "当日无数据质量记录" → 判 degraded → last_p1_ok_bj_date 多日不推进。
+
+      ② 盘前补建的池子必须按「它实际用到的数据日」判质量，不能按日历今天。
+         根因：08:50/08:56 早盘补位重建 P1，用的是**上一交易日收盘**数据，
+         却拿 today 去查 quality —— 今天行情还没出，必然 unknown → 必判降级。
+         实测 11-30 / 12-01 / 12-02 连续三天都是这样把 ok 判成 degraded。
+         口径：只有当**尚未过 19:45**（当日数据本就不该存在）时才允许回退到
+         最近已落库交易日；过了 19:45 仍缺当日数据 = 真实漏更，必须保持
+         unknown/failed，绝不能回退洗白。
+    """
+    d8 = str(day or "").replace("-", "")[:8]
+    q: Dict[str, Any] = {}
+    try:
+        from data.fetcher._health_record import ensure_day_quality_record, read_day_quality
+
+        q = read_day_quality(d8) or {}
+        if not str(q.get("status") or "").strip():
+            q = ensure_day_quality_record(d8) or {}
+            if str(q.get("status") or "").strip():
+                logger.info(
+                    "当日质量记录缺失，已按库内数据补判 | day=%s status=%s",
+                    d8, q.get("status"),
+                )
     except Exception as e:
         logger.debug("读取数据质量失败（按 unknown 处理）: %s", e)
-        return {"status": "unknown", "reasons": [f"读取失败: {str(e)[:200]}"]}
-    if not str(q.get("status") or "").strip():
-        return {"status": "unknown", "reasons": ["当日无数据质量记录"]}
-    return q
+        return {"status": "unknown", "reasons": [f"读取失败: {str(e)[:200]}"], "judged_day": d8}
+
+    status = str(q.get("status") or "").strip()
+    if status:
+        out = dict(q)
+        out["judged_day"] = d8
+        return out
+
+    # ② 当日确实没有数据：仅在「当日数据本不该存在」时才回退到最近交易日。
+    if not _is_past_evening_sync_window():
+        latest = _latest_daily_data_day()
+        if latest and latest < d8:
+            try:
+                from data.fetcher._health_record import ensure_day_quality_record as _ensure
+
+                q2 = _ensure(latest) or {}
+            except Exception as e:
+                logger.debug("回退判质量失败 latest=%s: %s", latest, e)
+                q2 = {}
+            s2 = str(q2.get("status") or "").strip()
+            if s2:
+                out = dict(q2)
+                out["judged_day"] = latest
+                out["reasons"] = list(out.get("reasons") or []) + [
+                    f"判定口径：当日（{d8}）行情尚未生成，以最近已落库交易日 {latest} 的数据质量为准"
+                ]
+                return out
+
+    return {
+        "status": "unknown",
+        "reasons": ["当日无数据质量记录（库内也取不到当日数据）"],
+        "judged_day": d8,
+    }
 
 
 def _quality_reason_text(q: Dict[str, Any]) -> str:
@@ -977,19 +1075,32 @@ def _mark_pool_quality(pool: str, day: str, selected_count: int = None) -> str:
     """
     q = _read_today_data_quality(day)
     status = str(q.get("status") or "unknown")
+    judged_day = str(q.get("judged_day") or day)
     ok_key = f"last_{pool}_ok_bj_date"
     deg_key = f"last_{pool}_degraded_bj_date"
 
     patch: Dict[str, Any] = {f"last_{pool}_data_quality": status}
+    if judged_day:
+        patch[f"last_{pool}_quality_judged_day"] = judged_day
     if selected_count is not None:
         patch[f"last_{pool}_selected_count"] = int(selected_count)
 
     if status == "ok":
         patch[ok_key] = day
         patch[f"last_{pool}_degraded_reasons"] = ""
+        # 【V32.2】上一次的降级标记必须清掉：否则体检 P0-11 会永远看到
+        # 「最近一次为降级执行」，即使今天已经转成 ok（自愈后仍报降级 = 假告警）。
+        patch[deg_key] = ""
+        patch[f"last_{pool}_degraded_recheck_bj_date"] = ""
     else:
         patch[deg_key] = day
         patch[f"last_{pool}_degraded_reasons"] = _quality_reason_text(q)
+        # 【V32.2】只有在**晚间窗口之后**判的降级才算「已复判」。
+        # 盘前/盘中判出的降级（早盘补位常见）必须保持「待复判」状态，
+        # 否则 19:55 的晚间重建会被调度器当成已完成而永久跳过 ——
+        # 这正是 last_p1_ok_bj_date 卡在 11-27 五天的直接原因。
+        if _is_past_evening_sync_window():
+            patch[f"last_{pool}_degraded_recheck_bj_date"] = day
 
     if not _write_pipeline_state_patch(**patch):
         logger.warning("写 pipeline 状态失败 | pool=%s status=%s", pool, status)
@@ -1002,15 +1113,18 @@ def _mark_pool_quality(pool: str, day: str, selected_count: int = None) -> str:
 
     if status != "ok":
         logger.warning(
-            "数据质量不足，%s 不标记为 ok | status=%s | %s", pool, status, _quality_reason_text(q)
+            "数据质量不足，%s 不标记为 ok | status=%s | 判定数据日=%s | %s",
+            pool, status, judged_day, _quality_reason_text(q),
         )
         _notify_daemon_alert(
             f"数据降级：{pool} 在数据不全的情况下完成",
             (
                 f"日期 {day}（北京时间）：{pool} 已执行完毕，但当日在取数阶段就被判定为 "
                 f"**{status}**，结果仅供参考，不要当作完整信号使用。\n\n"
+                f"**判定数据日**：{judged_day}（早盘补建时以最近已落库交易日为准，属正常口径）\n\n"
                 f"**原因**：{_quality_reason_text(q)}\n\n"
-                f"> 该结果未写入 {ok_key}，不会被当作正常完成品复用。"
+                f"> 该结果未写入 {ok_key}，不会被当作正常完成品复用；"
+                f"数据补齐后晚间链路会重判并自动升级为 ok。"
             ),
             category="data_quality",
             dedup_key=f"daemon_{pool}_degraded_{day}",
@@ -3240,9 +3354,9 @@ def _push_p1_ge75_after_daemon_wash() -> None:
             return
         items = _load_base_items_json(p)
         if items:
-            notify_p1_high_score_pool_after_wash(items, min_score=60.0, main_score=75.0, max_items=8)
+            notify_p1_high_score_pool_after_wash(items, min_score=60.0, max_items=8)
     except Exception as e:
-        logger.exception("P1≥75 分企微推送失败: %s", e)
+        logger.exception("P1 高分池企微推送失败: %s", e)
 
 
 def _evening_hithink_special_pipeline() -> None:
@@ -3568,10 +3682,43 @@ def _evening_p1_rebuild_pipeline() -> None:
     today = _now_bj().strftime("%Y%m%d")
     st = _read_pipeline_state()
     last_sync_ok = str(st.get("last_sync_ok_bj_date", "") or "")
-    if (str(st.get("last_p1_ok_bj_date", "") or "") == today
-            or str(st.get("last_p1_degraded_bj_date", "") or "") == today):
-        logger.info("晚间P1：今日已完成（含降级口径），跳过重复执行 | BJ日期=%s", today)
+    _p1_ok_today = str(st.get("last_p1_ok_bj_date", "") or "") == today
+    _p1_deg_today = str(st.get("last_p1_degraded_bj_date", "") or "") == today
+    logger.info(
+        "晚间P1 入口检查 | BJ日期=%s | last_sync_ok=%s | last_p1_ok=%s | last_p1_degraded=%s",
+        today,
+        last_sync_ok or "(空)",
+        str(st.get("last_p1_ok_bj_date", "") or "") or "(空)",
+        str(st.get("last_p1_degraded_bj_date", "") or "") or "(空)",
+    )
+    if _p1_ok_today:
+        logger.info("晚间P1：今日已 ok 完成，跳过重复执行 | BJ日期=%s", today)
         return
+    if _p1_deg_today:
+        # 【V32.2 2026-12-02】降级自愈：早盘 08:50 补位时因「当日无数据质量记录」
+        # 判过降级（见 _read_today_data_quality 的旧口径）。现在晚间 19:45 已把当日
+        # 数据落齐，质量也补判成 ok —— 但旧逻辑只看 degraded==today 就整段跳过，
+        # 于是 last_p1_ok_bj_date 永远停在 11-27，盘中 P2~P5 连续多日退回旧池。
+        # 正确语义：degraded 是「今天做过了但当时数据不全」，不是「今天不用再做了」。
+        # 这里重新判一次质量，若已转 ok 就重建并把标记升级；仍不 ok 才真的跳过。
+        _q_now = _read_today_data_quality(today)
+        _st_now = str(_q_now.get("status") or "unknown")
+        if _st_now == "ok":
+            logger.warning(
+                "晚间P1：当日此前为降级执行，现数据质量已转 ok → 重新重建并升级状态位 | BJ日期=%s",
+                today,
+            )
+            st = dict(st)
+            st["last_p1_degraded_bj_date"] = ""
+        else:
+            logger.warning(
+                "晚间P1：今日已按降级口径执行，且数据质量仍为 %s（%s），本次跳过重复重建 | BJ日期=%s",
+                _st_now,
+                _quality_reason_text(_q_now),
+                today,
+            )
+            _mark_pool_quality("p1", today)  # 刷新原因文本，供体检与 UI 读取
+            return
     if last_sync_ok != today:
         logger.warning(
             "晚间P1：当日尚未标记增量同步成功(last_sync_ok=%s)，本次不执行；调度器将在补跑窗口内重试",
@@ -3588,11 +3735,18 @@ def _evening_p1_rebuild_pipeline() -> None:
         time.sleep(45.0 * (_p1_try + 1))
     if p1_ok:
         _p1_quality = _mark_pool_quality("p1", today)
-        logger.info("晚间 P1 重建完成 | BJ日期=%s | 数据质量=%s", today, _p1_quality)
+        logger.info(
+            "晚间 P1 重建完成 | BJ日期=%s | 数据质量=%s | last_p1_ok_bj_date=%s",
+            today, _p1_quality, _read_pipeline_state().get("last_p1_ok_bj_date") or "(未写入)",
+        )
         _push_p1_ge75_after_daemon_wash()
         _notify_daemon_alert(
             "晚间链：P1 底仓与高分推送已完成",
-            f"日期 {today}（北京时间）：P1 已落盘并完成高分池推送流程；**20:05** 将执行 P5 盘后扫描。",
+            (
+                f"日期 {today}（北京时间）：P1 已落盘并完成高分池推送流程；**20:05** 将执行 P5 盘后扫描。\n\n"
+                f"**当日数据质量**：{_p1_quality}"
+                + ("" if _p1_quality == "ok" else "（未标 ok，P2~P5 会沿用上一份底仓）")
+            ),
             category="data_sync",
             dedup_key=f"daemon_evening_p1_chain_ok_{today}",
         )
@@ -3623,10 +3777,29 @@ def _evening_p5_only_pipeline() -> None:
     st = _read_pipeline_state()
     last_sync_ok = str(st.get("last_sync_ok_bj_date", "") or "")
     last_p1_ok = str(st.get("last_p1_ok_bj_date", "") or "")
-    if (str(st.get("last_p5_ok_bj_date", "") or "") == today
-            or str(st.get("last_p5_degraded_bj_date", "") or "") == today):
-        logger.info("晚间P5：今日已完成（含降级口径），跳过重复执行 | BJ日期=%s", today)
+    _p5_deg_today = str(st.get("last_p5_degraded_bj_date", "") or "") == today
+    if str(st.get("last_p5_ok_bj_date", "") or "") == today:
+        logger.info("晚间P5：今日已 ok 完成，跳过重复执行 | BJ日期=%s", today)
         return
+    if _p5_deg_today:
+        # 【V32.2 2026-12-02】与晚间 P1 同一处语义修正：degraded 表示「做过了但当时
+        # 数据不全」，不是「今天不用再做」。19:45 之后数据通常已补齐，这里重判一次，
+        # 已转 ok 就重跑并把状态位升级，否则 P5 会被自己的降级标记永久锁死。
+        _q_now = _read_today_data_quality(today)
+        _st_now = str(_q_now.get("status") or "unknown")
+        if _st_now == "ok":
+            logger.warning(
+                "晚间P5：当日此前为降级执行，现数据质量已转 ok → 重新扫描并升级状态位 | BJ日期=%s", today
+            )
+            st = dict(st)
+            st["last_p5_degraded_bj_date"] = ""
+        else:
+            logger.warning(
+                "晚间P5：今日已按降级口径执行，且数据质量仍为 %s（%s），本次跳过重复扫描 | BJ日期=%s",
+                _st_now, _quality_reason_text(_q_now), today,
+            )
+            _mark_pool_quality("p5", today, st.get("last_p5_selected_count"))
+            return
     if last_sync_ok != today:
         logger.warning(
             "晚间P5：等待落库失败——未找到当日增量同步成功标记(last_sync_ok_bj_date=%s, today=%s)，跳过 P5",
@@ -3837,6 +4010,14 @@ def _rebuild_p1_cache_job(*, require_trading_day_barrier: bool = True) -> bool:
             )
             return False
 
+        # 【V32.2】候选漏斗留痕：候选 → 拿到 K 线 → 进入 build_p1_pool_and_cache。
+        # 旧日志只有最终「入池 X 拒绝 Y」，中间「有多少票根本没取到 K 线」是黑洞，
+        # 无法区分「拒绝」与「没读到」——前者是策略判断，后者是数据故障。
+        logger.info(
+            "P1 重建候选漏斗：候选 %d 只 → 取到 K 线 %d 只（未取到 %d 只，失败只数见上方单票日志）",
+            len(target_codes), len(mock_raw), max(0, len(target_codes) - len(mock_raw)),
+        )
+
         regime_name = _resolve_regime_name()
         base_items, rejected = build_p1_pool_and_cache(
             mock_raw,
@@ -3885,6 +4066,21 @@ def _rebuild_p1_cache_job(*, require_trading_day_barrier: bool = True) -> bool:
                     logger.warning("save_p1_cache DuckDB 侧失败(可忽略): %s", e)
                 logger.info("P1 重建完成：入池 %s 拒绝 %s → %s", len(base_items), len(rejected), out_path)
                 ok_out = True
+                # 【V32.2】空池必须显式告警：过去「入池 0 拒绝 1011」也是打 info，
+                # 与「入池 30」长得一样，下游全池空转却没人发现。
+                if not base_items:
+                    logger.error(
+                        "P1 重建产出空池（入池 0 / 拒绝 %s）—— 下游 P2~P5 将无底仓可用，"
+                        "请检查 regime 熔断、候选代码范围与当日行情是否完整",
+                        len(rejected),
+                    )
+                    _notify_daemon_alert(
+                        "P1 重建产出空池",
+                        f"日期 {today}：P1 重建跑通但入池 0 只（拒绝 {len(rejected)}）。"
+                        "请检查大盘熔断状态、候选代码范围与当日行情完整性。",
+                        category="scan_p1",
+                        dedup_key=f"daemon_p1_empty_pool_{today}",
+                    )
         except Exception as e:
             logger.warning("P1 重建主权预检异常，按原路径尝试落盘: %s", e)
             _save_base_items_json(out_path, base_items, p1_envelope_source="DAEMON_AUTO")
@@ -3896,6 +4092,12 @@ def _rebuild_p1_cache_job(*, require_trading_day_barrier: bool = True) -> bool:
                 logger.warning("save_p1_cache DuckDB 侧失败(可忽略): %s", e2)
             logger.info("P1 重建完成：入池 %s 拒绝 %s → %s", len(base_items), len(rejected), out_path)
             ok_out = True
+            if not base_items:
+                logger.error(
+                    "P1 重建产出空池（入池 0 / 拒绝 %s）—— 下游 P2~P5 将无底仓可用，"
+                    "请检查 regime 熔断、候选代码范围与当日行情是否完整",
+                    len(rejected),
+                )
     except Exception as e:
         logger.exception("P1 重建异常: %s", e)
         _notify_daemon_alert(
@@ -4650,16 +4852,34 @@ def _bj_daily_job_completed(label: str, today: str) -> bool:
     """判定当日任务是否已完成：pipeline 状态位优先，其余走通用账本。
 
     返回 False 才会被调度器派发，所以这里**绝不能**对未知 label 无脑返回 False。
+
+    【V32.2 2026-12-02】降级标记的语义修正（三态调度配套）：
+      `last_<pool>_degraded_bj_date == today` 只表示「今天做过了、但当时数据不全」，
+      不表示「今天不该再做」。旧实现无条件把它当已完成 → 19:55 晚间 P1 永远不被派发
+      → last_p1_ok_bj_date 卡在 11-27 五天不动（实测）。
+      新口径：
+        · 未过 19:45 晚间窗口 → 降级仍算完成（防 09:00~19:45 补跑窗口内每分钟重派）
+        · 已过 19:45 且当日尚未「窗口后复判」→ 不算完成，允许**再派发一次**
+        · 已过 19:45 且已复判仍降级 → 算完成（不再重派，等数据源恢复）
+      复判标记由 _mark_pool_quality 在过窗口后写入 last_<pool>_degraded_recheck_bj_date。
     """
     state_key = _BJ_STATE_KEY_BY_LABEL.get(label)
     if state_key:
         st = _read_pipeline_state()
         if str(st.get(state_key, "") or "") == today:
             return True
-        # 降级口径同样算「今天已完成」，否则 catchup 窗口内会每分钟重派一次。
+        # 降级口径：语义见上。
         for alt_key in _BJ_STATE_ALT_KEYS.get(label, ()):
-            if str(st.get(alt_key, "") or "") == today:
+            if str(st.get(alt_key, "") or "") != today:
+                continue
+            if not _is_past_evening_sync_window():
+                return True  # 盘前/盘中：降级即完成，避免补跑刷屏
+            # 已过晚间窗口：只有「窗口后已复判仍降级」才算完成
+            _pool = "p1" if "p1" in alt_key else ("p5" if "p5" in alt_key else "")
+            _recheck_key = f"last_{_pool}_degraded_recheck_bj_date" if _pool else ""
+            if _recheck_key and str(st.get(_recheck_key, "") or "") == today:
                 return True
+            return False
         return False
     return _bj_daily_ledger_has(label, today)
 

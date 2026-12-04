@@ -960,6 +960,21 @@ def check_pipeline_state() -> None:
             "last_p1_ok_bj_date": ("last_p1_degraded_bj_date", "last_p1_degraded_reasons"),
             "last_p5_ok_bj_date": ("last_p5_degraded_bj_date", "last_p5_degraded_reasons"),
         }
+        # 【V32.2 2026-12-02】降级项的判定口径必须区分「判定数据日」：
+        #   · judged_day == 应到交易日  → 真降级（当日数据不全，须等数据源恢复）
+        #   · judged_day <  应到交易日  → 正常口径（早盘补建时以最近已落库交易日为准，
+        #     19:55 晚间链会重判并自动升级为 ok）。旧实现把后者也打成 FAIL，
+        #     等于每天早盘都报一次「daemon 已停摆」，而实际 daemon 一直在跑。
+        _JUDGED_DAY_KEYS = {
+            "last_p1_ok_bj_date": "last_p1_quality_judged_day",
+            "last_p5_ok_bj_date": "last_p5_quality_judged_day",
+        }
+        # 「晚间已复判仍降级」才是真降级。recheck 键只由 _mark_pool_quality 在
+        # 过了 19:45 窗口后写入；缺失 = 早盘/盘中降级，晚间链会重判升级。
+        _RECHECK_KEYS = {
+            "last_p1_ok_bj_date": "last_p1_degraded_recheck_bj_date",
+            "last_p5_ok_bj_date": "last_p5_degraded_recheck_bj_date",
+        }
 
         def _vdate(s: object) -> str:
             t = str(s or "").strip()
@@ -973,6 +988,8 @@ def check_pipeline_state() -> None:
             v = _vdate(st.get(key))
             alt_dates = [_vdate(st.get(k)) for k in _ALT_DATE_KEYS.get(key, ())]
             deg_date = max((d for d in alt_dates if d), default="")
+            judged = _vdate(st.get(_JUDGED_DAY_KEYS.get(key, "")))
+            recheck = _vdate(st.get(_RECHECK_KEYS.get(key, "")))
             if not v and not deg_date:
                 p_fail(f"{label} 从未成功执行过（{key} 为空）— 阻塞项，{rel}")
             elif max(v, deg_date) < lag_tolerated:
@@ -983,11 +1000,24 @@ def check_pipeline_state() -> None:
             elif v < lag_tolerated:
                 _reasons_key = _ALT_DATE_KEYS[key][1]
                 _reasons = str(st.get(_reasons_key) or "").strip() or "（无明细）"
-                p_fail(
-                    f"{label} 最后 ok = {v or '(无)'}，低于下限 {lag_tolerated}；"
-                    f"最近一次为降级执行 = {deg_date}（已跑但数据不全，非 daemon 停摆）"
-                    f"（{key} / 原因: {_reasons}）— 待数据源恢复后晚间链路重跑转 ok"
-                )
+                # 【V32.2】三段式判定，与 daemon 的调度契约同源：
+                #   recheck 缺失            → 早盘/盘中降级，晚间链会重判升级（INFO）
+                #   judged 落后下限         → 同上（早盘以最近已落库交易日为准）
+                #   recheck 到下限且仍降级  → 真降级（数据源当日不全，须等恢复）（FAIL）
+                _is_rechecked = bool(recheck) and recheck >= lag_tolerated
+                _pre_window_degrade = (not recheck) or (judged and judged < lag_tolerated)
+                if _pre_window_degrade and not _is_rechecked:
+                    p_info(
+                        f"{label} 最近一次按降级口径执行 = {deg_date}"
+                        f"（判定数据日 {judged or '未记录'}）"
+                        f"— 属早盘补建正常口径，19:55 晚间链会重判并自动升级为 ok。原因: {_reasons}"
+                    )
+                else:
+                    p_fail(
+                        f"{label} 最后 ok = {v or '(无)'}，低于下限 {lag_tolerated}；"
+                        f"最近一次为降级执行 = {deg_date}（晚间已复判仍降级，判定数据日 {judged or '未知'}）"
+                        f"（{key} / 原因: {_reasons}）— 待数据源恢复后晚间链路重跑转 ok"
+                    )
             else:
                 p_ok(f"{label} 最后成功 = {v} >= 下限 {lag_tolerated}（{key}）")
 
@@ -1307,6 +1337,17 @@ def check_signal_log_landed() -> None:
             " — 战法有效性/事后回看会缺数据，阻塞项"
         )
     except Exception as e:
+        # 【V32.2 2026-12-02】锁冲突 ≠ 数据故障。
+        # 旧实现无条件 p_fail，于是 daemon 运行时这一项永远报「信号落库闭环检查失败」，
+        # 与 P0-6/P0-10/P0-12/P0-15 的「库被占用 → WARN」口径自相矛盾：
+        # 同一个读不到库的原因，在四项里是 WARN、在这一项里是阻塞性 FAIL。
+        # 这正是「状态由过程决定」的又一个变种 —— 把「我这次没读到」报成「数据丢了」。
+        if _is_db_lock_error(e):
+            p_warn(
+                "数据库被其他进程持有（daemon 运行中），无法校验信号落库闭环 "
+                "—— 停机后重跑可完整校验"
+            )
+            return
         p_fail(f"信号落库闭环检查失败: {e}")
 
 
@@ -1362,25 +1403,14 @@ def check_atr_exit_readiness() -> None:
             p_warn("数据库不存在，跳过 ATR 历史 / 行业映射检查")
             return
 
-        def _is_lock_err(msg: str) -> bool:
-            m = msg.lower()
-            return (
-                "another program" in m
-                or "being used" in m
-                or "cannot open file" in m
-                or "lock" in m
-            )
-
-        import duckdb as _ddb
-
-        con = None
-        try:
-            con = _ddb.connect(db_path, read_only=True)
-        except Exception as e:  # noqa: BLE001
-            if _is_lock_err(str(e)):
-                p_warn("库被 daemon 占用，ATR 历史 / 行业映射检查降级跳过（非故障）")
-                return
-            p_warn(f"只读连接失败，跳过 ATR 检查: {e}")
+        # 【V32.2 2026-12-02】改用统一只读连接 helper（_qc_ro_conn），与 P0-10/11/12
+        # 走同一套多级兜底（db_core 单例 → 原生 read_only → 权限不足提示）。
+        # 旧实现直接 duckdb.connect(read_only=True)，与 db_core 已建立的连接配置冲突时
+        # 会抛「不同配置」异常，被归到「只读连接失败」而误判成数据问题。
+        _ro_ctx = _qc_ro_conn()
+        con = _ro_ctx.__enter__()
+        if con is None:
+            p_warn("只读连接不可用，跳过 ATR 检查")
             return
         try:
             names = {
@@ -1457,7 +1487,7 @@ def check_atr_exit_readiness() -> None:
                     pass
         finally:
             try:
-                con.close()
+                _ro_ctx.__exit__(None, None, None)
             except Exception:  # noqa: BLE001
                 pass
     except Exception as e:  # noqa: BLE001

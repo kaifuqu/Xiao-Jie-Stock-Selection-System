@@ -6,6 +6,8 @@
 
 本仓库为**私有项目**，仅供个人研究与实盘辅助，不对外提供服务。
 
+> **新读者从这里开始**：[技术白皮书（为什么这样设计 + 当前状态 + 已知限制）](docs/WHITEPAPER.md) → [开发指南（怎么改、怎么测、怎么发布）](docs/DEVELOPER_GUIDE.md) → [使用说明书（逐条战法与参数）](docs/USER_MANUAL.md)
+
 ## 免责声明
 
 本系统输出的任何选股、评分、信号与推送内容均为程序化统计结果，**不构成投资建议**。股市有风险，入市需谨慎，任何交易决策及其后果由使用者自行承担。
@@ -14,14 +16,16 @@
 
 ## 功能特性
 
-- **五阶段选股流水线**：P1 底仓（盘后全量重建）/ P2 竞价突袭 / P3 盘中信号 / P4 盘尾 / P5 盘后（真龙）
+- **五阶段选股流水线**：P1 底仓（盘后全量重建）/ P2 竞价突袭 / P3 盘中信号 / P4 盘尾 / P5 盘后（真龙）——**69 条原子战法**（P2 4 / P3 15 / P4 17 / P5 33），注册表以代码为准
 - **战法库**：多策略并行评分与加权合成（注册表详见 `config.yaml` 的 `strategy_scores`），配套实盘效果榜与影子过滤器评估
 - **120 亿市值硬门禁**：取数层（`_mv_gate`）+ 写库层（`enforce_mv_floor`）+ 启动体检三层保险，低于底线的股票不允许进入数据库
-- **企微推送**：信号推送 / 告警 / 早盘简报 / 战法榜，内置防刷去重与日志脱敏（`scrub_secrets`）
-- **模拟盘**：P3/P4 自动买卖实验（独立监控线程按秒级止损，不随主循环阻塞），每日结算净值
+- **企微推送**：信号推送 / 告警 / 早盘简报 / 战法榜，内置防刷去重与日志脱敏（`scrub_secrets`），推送卡片直接给仓位/止损/止盈/持有周期
+- **模拟盘**：P2–P5 信号自动买卖实验（独立监控线程按秒级止损，不随主循环阻塞），**出场阶梯 v3（ATR 风险预算 + 分批止盈 + 保本 + 时间止损）**，组合风控四闸（行业 / 热度 / 熔断 / regime），每日结算净值
 - **24x7 守护**：京东自调度链（08:50 早盘补位 → 09:26 P2 → 19:45 晚间增量 → 19:55 P1 → 20:05 P5），错过整分自动补跑，非交易日自动跳过
 - **防假成功守卫**：增量同步「报成功但库内查不到该交易日数据」时拒绝放行后续链路，避免静默缺数据
-- **健康门禁体系**：启动前 15 项 P0 体检（`verify_system.py`）、运行中巡检（`tools/system_health.py`）、停机窗口全量体检（`full_health_check.bat`）、每日 DB 体检落盘
+- **健康门禁体系**：启动前 **16 项 P0 体检**（`verify_system.py`）、运行中巡检（`tools/system_health.py`）、停机窗口全量体检（`full_health_check.bat`）、每日 DB 体检落盘、外置心跳看门狗
+- **实验与判卷体系**：`shadow → 差集对比 → enforce` 五步法；**放行门禁**（样本/独立日/悲观期望/CI/集中度/红牌六条）、**止损跳空归因**（U9）、**分数三把尺子**（U1）、**止血阀**（U8）、**停机条件写死**（学费回撤 12% / 反证判卷日 2027-01-25）
+- **可回滚治理**：`rule_version` 版本戳（归因不跨版本合并）+ config hash 快照与一行回滚（`tools/config_snapshot.py`）
 
 ## 架构要点
 
@@ -52,7 +56,7 @@ xiaojie/
 ├── auto_sniper_daemon.py      # 24x7 守护进程主入口（调度/扫描编排/晚间链/推送兜底）
 ├── constants.py               # 全局常量（APP_VERSION / 各闸门槛 / 市值底线等）
 ├── config.yaml                # 配置（含凭据；不入库，需自行准备，见「快速开始」）
-├── verify_system.py           # 启动前强校验（15 项 P0 门禁，任一失败拒绝启动）
+├── verify_system.py           # 启动前强校验（16 项 P0 门禁，任一失败拒绝启动）
 ├── run_lab.py                 # 策略实验室（独立 Streamlit 进程，与盯盘大屏隔离）
 ├── start_server.bat           # 启动 UI（streamlit ui/app.py；含互斥检测）
 ├── start_daemon_24x7.bat      # 启动 24x7 守护（先体检后进看门狗循环）
@@ -149,6 +153,11 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 | 守护日志 | `data/runtime/sniper.log` |
 | 流水线状态 | `data/runtime/state/sniper_pipeline_state.json`（同步/P1/P5 成功日期等） |
 | 体检报告 | `data/runtime/verify_reports/` |
+| 心跳 / 任务矩阵 / 每日摘要 | `data/runtime/observability/` |
+| 影子账本 | `data/runtime/observability/{risk_gate,day_line,sentiment,regime_brake}_shadow.jsonl` |
+| 实盘放行结论 | `data/runtime/state/go_live_gate.json` |
+| 停机条件 / 止血阀 / 熔断冷却 | `data/runtime/state/{project_stop,strategy_stop,cb_state}.json` |
+| 配置版本快照 | `data/runtime/config_versions/` + `state/config_version.json` |
 | 推送账本 | `data/push_history.json`（防刷去重，含逐票推送历史） |
 
 ## 安全说明
@@ -162,17 +171,29 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 
 | 文档 | 内容 |
 | --- | --- |
-| [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | **最详细版使用说明书（21 章 + 5 附录）**，V32.0，2026-11-18：全阶段（P1~P5/模拟盘/守护调度/风控/门禁）战法清单与参数构成逐项说明；附录含战法编号对照、参数索引、状态文件清单、**故障排查剧本（附录 D）**、**首次部署配置清单（附录 E）** |
-| [docs/SYSTEM_OVERVIEW.md](docs/SYSTEM_OVERVIEW.md) | **系统说明书（总纲）**，V32.0，含架构/数据模型/战法库/运维/审计记录（第十一章为 2026-11-17 全量审计） |
+| **[docs/WHITEPAPER.md](docs/WHITEPAPER.md)** | **技术白皮书（V33.0）**：设计四条铁律 / 架构 / 数据契约 / 五阶段流水线 / **69 条原子战法注册表（以代码为准）** / 统一机制（门禁·意图·救援·三把尺子）/ 三层风控 / **出场阶梯 v3 与模拟盘** / **U1~U19 实验与判卷体系** / 运维（含 **§11.4 UI 页面布局与功能地图：主屏 14 区块 / 侧栏 9 段 / 三子页 / 实验室**）/ **ADR 决策记录** / **已知限制与诚实条款** / **第十四章「复刻规格」——逐参数、逐公式、逐判定顺序，不给源码也能重写** |
+| **[docs/DEVELOPER_GUIDE.md](docs/DEVELOPER_GUIDE.md)** | **开发指南（V33.0）**：环境与心法 / 代码地图与目录纪律 / 开发循环 / **配置契约与死键棘轮** / **加新战法端到端剧本** / 改模拟盘纪律 / **影子发布五步法** / 测试与回归 / 数据库红线 / 调试工具箱 / 发布流程 / **常见坑速查（25+ 条真实踩过的坑）** / 提交前自检清单 / **第十四章「复刻剧本」——从零重写 / 移植的施工顺序** |
+| [docs/USER_MANUAL.md](docs/USER_MANUAL.md) | 最详细版使用说明书（21 章 + 5 附录），V33.0 口径，2026-12-02 全量刷新：全阶段战法清单与参数构成逐项说明；**第十八章为 UI 页面布局地图（主屏 14 区块 / 侧栏 9 段 / 三子页 / 实验室）**；附录含战法编号对照、参数索引、状态文件清单、**故障排查剧本（附录 D）**、**首次部署配置清单（附录 E）**。注：文档口径 V33.0，`APP_VERSION` 实值仍为 V32.0（发布时一次性 bump，见开发指南 §11.1） |
+| [docs/SYSTEM_OVERVIEW.md](docs/SYSTEM_OVERVIEW.md) | 系统说明书（总纲），V32.0，含架构/数据模型/战法库/运维/审计记录（第十一章为 2026-11-17 全量审计） |
+| [docs/PLAN_EXIT_LADDER_V3_20261127.md](docs/PLAN_EXIT_LADDER_V3_20261127.md) | **出场阶梯 v3 唯一事实源**（ATR 风险预算 + 分批止盈 + 组合风控四闸） |
+| [docs/EXP_U1_FINAL_SCORE_GATE_20261201.md](docs/EXP_U1_FINAL_SCORE_GATE_20261201.md) | U1 双刻度实验结论页（否决 45 绝对分地板；三把尺子 + 分层表） |
+| [docs/EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md](docs/EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md) | U9 止损归因结论页（跳空是主导项，轮询滞后不是） |
+| [docs/VERDICT_TEMPLATE_U18_20261201.md](docs/VERDICT_TEMPLATE_U18_20261201.md) | 第 8 周判卷模板（预注册判据，2027-01-25） |
+| [docs/BIWEEKLY_CHECK_U19_20261201.md](docs/BIWEEKLY_CHECK_U19_20261201.md) | 双周体检节律（只填数，不改参数） |
+| [core/FIELD_CONTRACT.md](core/FIELD_CONTRACT.md) | 字段命名契约（含 Tier 1.5 / Tier 2 字段） |
 | [DEPLOY_NEW_MACHINE.md](DEPLOY_NEW_MACHINE.md) | 换机部署指南（配套 `deploy_new_machine.bat`） |
 | [docs/TRADER_DAILY_WORKFLOW.md](docs/TRADER_DAILY_WORKFLOW.md) | 交易员每日工作流（人工操作清单） |
-| [docs/PAPER_TRADING_DESIGN.md](docs/PAPER_TRADING_DESIGN.md) | 模拟盘设计说明 |
+| [docs/PAPER_TRADING_DESIGN.md](docs/PAPER_TRADING_DESIGN.md) | 模拟盘设计说明（历史口径，以 `config.yaml` 为准） |
 | [docs/GO_LIVE_AUDIT_20261114.md](docs/GO_LIVE_AUDIT_20261114.md) | 上线审计报告（P0 问题与修复） |
 | [docs/V30_UPGRADE_LOG.md](docs/V30_UPGRADE_LOG.md) / [docs/V31_P1_AB_UPGRADE_LOG.md](docs/V31_P1_AB_UPGRADE_LOG.md) | 版本升级日志 |
 | [docs/EXTERNAL_15REPO_STRATEGY_LIBRARY_20261116.md](docs/EXTERNAL_15REPO_STRATEGY_LIBRARY_20261116.md) | 外部 15 仓库策略参考库（对应 `_ext_repos/`） |
 | [SHIM_API.md](SHIM_API.md) | 模块拆分前后的公开符号契约清单 |
 | [docs/DEPLOY_SCAN_ASYNC.md](docs/DEPLOY_SCAN_ASYNC.md) | 异步扫描部署说明 |
 | [CHANGELOG.md](CHANGELOG.md) | 版本变更摘要 |
+
+> **文档产物同步**：`docs/` 下的 HTML / PDF 是给人和打印用的排版版，**由 Markdown 单向生成**，不再手工编辑。
+> 改完 `.md` 后跑一次 `python tools\build_docs.py` 即可刷新 HTML 与 PDF（依赖本机 Chrome / Edge 做打印，缺失时只出 HTML）；
+> 用 `python tools\build_docs.py --check` 可校验 HTML 是否已跟上 Markdown（会列出缺哪个三级标题）。
 
 ## 常见问题
 
@@ -182,6 +203,20 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 - **代理报错但业务正常？** 网络体检显示 `direct_only` 属预期：代理失联时直连兜底仍可用，去修代理即可。
 - **推送没收到？** 先查 `data/runtime/sniper.log` 的推送段，再查 `data/push_history.json` 是否被防刷去重命中。
 
+## 当前状态（诚实披露，2026-12-01）
+
+| 项 | 值 |
+| --- | --- |
+| 版本 | V33.0（`exit_mode: atr` 出场阶梯 v3 已上线，`rule_version: v2026-12-01A`） |
+| 原子战法 | 69 条（P2 4 / P3 15 / P4 17 / P5 33） |
+| 数据库 | 244.5 MiB |
+| 实盘放行 | **未放行**（悲观期望 −2.82%/笔、PF 0.18、独立信号日 22 < 30） |
+| 红牌战法 | 5 张（P5-07/19/09/08/16） |
+| 纸面峰值回撤 | 0.01%（学费上限 12% 未触发） |
+| 反证判卷日 | 2027-01-25（未到期） |
+
+> 系统当前处于**负期望 + 证据不足**状态。这不是缺陷，是它每天的如实汇报。详见 [技术白皮书](docs/WHITEPAPER.md) 第十三章。
+
 ---
 
-*对应版本 V32.0 ｜ 基线提交 `2d81022`（2026-11-17 全系统审计与清理后）｜ 不构成投资建议*
+*对应版本 V33.0 ｜ 基线提交 `0b46f2d`（Cohort C 切换，2026-12-01）｜ 不构成投资建议*

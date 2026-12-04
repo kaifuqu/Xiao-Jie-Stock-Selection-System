@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import logging
 import re
+import threading
 import time
 from datetime import date, datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
@@ -783,6 +784,14 @@ def _make_skip_order(
 
 def _record_skip(con: Any, sig: Dict[str, Any], *, reason: str, pool: str, trade_date: str, order_ts: str) -> None:
     """跳过信号也写流水（可审计），但不写任何 skip 记录以外的副作用。"""
+    # 【V32.2 2026-12-02】漏斗计数只在这里累加一次：_record_skip 是**所有**跳过路径的
+    # 唯一收口（散布在 _on_signals_tx 里的 20 个分支都走它），在此计数可保证不漏、不重复。
+    # 旧实现只打「候选=N 买入=M 跳过=K」一行，看不出到底是红牌拦的、分数拦的，
+    # 还是现金不足 —— 排查「为什么今天没买」必须逐只翻流水。
+    try:
+        _skip_stat_add(pool, trade_date, reason)
+    except Exception:  # noqa: BLE001 —— 计数失败绝不影响交易流水
+        pass
     try:
         seq = _next_seq(con, trade_date, sig["code"])
         cid = f"{ACCOUNT_ID}|{sig['code']}|SKIP|{trade_date}|{seq}"
@@ -796,6 +805,46 @@ def _record_skip(con: Any, sig: Dict[str, Any], *, reason: str, pool: str, trade
         )
     except Exception as e:  # noqa: BLE001
         _log.debug("记录跳过流水失败 code=%s reason=%s: %s", sig.get("code"), reason, e)
+
+
+# ==================== 【V32.2】跳过漏斗计数（进程内、线程安全、按池按日）====================
+# 目的：把「候选 → 各闸门拦截 → 成交」逐级计数打进一行日志，让「今天为什么只买了 2 只」
+# 一眼可答，不用逐只翻 order 流水。
+# 键为 (pool, trade_date)；每次 on_signals 结束 drain 一次，不跨批累积、不落盘。
+_SKIP_STATS: Dict[Tuple[str, str], Dict[str, int]] = {}
+_SKIP_STATS_LOCK = threading.Lock()
+
+
+def _skip_stat_key(reason: str) -> str:
+    """把 reason 归一成漏斗层级键：`RED_CARD:P5-03` / `MIN_SCORE:41.2<45.0` → 前缀。"""
+    r = str(reason or "").strip() or "UNKNOWN"
+    return r.split(":", 1)[0].strip() or "UNKNOWN"
+
+
+def _skip_stat_add(pool: str, trade_date: str, reason: str) -> None:
+    key = (str(pool or "").lower(), str(trade_date or "")[:8])
+    src = _skip_stat_key(reason)
+    _today = str(trade_date or "")[:8]
+    with _SKIP_STATS_LOCK:
+        # 只保留当日桶，防止长期运行无界增长（跨日自动换桶）
+        for k in [k for k in _SKIP_STATS if k[1] != _today]:
+            _SKIP_STATS.pop(k, None)
+        bucket = _SKIP_STATS.setdefault(key, {})
+        bucket[src] = bucket.get(src, 0) + 1
+
+
+def _skip_stat_drain(pool: str, trade_date: str) -> Dict[str, int]:
+    key = (str(pool or "").lower(), str(trade_date or "")[:8])
+    with _SKIP_STATS_LOCK:
+        return dict(_SKIP_STATS.pop(key, {}) or {})
+
+
+def _format_skip_funnel(stats: Dict[str, int], total: int) -> str:
+    """把漏斗计数排成「拦截层级[次数]」的单行摘要，按次数降序。"""
+    if not stats:
+        return "无拦截"
+    items = sorted(stats.items(), key=lambda kv: (-kv[1], kv[0]))
+    return " ".join(f"{k}[{v}]" for k, v in items) + f" 合计{sum(stats.values())}/{total}"
 
 
 def compute_shares(
@@ -2132,7 +2181,20 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             "cash_delta": fee.cash_delta,
         })
     store.update_account(con, cash=cash)
-    return {"pool": pool_key, "bought": bought, "skipped": skipped, "details": results, "cash": cash}
+    # 【V32.2】批次漏斗：候选 → 成交 / 逐级拦截。放在事务尾部（此时 sigs 已全部过闸），
+    # 一行日志即可回答「今天这批为什么只买了 N 只」，无需逐只翻 order 流水。
+    _funnel = _skip_stat_drain(pool_key, trade_date)
+    _log.info(
+        "[模拟盘][%s] 批次漏斗 | 候选=%d 成交=%d 拦截=%d | %s",
+        pool_key, len(sigs), int(bought), int(skipped),
+        _format_skip_funnel(_funnel, len(sigs)),
+    )
+    for _lvl, _n in sorted(_funnel.items(), key=lambda kv: (-kv[1], kv[0]))[:5]:
+        if _n >= 3:
+            _log.info("[模拟盘][%s] 拦截明细 %s=%d 只（占比 %.0f%%）",
+                      pool_key, _lvl, _n, (_n / max(1, len(sigs)) * 100.0))
+    return {"pool": pool_key, "bought": bought, "skipped": skipped, "details": results, "cash": cash,
+            "skip_funnel": _funnel}
 
 
 # ==================== 【V36·P2+P5 接入】P5 待执行队列 ====================
@@ -2197,8 +2259,12 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
             "reason": "HARD_GATE_BLOCKED",
         }
 
+    _queue_dup = 0
+    _queue_obs = 0
+
     @store.write_transaction
     def _tx(con: Any) -> int:
+        nonlocal _queue_dup, _queue_obs
         signal_date = store.today_yyyymmdd()
         created = store.now_bj().strftime("%Y-%m-%d %H:%M:%S")
         store.ensure_account(con, initial_capital=cfg.initial_capital)
@@ -2206,11 +2272,14 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
         for sig in sigs:
             pid = _pending_id(signal_date, sig["code"])
             if store.pending_exists(con, pid):
+                _queue_dup += 1
                 continue
             raw = sig.get("signal_raw") or {}
             is_obs = bool(raw.get("p5_obs_only")) or any(
                 "👁️" in str(raw.get(k) or "") for k in ("操盘提示", "风险标签")
             )
+            if is_obs:
+                _queue_obs += 1
             store.insert_pending_signal(
                 con,
                 {
@@ -2232,6 +2301,14 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
         return queued
 
     queued = _tx()
+    # 【V32.2】入队漏斗：候选 → 红牌/情绪拦截 → 重复去重 → 实际入队（含观察档）。
+    # 旧日志只有「入队=N 红牌拦截=X 情绪拦截=Y」，看不出「去重丢了几只」——
+    # 而重复去重恰恰是重跑当晚最容易出现的一档，缺它就会误判成闸门拦太狠。
+    _log.info(
+        "[模拟盘][p5] 入队漏斗 | 候选=%d 红牌拦截=%d 情绪拦截=%d 重复去重=%d 观察档=%d 新入队=%d",
+        len(sigs) + int(blocked_red) + int(blocked_h1),
+        int(blocked_red), int(blocked_h1), int(_queue_dup), int(_queue_obs), int(queued),
+    )
     return {
         "pool": "p5",
         "bought": 0,
@@ -2239,6 +2316,8 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
         "pending": queued,
         "blocked_red": blocked_red,
         "blocked_h1": blocked_h1,
+        "dedup_skipped": _queue_dup,
+        "obs_queued": _queue_obs,
         "reason": "QUEUED" if queued else "NO_NEW",
     }
 
@@ -3038,7 +3117,6 @@ def _legacy_leg_label(reason: Any) -> Optional[str]:
     return _LEGACY_LEG_MAP.get(str(reason or "").strip().upper())
 
 
-@store.write_transaction
 def _intraday_breaker_probe(
     con: Any,
     cfg: PaperTradingConfig,
@@ -3153,6 +3231,7 @@ def _intraday_breaker_probe(
         return False
 
 
+@store.write_transaction
 def _on_tick_tx(
     con: Any,
     quotes: Dict[str, Dict[str, Any]],

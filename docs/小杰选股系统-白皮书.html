@@ -1,0 +1,2371 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小杰AI选股系统 Pro · 技术白皮书</title>
+<style>
+:root{
+  --ink:#1b2437; --ink2:#475069; --line:#e3e8f2; --soft:#f5f7fc;
+  --blue:#2563eb; --amber:#f59e0b; --red:#ef4444; --green:#10b981;
+  --purple:#8b5cf6; --teal:#14b8a6; --slate:#64748b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--soft);line-height:1.78;font-size:15px}
+code,pre,.mono{font-family:"Cascadia Code","Consolas","JetBrains Mono",monospace}
+
+#pbar{position:fixed;top:0;left:0;height:4px;background:linear-gradient(90deg,var(--blue),var(--purple),var(--red));width:0;z-index:999}
+
+#toc{position:fixed;top:0;left:0;bottom:0;width:274px;background:#10182b;color:#cbd5e1;overflow-y:auto;padding:26px 18px 60px;z-index:50}
+#toc h2{font-size:15px;color:#fff;letter-spacing:2px;margin-bottom:4px}
+#toc .sub{font-size:11px;color:#64748b;margin-bottom:18px}
+#toc .grp{font-size:10.5px;color:#475569;letter-spacing:2px;margin:16px 8px 4px}
+#toc a{display:block;color:#94a3b8;text-decoration:none;font-size:13px;padding:6px 10px;border-radius:8px;margin:1px 0;border-left:3px solid transparent;transition:.15s}
+#toc a:hover{background:#1c2740;color:#fff}
+#toc a.on{background:#1c2740;color:#fff;border-left-color:var(--amber)}
+#toc .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
+#toc a .s{display:block;font-size:10.5px;color:#64748b;letter-spacing:1px;margin-left:16px}
+
+main{margin-left:274px;padding:0 0 100px}
+.wrap{max-width:1024px;margin:0 auto;padding:0 34px}
+
+.hero{background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 45%,#6d28d9 100%);color:#fff;padding:74px 34px 56px;position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;right:-140px;top:-140px;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(245,158,11,.25),transparent 65%)}
+.hero::after{content:"";position:absolute;left:-120px;bottom:-180px;width:440px;height:440px;border-radius:50%;background:radial-gradient(circle,rgba(20,184,166,.18),transparent 65%)}
+.hero .inner{max-width:1024px;margin:0 auto;position:relative;z-index:2}
+.hero .kicker{display:inline-block;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);padding:4px 14px;border-radius:99px;font-size:12.5px;letter-spacing:3px;margin-bottom:20px}
+.hero h1{font-size:42px;line-height:1.25;margin-bottom:12px;font-weight:800}
+.hero h1 span{background:linear-gradient(90deg,#fbbf24,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .lead{font-size:15.5px;color:#c7d2fe;max-width:780px;margin-bottom:24px}
+.hero .meta-row{display:flex;flex-wrap:wrap;gap:10px}
+.hero .meta-chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-radius:10px;padding:8px 14px;font-size:12.5px;color:#e0e7ff}
+.hero .meta-chip b{color:#fff}
+
+.ch{margin-top:62px}
+.ch-head{display:flex;align-items:center;gap:16px;padding-bottom:14px;border-bottom:3px solid;margin-bottom:24px}
+.ch-num{flex:none;width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.14)}
+.ch-title{font-size:26px;font-weight:800;letter-spacing:.5px}
+.ch-title small{display:block;font-size:12.5px;font-weight:500;color:var(--ink2);letter-spacing:2px;margin-top:2px}
+
+h3{font-size:18.5px;margin:34px 0 12px;color:var(--ink);display:flex;align-items:center;gap:10px}
+h3::before{content:"";width:8px;height:22px;border-radius:4px;background:var(--ch,#2563eb);flex:none}
+h4{font-size:15.5px;margin:20px 0 8px;color:var(--ch,#1e3a8a)}
+p{margin:10px 0}
+ul,ol{margin:10px 0 10px 22px}
+li{margin:5px 0}
+a{color:var(--blue)}
+b,strong{color:#0b1220}
+
+.tbl{width:100%;border-collapse:separate;border-spacing:0;margin:16px 0;font-size:13.8px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(23,37,84,.05)}
+.tbl th{background:var(--ch,#1e3a8a);color:#fff;text-align:left;padding:10px 13px;font-weight:600;font-size:13px;letter-spacing:.5px}
+.tbl td{padding:9px 13px;border-top:1px solid var(--line);vertical-align:top}
+.tbl tr:nth-child(even) td{background:#f8fafd}
+.tbl code{background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:6px;font-size:12.5px}
+
+.box{border-radius:12px;padding:14px 18px;margin:16px 0;font-size:14px;border:1px solid;position:relative}
+.box b.t{display:block;font-size:13px;letter-spacing:1px;margin-bottom:4px}
+.box.tip{background:#ecfdf5;border-color:#a7f3d0}.box.tip b.t{color:#047857}
+.box.warn{background:#fffbeb;border-color:#fde68a}.box.warn b.t{color:#92400e}
+.box.danger{background:#fef2f2;border-color:#fecaca}.box.danger b.t{color:#b91c1c}
+.box.note{background:#eff6ff;border-color:#bfdbfe}.box.note b.t{color:#1d4ed8}
+.box.info{background:#f5f3ff;border-color:#ddd6fe}.box.info b.t{color:#6d28d9}
+
+pre{background:#0f172a;color:#e2e8f0;padding:16px 18px;border-radius:12px;overflow-x:auto;font-size:13px;line-height:1.7;margin:14px 0;border:1px solid #1e293b}
+pre .c{color:#64748b}pre .g{color:#34d399}pre .y{color:#fbbf24}pre .r{color:#f87171}
+
+hr.sep{border:0;height:1px;background:var(--line);margin:34px 0}
+
+/* ---------- 打印版目录（屏幕上隐藏，PDF 里单独成页） ---------- */
+.print-toc{display:none}
+.print-toc h2{font-size:22px;margin-bottom:6px;letter-spacing:2px}
+.print-toc .pt-sub{color:var(--slate);font-size:12px;margin-bottom:18px}
+.print-toc ol{list-style:none;margin:0;padding:0}
+.print-toc li{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:14.5px}
+.print-toc li .n{flex:none;width:34px;color:#fff;background:var(--c,#2563eb);border-radius:6px;text-align:center;font-size:12px;font-weight:700;padding:2px 0}
+.print-toc li .t{font-weight:700}
+.print-toc li .s{color:var(--slate);font-size:12px}
+.print-toc .foot{margin-top:22px;font-size:12px;color:var(--slate);line-height:1.9}
+.lead-note{margin-top:-6px}
+footer{margin-top:70px;padding:26px 34px;background:#10182b;color:#94a3b8;font-size:12.5px}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+
+@media(max-width:1100px){#toc{display:none}main{margin-left:0}}
+@media print{
+  *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+  @page{margin:13mm 11mm}
+  #toc,#pbar{display:none}
+  main{margin-left:0;padding:0}
+  body{background:#fff;font-size:11.5px}
+  .wrap{max-width:none;padding:0}
+  .hero{padding:38px 20px;page-break-after:always}
+  .hero h1{font-size:31px}
+  .print-toc{display:block;page-break-after:always;padding-top:6px}
+  .ch{page-break-before:always;margin-top:0}
+  .ch-head{page-break-after:avoid}
+  .tbl{box-shadow:none;page-break-inside:auto;font-size:10.6px}
+  .tbl th{font-size:10.4px;padding:7px 9px}
+  .tbl td{padding:6px 9px}
+  .tbl tr{page-break-inside:avoid}
+  .box,.law,.card,.ev{page-break-inside:avoid}
+  h3,h4{page-break-after:avoid}
+  pre{white-space:pre-wrap;word-break:break-all;font-size:10.5px}
+  p,li{orphans:2;widows:2}
+}
+</style>
+</head>
+<body>
+<div id="pbar"></div>
+<nav id="toc">
+<h2>■ 技术白皮书</h2>
+<div class="sub">V33.0-WP1（2026-12-01 定稿）</div>
+<a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
+<a href="#sec00"><span class="dot" style="background:#2563eb"></span>0 · 一页读懂</a>
+<a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一 · 设计哲学<span class="s">四条铁律</span></a>
+<a href="#sec02"><span class="dot" style="background:#8b5cf6"></span>二 · 系统架构</a>
+<a href="#sec03"><span class="dot" style="background:#f59e0b"></span>三 · 数据底座与字段契约</a>
+<a href="#sec04"><span class="dot" style="background:#ec4899"></span>四 · 五阶段选股流水线</a>
+<a href="#sec05"><span class="dot" style="background:#10b981"></span>五 · 战法注册表（以代码为准）</a>
+<a href="#sec06"><span class="dot" style="background:#0ea5e9"></span>六 · 统一机制<span class="s">门禁、意图、救援、分数</span></a>
+<a href="#sec07"><span class="dot" style="background:#ef4444"></span>七 · 评分、推送与执行卡</a>
+<a href="#sec08"><span class="dot" style="background:#7c3aed"></span>八 · 三层风控体系</a>
+<a href="#sec09"><span class="dot" style="background:#db2777"></span>九 · 模拟盘与出场阶梯 v3</a>
+<a href="#sec10"><span class="dot" style="background:#0369a1"></span>十 · 实验与判卷体系（U1~U19）</a>
+<a href="#sec11"><span class="dot" style="background:#78350f"></span>十一 · 运维、健康门禁与自愈</a>
+<a href="#sec12"><span class="dot" style="background:#dc2626"></span>十二 · 关键决策记录（ADR 摘要）</a>
+<a href="#sec13"><span class="dot" style="background:#475569"></span>十三 · 已知限制与诚实条款</a>
+<a href="#sec14"><span class="dot" style="background:#2563eb"></span>十四 · 复刻规格（实现级 · 不给源码也能重写）</a>
+<a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十五 · 附录</a>
+</nav>
+<main>
+<header class="hero" id="cover"><div class="inner">
+<div class="kicker">TECHNICAL WHITEPAPER</div>
+<h1>小杰AI选股系统 Pro<br><span>技术白皮书</span></h1>
+<p class="lead">为什么这样设计 · 当前状态 · 已知限制 —— 每个数字可追溯，每个样本够不够都明说。</p>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.0-WP1（2026-12-01 定稿）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
+</div></header>
+<div class="wrap">
+<div class="print-toc">
+<h2>目 录</h2>
+<div class="pt-sub">技术白皮书 ｜ V33.0-WP1（2026-12-01 定稿）</div>
+<ol>
+<li><span class="n" style="--c:#2563eb">0</span><span class="t">一页读懂</span><span class="s"></span></li>
+<li><span class="n" style="--c:#14b8a6">一</span><span class="t">设计哲学</span><span class="s">四条铁律</span></li>
+<li><span class="n" style="--c:#8b5cf6">二</span><span class="t">系统架构</span><span class="s"></span></li>
+<li><span class="n" style="--c:#f59e0b">三</span><span class="t">数据底座与字段契约</span><span class="s"></span></li>
+<li><span class="n" style="--c:#ec4899">四</span><span class="t">五阶段选股流水线</span><span class="s"></span></li>
+<li><span class="n" style="--c:#10b981">五</span><span class="t">战法注册表（以代码为准）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#0ea5e9">六</span><span class="t">统一机制</span><span class="s">门禁、意图、救援、分数</span></li>
+<li><span class="n" style="--c:#ef4444">七</span><span class="t">评分、推送与执行卡</span><span class="s"></span></li>
+<li><span class="n" style="--c:#7c3aed">八</span><span class="t">三层风控体系</span><span class="s"></span></li>
+<li><span class="n" style="--c:#db2777">九</span><span class="t">模拟盘与出场阶梯 v3</span><span class="s"></span></li>
+<li><span class="n" style="--c:#0369a1">十</span><span class="t">实验与判卷体系（U1~U19）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#78350f">十一</span><span class="t">运维、健康门禁与自愈</span><span class="s"></span></li>
+<li><span class="n" style="--c:#dc2626">十二</span><span class="t">关键决策记录（ADR 摘要）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#475569">十三</span><span class="t">已知限制与诚实条款</span><span class="s"></span></li>
+<li><span class="n" style="--c:#2563eb">十四</span><span class="t">复刻规格（实现级 · 不给源码也能重写）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#14b8a6">十五</span><span class="t">附录</span><span class="s"></span></li>
+</ol>
+<div class="foot">共 16 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>WHITEPAPER.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+</div>
+<section class="ch" id="sec00" style="--ch:#2563eb">
+<div class="ch-head" style="border-color:#2563eb">
+<div class="ch-num" style="background:linear-gradient(135deg,#2563eb,#87a9f4)">0</div>
+<div class="ch-title">一页读懂</div>
+</div>
+<p><b>它是什么</b>：一套完全运行在个人电脑上的 A 股短线选股系统。每个交易日把全市场 5000+ 只股票过一遍（经 120 亿市值闸与流动性初筛后约 1400–2100 只进入打分），按「什么时候买」拆成 5 个时间档位输出候选，并对每条候选给出<b>为什么入选、为什么落选、该用什么止损止盈、建议多大仓位</b>。</p>
+<p><b>它不是</b>：行情软件、交易下单器、涨跌预测器。它不下单、不接券商、不承诺收益。<b>输出的全部是程序化统计结果，不构成投资建议。</b></p>
+<p><b>它凭什么可信</b>：整套系统的设计重心不在「选出更多票」，而在<b>「不让自己骗自己」</b>——每一条结论都必须能回答三个问题：</p>
+<ol>
+<li><b>数字是怎么算出来的</b>（口径必须写在代码里，不是写在文档里）；</li>
+<li><b>样本够不够</b>（不够就明说「不知道」，不允许拿三四笔的运气当结论）；</li>
+<li><b>规则改了没有、改了几次</b>（<code>rule_version</code> 版本戳 + config hash 快照，跨版本永不混账）。</li>
+</ol>
+<table class="tbl">
+<tr><th>维度</th><th>现状（2026-12-01 实测）</th></tr>
+<tr><td>代码规模</td><td>320 个 <code>.py</code> / 133,259 行（排除 <code>_pyenv</code>、<code>_ext_repos</code>、<code>__pycache__</code>、<code>xuanguchi</code>；2026-12-01 实测）</td></tr>
+<tr><td>数据规模</td><td>DuckDB 单文件 <code>data/quant_data.duckdb</code>，<b>244.5 MiB</b></td></tr>
+<tr><td>原子战法</td><td><b>69 条</b>（P2 4 / P3 15 / P4 17 / P5 33）+ P1 综合评分 + P5-00 防伪 mask</td></tr>
+<tr><td>守护进程</td><td>24×7 单实例，京东自调度链 + 错过整分自动补跑</td></tr>
+<tr><td>模拟盘</td><td>ATR 阶梯 v3 已上线（<code>exit_mode: atr</code>），<code>rule_version: v2026-12-01A</code></td></tr>
+<tr><td>实盘放行</td><td><b>未放行</b>（<code>go_live_gate.json</code>：349 笔 / 悲观期望 −2.82%/笔 / PF 0.18 / 5 张红牌）</td></tr>
+<tr><td>项目停机条件</td><td>学费回撤 12% / 反证判卷日 2027-01-25（写死在 <code>core/paper_trading/governance.py</code>）</td></tr>
+</table>
+<div class="box note">
+<b class="t">一句话</b>
+<p>这是一套<b>负期望期的自我证伪机器</b>。它当前最重要的工作不是「多赚钱」，而是每天如实告诉你「现在还不能上真钱，因为我还没有足够证据」。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec01" style="--ch:#14b8a6">
+<div class="ch-head" style="border-color:#14b8a6">
+<div class="ch-num" style="background:linear-gradient(135deg,#14b8a6,#7dd7ce)">一</div>
+<div class="ch-title">设计哲学<small>四条铁律</small></div>
+</div>
+<p>本系统的所有实现细节，都可以回溯到下面四条铁律。当你不确定某个设计「为什么要写成这样」时，先回到这一节。</p>
+<h3>铁律 1 · 交付诚实：宁可空着，也不给假数字</h3>
+<p>系统里到处是「NULL 而不是 0」的显式选择，这不是偷懒，是刻意的：</p>
+<table class="tbl">
+<tr><th>场景</th><th>错误做法（会骗自己）</th><th>本系统做法</th></tr>
+<tr><td>T+5 收益窗口还没走完</td><td>用 0 填充，报表看起来「持平」</td><td>写 <code>NULL</code>，报表显示「—」，主口径自动回退到最新成熟档位（T+2/T+1）</td></tr>
+<tr><td>基准指数缺失</td><td>超额收益写 0，看起来「不赚不亏」</td><td><code>excess_*</code> 全列 <code>NULL</code>，绝不冒充「零超额」</td></tr>
+<tr><td>战法样本只有 3 笔</td><td>直接算胜率 66.7% 并排名</td><td>标「样本不足（1–19）」，不进「最优战法」评选</td></tr>
+<tr><td>悲观口径算不出来</td><td>拿乐观口径冒充</td><td>门禁按悲观口径判；悲观算不出来就直接拦（fail-closed）</td></tr>
+<tr><td>模拟盘 P5 信号</td><td>用收盘价当日成交（前视偏差）</td><td>入待执行队列，次日竞价价近似成交</td></tr>
+</table>
+<p>对应实现：<code>data/signal_backtest.py</code>（NULL 口径）、<code>core/go_live_gate.py</code>（悲观口径优先）、<code>core/paper_trading/honest_report.py</code>（样本门槛 20/60）、<code>core/paper_trading/engine.py</code>（P5 待执行队列）。</p>
+<h3>铁律 2 · 口径唯一：同一件事只能有一个真值来源</h3>
+<p>系统最容易腐烂的方式不是写错代码，而是<b>同一件事在两处各写一份</b>，然后悄悄漂移。因此每条关键口径都被「收口」到一个函数/模块：</p>
+<table class="tbl">
+<tr><th>口径</th><th>唯一真值</th><th>曾经的分裂</th></tr>
+<tr><td>成交费用/整手/涨跌停</td><td><code>core/execution_model.py</code>（模拟盘与两条回测共用）</td><td>模拟盘与回测各写一份，费用不一致</td></tr>
+<tr><td>出场规则参数</td><td><code>core/stop_rule_backtest.exit_cfg_kwargs_from_paper()</code></td><td>引擎跑 ATR、诚实报告按 legacy 算（<b>已修的 P0</b>）</td></tr>
+<tr><td>换手率</td><td><code>_turnover_f_eff</code>（<code>turnover_rate_f</code>，缺失才用成交量反算）</td><td>一度混用普通换手率，导致同票不同池结论打架</td></tr>
+<tr><td>主力/机构资金门槛</td><td><code>core/strategies/fund_mv_utils.vector_dynamic_*_threshold()</code></td><td>曾用绝对万元门槛，小盘票全军覆没</td></tr>
+<tr><td>股性呆滞换手底线</td><td><code>turnover_kill_threshold_pct(circ_mv_yi)</code>（smoothstep 连续）</td><td>曾有两份硬阶梯（999 亿 vs 1000 亿判两套标准）</td></tr>
+<tr><td>P5 战法编号代际</td><td><code>core/strategy_generations.py</code></td><td>红牌表用碎片字符串分桶，同一编号两个含义</td></tr>
+<tr><td>P2–P5 准入 vs P1 底仓</td><td><code>core/p1_front_gate.py</code></td><td>P1 当前端闸，把战法的票提前掐死</td></tr>
+<tr><td>战法意图（趋势/逆势）</td><td><code>core/strategy_intent.py</code></td><td>逆势战法挂在趋势闸后面 → 恒 0 命中</td></tr>
+<tr><td>交易时段边界</td><td><code>core/paper_trading/daemon_hooks.in_trading_session()</code></td><td>多处重复实现</td></tr>
+<tr><td>熔断冷却状态</td><td><code>core/paper_trading/risk_gate.load/save/clear_cb_trip()</code></td><td>只在内存里 → 重启即绕过熔断</td></tr>
+</table>
+<h3>铁律 3 · 相机行事：新规则一律先 shadow，再 enforce</h3>
+<p>任何会改变交易行为的规则，都必须走<b>同一条五步法</b>，不允许直接上线：</p>
+<pre>① 写纯判定函数（不回写库、不读全局状态）→ 可单测
+② 接入但 mode=shadow：只把「若执行会怎样」写进 JSONL 影子账本
+③ 攒 3–5 个交易日（或 2 周）真实数据，做差集对比
+④ 差集证明「拦掉的确实更差」→ 才切 enforce（一次一个开关）
+⑤ 保留一行回滚（config 改回 shadow/off 即恢复旧行为）</pre>
+<p>已被这条纪律约束的开关（截至 2026-12-01）：</p>
+<table class="tbl">
+<tr><th>开关</th><th>当前状态</th><th>影子账本</th></tr>
+<tr><td><code>signal_filter.mode</code></td><td><code>shadow</code></td><td>日志 <code>signal_filter_stats</code></td></tr>
+<tr><td><code>paper_trading.regime_gate_mode</code></td><td><code>shadow</code></td><td><code>observability/risk_gate_shadow.jsonl</code></td></tr>
+<tr><td><code>paper_trading.day_exit_mode</code></td><td><code>shadow</code></td><td><code>observability/day_line_shadow.jsonl</code></td></tr>
+<tr><td><code>paper_trading.min_signal_score_mode</code></td><td><code>shadow</code>（阈值 0=关）</td><td><code>observability/risk_gate_shadow.jsonl</code></td></tr>
+<tr><td><code>paper_trading.regime_brake.mode</code></td><td><code>shadow</code></td><td><code>observability/regime_brake_shadow.jsonl</code></td></tr>
+<tr><td>一级 MACD 柱斩杀线（百分比口径）</td><td>旧绝对值兜底中</td><td><code>p1_macd_gate_shadow.jsonl</code></td></tr>
+<tr><td><code>paper_trading.temp_score_band_mode</code></td><td><b><code>enforce</code></b>（U1 实验已签署）</td><td>分数桶账本</td></tr>
+<tr><td><code>paper_trading.paper_source_unify_mode</code></td><td><b><code>enforce</code></b>（P0-1 已签署）</td><td><code>risk_gate_shadow.jsonl</code></td></tr>
+<tr><td><code>paper_trading.p3_delay_mode</code></td><td><b><code>enforce</code></b>（U14 已签署）</td><td><code>observability/p3_delay_*.jsonl</code></td></tr>
+</table>
+<h3>铁律 4 · 可回滚：任何改动都必须能在一行内退回</h3>
+<ul>
+<li><b>配置层</b>：所有新参数都保留旧口径作为兜底（<code>macd_bar_kill</code> 旧绝对值 → <code>macd_bar_kill_pct</code> 新百分比；<code>exit_mode: legacy|atr</code>）。</li>
+<li><b>代码层</b>：脏配置一律「回落默认 + WARN」，绝不静默生效（<code>core/paper_trading/config.py</code> 的 <code>_safe_pos</code> / 白名单校验）。</li>
+<li><b>状态层</b>：<code>tools/config_snapshot.py</code> 每次改配置打一份 hash 快照，<code>--rollback &lt;hash8&gt;</code> 一行恢复。</li>
+<li><b>数据层</b>：DuckDB 单文件，上线前必做物理备份（<code>data/quant_data.duckdb.bak_*</code>）。</li>
+</ul>
+<hr class="sep">
+</section>
+<section class="ch" id="sec02" style="--ch:#8b5cf6">
+<div class="ch-head" style="border-color:#8b5cf6">
+<div class="ch-num" style="background:linear-gradient(135deg,#8b5cf6,#bfa5fa)">二</div>
+<div class="ch-title">系统架构</div>
+</div>
+<h3>2.1 进程模型（全机只允许两个业务进程）</h3>
+<pre>┌──────────────────────────── DuckDB 单文件库 ────────────────────────────┐
+│                  data/quant_data.duckdb（244.5 MiB）                    │
+│        单写者锁：全机同一时刻只允许一个进程写（DuckDB 硬约束）              │
+└───────────┬──────────────────────────────────────┬─────────────────────┘
+            │ 独占写                                │ 只读（快速回退）
+   ┌────────┴─────────┐                    ┌───────┴────────────┐
+   │ auto_sniper_      │                    │  Streamlit UI      │
+   │ daemon.py（24×7）  │                    │  ui/app.py         │
+   │ 调度 / 扫描 / 推送  │                    │  盯盘大屏 / 复盘     │
+   └────────┬─────────┘                    └────────────────────┘
+            │                               ※ UI 与 daemon 互斥
+   ┌────────┴──────────────────────────────────────────┐
+   │ data/ 数据层：Tushare 主通道 + HiThink 特色 + 实时行情 │
+   └───────────────────────────────────────────────────┘</pre>
+<table class="tbl">
+<tr><th>进程</th><th>对库的权限</th><th>说明</th></tr>
+<tr><td><code>auto_sniper_daemon.py</code></td><td><b>写</b>（唯一）</td><td>所有定时任务、扫描、推送、模拟盘、治理检查</td></tr>
+<tr><td><code>streamlit run ui/app.py</code></td><td>只读</td><td>盯盘大屏；daemon 在跑时启动会被拒</td></tr>
+<tr><td><code>streamlit run run_lab.py</code></td><td>只读</td><td>策略实验室（独立进程，避免重型科研组件抢内存）</td></tr>
+<tr><td><code>tools/*.py</code> 运维脚本</td><td>视脚本而定</td><td>读库项在 daemon 运行时降级为 WARN（<b>设计内行为</b>）</td></tr>
+</table>
+<p><b>互斥实现</b>：<code>core/process_orchestrator.py</code> 的 sentinel 锁 + <code>data/runtime/state/auto_sniper_daemon.lock</code>（内含 <code>pid</code>、<code>started_at_human</code>）。锁文件残留但进程已死 → 下次启动自动清理（判 PID 存活，不是判文件存在）。</p>
+<h3>2.2 分层与职责边界</h3>
+<pre>┌─────────────────────────────────────────────────────────────┐
+│  ui/            表现层：只渲染，不计算（读快照 JSON / 只读库）    │
+├─────────────────────────────────────────────────────────────┤
+│  service/       服务层：scan_service / async_scan_bridge       │
+├─────────────────────────────────────────────────────────────┤
+│  core/          业务层                                        │
+│   ├─ scan/        扫描主中枢 pipeline + 检测器 + 救援通道        │
+│   ├─ strategies/  五池战法（纯函数，输入 df+rt，输出 hit/check）  │
+│   ├─ pool_manager/ P1 底仓构建（洗盘/缓存/黑名单）              │
+│   ├─ paper_trading/ 模拟盘引擎 + 风控闸 + 归因 + 治理            │
+│   ├─ notification/ 企微网关 + 卡片模板 + 脱敏                   │
+│   └─ *.py         评分校准 / regime / 熔断 / 出场 / 回测 / 门禁   │
+├─────────────────────────────────────────────────────────────┤
+│  data/          数据层：db_core（连接）/ fetcher（抓取）/ 指标    │
+│                  + 信号落库 / T+N 回填 / 可观测性 / 质量标记      │
+├─────────────────────────────────────────────────────────────┤
+│  DuckDB 单文件（quant_data.duckdb）                            │
+└─────────────────────────────────────────────────────────────┘</pre>
+<p><b>边界纪律（这几条一旦破坏，系统就会开始骗人）</b>：</p>
+<ol>
+<li><b>战法层只做判定，不做 IO</b>。<code>core/strategies/*_screener.py</code> 的输入是 <code>(df, rt)</code>，输出是 <code>(hit, check_msg)</code>。任何「写库 / 发请求 / 读配置全局」都会让它无法单测。</li>
+<li><b>UI 不直连 DuckDB 做重计算</b>。重计算在 daemon 侧完成后落 JSON 快照，UI 只读快照（<code>core/strategy_effectiveness_snapshot.py</code>）。</li>
+<li><b>旁路能力不得影响主链路</b>。模拟盘、归因、治理全部 <code>try/except</code> 吞异常 + 写日志，<b>绝不允许</b>因为模拟盘报错导致 P2–P5 扫描或企微推送中断。</li>
+<li><b>写入必须走 <code>data/db_core</code></b>，不允许任何模块自己 <code>duckdb.connect()</code>（单写者约束会直接崩）。</li>
+</ol>
+<h3>2.3 一条完整的数据流</h3>
+<pre>Tushare / HiThink
+      │ data/fetcher/_sync_entry.py（限速 + 退避 + 补洞 + UPSERT 分批）
+      ▼
+daily_data（主行情宽表，含 `ALL_55_COLS` 契约字段 + 派生列；常量名「55」为历史遗留，现 57 列）
+      │ core/indicator_calc.py（均线/MACD/RSI/ATR/百分位…）
+      ▼
+p1_cache（当日 P1 底仓）  ←── core/pool_manager（洗盘 + 多维平滑评分）
+      │
+      ├──► P2 竞价（09:26）  ┐
+      ├──► P3 盘中（150s/拍） ├── core/scan/pipeline.run_scan_engine()
+      ├──► P4 盘尾（五拍）    │     ├─ 战法匹配（命中/落选原因）
+      └──► P5 盘后（20:05）  ┘     ├─ 黄金门禁 / 分档门禁
+                                  ├─ 拥挤度 / 安全因子 / 违规惩罚
+                                  ├─ 综合分 + 执行卡点位
+                                  └─► signal_log（全量落库）
+                                        │
+                    ┌───────────────────┼────────────────────┐
+                    ▼                   ▼                    ▼
+              企微推送（去重）      模拟盘买入/入队        T+N 回填（18:30）
+                                    │                    │
+                                    ▼                    ▼
+                              paper_order          signal_pnl / strategy_effectiveness
+                                    │                    │
+                                    └──────► go_live_gate / honest_report / 战法面板</pre>
+<hr class="sep">
+</section>
+<section class="ch" id="sec03" style="--ch:#f59e0b">
+<div class="ch-head" style="border-color:#f59e0b">
+<div class="ch-num" style="background:linear-gradient(135deg,#f59e0b,#f9c978)">三</div>
+<div class="ch-title">数据底座与字段契约</div>
+</div>
+<h3>3.1 为什么是 DuckDB</h3>
+<table class="tbl">
+<tr><th>特性</th><th>说明</th></tr>
+<tr><td>单文件</td><td>备份 = 复制文件，迁移 = 拷文件</td></tr>
+<tr><td>嵌入式</td><td>不起服务、不占端口、不会被别的东西抢连</td></tr>
+<tr><td>列式分析</td><td>算 2000 只 × 130 天的均线与百分位是它的主场</td></tr>
+<tr><td>并发模型简单</td><td><b>全机只允许一个写进程</b>，天然避免抢锁——代价是必须自己保证「只有一个写者」</td></tr>
+</table>
+<h3>3.2 连接管理（三种连接，用错必炸）</h3>
+<table class="tbl">
+<tr><th>函数</th><th>用途</th><th>约束</th></tr>
+<tr><td><code>get_read_conn()</code></td><td>每次新建只读连接</td><td>最安全，用完即弃</td></tr>
+<tr><td><code>get_read_conn_singleton()</code></td><td>单例只读连接</td><td>更快，UI 专用</td></tr>
+<tr><td><code>get_write_conn()</code></td><td>独占写连接</td><td><b>是 <code>@contextmanager</code>，必须 <code>with</code> 使用</b>（历史 bug：当普通函数调用 → <code>'_GeneratorContextManager' object has no attribute 'execute'</code>）</td></tr>
+<tr><td><code>get_conn()</code></td><td>进程内单例（读写）</td><td>daemon 主链路优先用它，避免反复开关文件</td></tr>
+</table>
+<div class="box note">
+<b class="t">硬约束（不可改）</b>
+<p>不要把 <code>data/db_core</code> 的连接改成统一的 <code>read_only=True</code>。DuckDB 在同进程内不允许同一文件出现「读写配置 + 只读配置」两种连接，会导致 <code>signal_log</code> 落库失败。健康检查需要只读时，降级到原生 <code>duckdb.connect(path, read_only=True)</code> 另行打开。</p>
+</div>
+<h3>3.3 表族一览</h3>
+<table class="tbl">
+<tr><th>层</th><th>代表表</th><th>说明</th></tr>
+<tr><td>行情层</td><td><code>daily_data</code>、<code>bars_daily</code>、<code>raw_daily_quotes</code></td><td><code>daily_data</code> 是主宽表，所有战法都从它读</td></tr>
+<tr><td>特征层</td><td><code>feat_daily_core</code>、<code>feat_daily_capital</code>、<code>feat_daily_memory</code></td><td>按需读取，避免一次性拉全</td></tr>
+<tr><td>维度层</td><td><code>dim_security</code>、<code>stock_basic</code>、<code>dim_sw_sector</code>、<code>dim_trade_calendar</code></td><td>行业分类（组合风控的行业闸依赖 <code>dim_security.industry</code>）</td></tr>
+<tr><td>特色数据</td><td><code>hithink_special_limit_up_pool</code> / <code>limit_down_pool</code> / <code>limit_break_pool</code> / <code>dragon_tiger_list</code> / <code>auction_snapshot</code></td><td>缺失时静默跳过（设计内降级）</td></tr>
+<tr><td>指数</td><td><code>index_daily</code>、<code>dim_index_valuation</code></td><td>基准超额 + 环境阀门；缺失一律 NULL</td></tr>
+<tr><td>信号层</td><td><code>signal_log</code>、<code>signal_strategy_ledger</code>、<code>signal_pnl</code>、<code>strategy_effectiveness</code></td><td>回看链路</td></tr>
+<tr><td>模拟盘</td><td><code>paper_account</code>、<code>paper_position</code>、<code>paper_order</code>、<code>paper_equity_daily</code>、<code>paper_pending_signal</code>、<code>paper_capital_event</code></td><td><b>六张表</b>（不是四张）</td></tr>
+<tr><td>业务</td><td><code>p1_cache</code>、<code>fact_limit_theme</code>、<code>fact_ai_analysis_log</code>、<code>weekly_data</code>、<code>sw_sector_daily</code></td><td>—</td></tr>
+<tr><td>实验</td><td><code>experiments.duckdb</code>（独立文件）</td><td>策略实验室记录</td></tr>
+</table>
+<h3>3.4 字段契约（改字段名 = 全线崩溃）</h3>
+<p>字段契约有两份，都在代码里：</p>
+<ol>
+<li><b>落库字段契约</b> —— <code>data/fetcher/_client.py::ALL_55_COLS</code>（常量名为历史遗留「55」，当前实际 <b>57 列</b>，含 <code>capital_resonance_score</code> / <code>fund_memory_score</code> 两个后加列）</li>
+<li><b>P1 资金源字段</b> —— <code>P1_ELEVEN_DIM_SOURCE_COLUMNS</code>（常量名历史遗留「十一维」，当前实际 <b>15 列</b>）</li>
+</ol>
+<p>分组速查：</p>
+<table class="tbl">
+<tr><th>组</th><th>关键字段</th><th>常见坑</th></tr>
+<tr><td>价格成交</td><td><code>open/high/low/close/pre_close/pct_chg/vol/amount/turnover_rate_f/vol_ratio</code></td><td><code>amount</code> 日线是<b>千元</b>、竞价快照可能是<b>元</b>（量纲陷阱，见 3.6）</td></tr>
+<tr><td>估值</td><td><code>pe_ttm/pb/ps_ttm/dv_ratio/total_mv/circ_mv/adj_factor</code></td><td><code>circ_mv</code> 单位是<b>万元</b>（120 亿 = 1,200,000 万）</td></tr>
+<tr><td>均线</td><td><code>ma5/ma10/ma20/ma60/ma120/ma250</code></td><td><code>ma250</code> 需要 250 根以上历史，早期为空</td></tr>
+<tr><td>量能均线</td><td><code>vol_ma5/vol_ma10/vol_ma20</code></td><td>常用 <code>vol_spike_ratio = vol / max(vol_ma5, vol_ma20)</code> 统一口径</td></tr>
+<tr><td>技术</td><td><code>ma20_slope_5/high_20/low_60/macd*/rsi_14/kdj_*/boll_*/cci/bias_20/atr_pct</code></td><td><b><code>high_20</code> 含当日</b>（见 3.6 死条件）</td></tr>
+<tr><td>资金</td><td><code>net_elg_amount/net_main_amount/inst_net_buy/hk_vol/rz_net_buy/rzmre</code></td><td><code>hk_vol</code> 已随北向数据源下线<b>恒为 0</b>，任何依赖它的门槛都是死条件</td></tr>
+<tr><td>筹码</td><td><code>cost_5th/cost_50th/cost_95th/avg_cost/winner_rate/cyq_concentration</code></td><td><code>winner_rate</code> 是获利盘比例</td></tr>
+<tr><td>其他</td><td><code>nineturn_signal/limit_times/strth/forecast_type/capital_resonance_score/fund_memory_score</code></td><td>—</td></tr>
+</table>
+<h3>3.5 日期口径（历史上最容易静默归零的地方）</h3>
+<ul>
+<li><code>signal_log.log_date</code> 是 <b>DATE 类型</b>；<code>daily_data.trade_date</code> 是<b>带横线的字符串</b>。</li>
+<li>任何 SQL 只要拿 <code>'20260605'</code> 和 <code>DATE</code>/带横线字符串比较，就会<b>静默返回 0 行</b>（不是报错）。</li>
+<li>系统内的统一做法：</li>
+<ul>
+<li>查询侧用 <code>data.db_core.sql_date_norm()</code> + <code>to_sql_date_param()</code>；</li>
+<li>指数层用 <code>_norm_td()</code> 归一到 8 位；</li>
+<li>回测加载 K 线用 <code>REPLACE(trade_date,'-','')</code> 归一。</li>
+</ul>
+<li><b>零点守卫</b>：窗口内明明有记录但查询返回 0 行 → 打 WARN（<code>tools/audit_date_compare.py</code> 提供静态+动态双查）。</li>
+</ul>
+<h3>3.6 六个历史「死条件」与它们的根因（必读）</h3>
+<p>这些 bug 的共同特征是：<b>代码跑得好好的，阈值写得规规矩矩，但条件数学上不可能成立</b>。</p>
+<table class="tbl">
+<tr><th>#</th><th>现象</th><th>根因</th><th>修复</th></tr>
+<tr><td>1</td><td><code>P4-02</code>/<code>P4-06</code> 恒 0 命中</td><td><code>daily_data.high_20 = high.rolling(20).max()</code> <b>含当日</b> ⇒ <code>high_20 &gt;= high &gt;= close</code> ⇒ <code>close &gt; high_20</code> 永不成立</td><td>新增 <code>_high_20_prev()</code>（<code>shift(1).rolling</code>）</td></tr>
+<tr><td>2</td><td><code>P4-07</code> 首道门恒假</td><td>读 <code>rt['vwap']</code>，但 <code>daily_data</code> 无 <code>vwap</code> 列、pipeline 也不往 <code>rt</code> 放 <code>vwap</code> ⇒ <code>vwap_hold_ratio</code> 恒 0</td><td>新增 <code>_p1_daily_vwap_series()</code> 由 <code>amount/vol</code> 现算</td></tr>
+<tr><td>3</td><td>历史统计「持有率」分母被污染</td><td><code>merge_daily_with_realtime</code> 把当日未收盘实时行写进末行</td><td><code>_p1_history_window()</code> 剥离末行</td></tr>
+<tr><td>4</td><td>P3/P4 <code>_check_second_surge</code> 前视偏差</td><td><code>tail(21).max()</code> 含当日未收盘行 ⇒ 自比较</td><td>改 <code>iloc[:-1].tail(20).max()</code></td></tr>
+<tr><td>5</td><td>增量同步后指标「陈旧化」</td><td><code>indicator_calc</code> 只在「列不存在」时重算，列存在但末行 NULL 时沿用旧常量</td><td><code>_needs_recompute()</code> 增加「末行 NULL」判据</td></tr>
+<tr><td>6</td><td>红牌闸「拦错方向」</td><td>红牌表的 strategy_id 是 <code>signal_ids</code> 逗号 split 的碎片（<code>'"P5-13C"'</code>），且裸号跨代际混账</td><td><code>strategy_generations.py</code> 代际折算 + 正则还原碎片</td></tr>
+</table>
+<div class="box note">
+<b class="t">可迁移的教训</b>
+<p>① <code>rolling(N).max()</code> 默认含当日 —— 做「突破前 N 日高点」必须 <code>shift(1)</code>；</p>
+<p>② 跨模块传字段时，先确认上游<b>真的产出</b>这个键；</p>
+<p>③ 一切「近 N 日」统计都要问一句：末行是不是当日未收盘行？</p>
+</div>
+<h3>3.7 数据抓取与稳定性</h3>
+<table class="tbl">
+<tr><th>机制</th><th>实现</th><th>目的</th></tr>
+<tr><td>限速</td><td><code>data/tushare_rate_limiter.py</code>（常规 400 次/分、特色 250 次/分、两个独立滑窗、跨进程熔断）；重试退避在 <code>_client.retry_api</code>（基础 0.4s → 封顶 15s）</td><td>不被封号</td></tr>
+<tr><td>近端强制重扫</td><td><code>RECENT_FORCE_RESYNC_TAIL = 2</code> 个交易日</td><td>防盘中数据半残</td></tr>
+<tr><td>UPSERT 分批</td><td>每 10 万行一次 checkpoint</td><td>防大批量写入 OOM</td></tr>
+<tr><td>下载窗口</td><td><code>constants.MAX_DAYS = 130</code> 个交易日</td><td>RPS-120 需 121 根，留 10 天冗余</td></tr>
+<tr><td>防假成功守卫</td><td>「报成功但库内查不到该交易日」→ 拒绝写 <code>last_sync_ok_bj_date</code></td><td>防静默缺数据被当成已同步</td></tr>
+<tr><td>补洞</td><td>缺失交易日自动入队补拉</td><td>停机后可自愈</td></tr>
+<tr><td>代理容错</td><td><code>core/net_health.py</code>：代理探活 + 直连兜底 + 断网告警<b>本地落盘</b></td><td>断网不静默</td></tr>
+<tr><td>HiThink 熔断</td><td>熔断记录带 <code>updated_at</code>，超 15 分钟视为过期放行；退避 0.5s→15s；<b>时段限速</b>（09:15–09:30 竞价窗口 → 30 次/分、14:50–15:00 尾盘炸板窗口 → 60 次/分）</td><td>防「永久熔断」死锁与高峰被封</td></tr>
+<tr><td>指数同步</td><td>19:45 日线成功后同步上证/深证/创业板/沪深300（130 日回看、幂等）</td><td>基准超额可用</td></tr>
+<tr><td>估值同步</td><td><code>sync_index_valuation_recent()</code> 挂在晚间链</td><td>环境阀门不静默退化</td></tr>
+</table>
+<h3>3.8 数据质量标记层</h3>
+<p><code>data/data_quality_flags.py</code> 在信号写入 <code>signal_log</code> <b>之前</b>打标记，<b>只标记、不删数据、不改打分</b>：</p>
+<table class="tbl">
+<tr><th>标记</th><th>是否排除出收益统计</th></tr>
+<tr><td><code>ST_STOCK</code> / <code>LIMIT_RULE_*</code> / <code>LIMIT_BOUNDARY_VIOLATION</code> / <code>LOW_LIQUIDITY</code></td><td>否（照常统计/仅记录）</td></tr>
+<tr><td><code>NEW_STOCK_SUBSET</code> / <code>SUSPENDED</code> / <code>ADJ_FACTOR_MISSING</code> / <code>PRICE_JUMP</code> / <code>NO_QUOTE</code> / <code>QUALITY_UNRESOLVED</code></td><td><b>是</b></td></tr>
+</table>
+<p><b>为什么必须有</b>：新股波动不稳定、停牌日价格是假的、复权错位会把涨幅算成天量。这些样本混进战法胜率，排名就是被脏数据推出来的假结论。<b>脏数据照样入库留痕，但不进统计。</b></p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec04" style="--ch:#ec4899">
+<div class="ch-head" style="border-color:#ec4899">
+<div class="ch-num" style="background:linear-gradient(135deg,#ec4899,#f49ac6)">四</div>
+<div class="ch-title">五阶段选股流水线</div>
+</div>
+<h3>4.1 为什么分五档</h3>
+<p>A 股短线的节奏是分时段的。同一个技术形态，在 09:25 竞价、上午 10 点、尾盘 14:50、收盘后，含义完全不同。所以系统按「什么时候买」拆成 5 个档位：</p>
+<table class="tbl">
+<tr><th>档位</th><th>名称</th><th>买入时点</th><th>频率</th><th>实现方式</th><th>票源</th></tr>
+<tr><td>P1</td><td>底仓池</td><td>次日开盘持有</td><td>1 次/日（19:55）</td><td>逐票综合评分</td><td>全市场（市值≥120 亿）</td></tr>
+<tr><td>P2</td><td>竞价池</td><td>09:30 开盘</td><td>1 次/日（09:26）</td><td>逐票 O(1)</td><td>当日 P1 底仓</td></tr>
+<tr><td>P3</td><td>盘中池</td><td>盘中即时</td><td>每 150 秒</td><td>逐票 O(1)</td><td>P1 底仓 ∪ 前日 P5 名单 ∪ 动量直通车</td></tr>
+<tr><td>P4</td><td>盘尾池</td><td>14:31–14:51</td><td>固定五拍</td><td>逐票 O(1)</td><td>同上</td></tr>
+<tr><td>P5</td><td>盘后池</td><td>次日参考</td><td>1 次/日（20:05）</td><td><b>向量化</b></td><td>当日 P1 底仓</td></tr>
+</table>
+<h3>4.2 通用宪法（五池共用，顺序不能反）</h3>
+<div class="box note">
+<b class="t">先做全局一票否决（ST / 退市 / 停牌 / 市值过小 / 黑名单），再跑池内战法。</b>
+<p>顺序反了就会出现「策略说很好，但它是 ST 股」这种漏网。</p>
+</div>
+<table class="tbl">
+<tr><th>规则</th><th>数值</th><th>来源</th></tr>
+<tr><td>最小流通市值（选股闸）</td><td><b>120 亿</b> = 1,200,000 万元</td><td><code>constants.STRATEGY_MIN_CIRC_MV_WAN</code></td></tr>
+<tr><td>日线落库最低总市值（下载闸）</td><td><b>120 亿</b></td><td><code>constants.DATA_FETCH_MIN_TOTAL_MV_WAN</code></td></tr>
+<tr><td>成交额绝对地板</td><td>大盘 2 亿 / 中盘 8000 万 / 小盘 3000 万</td><td><code>constants.VOLUME_ABSOLUTE_FLOOR_WAN</code></td></tr>
+<tr><td>换手率全局区间</td><td>1.5% – 15%（<code>turnover_rate_f</code>）</td><td><code>constants.TURNOVER_F_MIN/MAX_PCT</code></td></tr>
+<tr><td>拥挤度三档</td><td>普通 2.5 / 强势 3.5 / 龙头 4.2</td><td><code>constants.CROWDING_VR_*</code></td></tr>
+<tr><td>P1 机构审美价</td><td>现价 &lt; 7 元拦截</td><td><code>constants.P1_INSTITUTION_MIN_PRICE_YUAN</code></td></tr>
+</table>
+<p><b>三层市值保险</b>：取数层（<code>data/fetcher/_mv_gate.py</code>）+ 写库层（<code>enforce_mv_floor</code>）+ 启动体检（<code>verify_system.py</code> P0-15）。低于 120 亿的票<b>不允许进入数据库</b>。</p>
+<p><b>「量」的口径统一</b>：全系统一律使用<b>自由流通换手率 <code>turnover_rate_f</code></b>；实时数据缺失时用 <code>vol(手) × close / circ_mv(万元)</code> 反算，<b>绝不降级为普通换手率</b>（<code>turnover_rate</code> 按总股本算，大股东持股多时数值被稀释，会让同一只票在不同池得出相反结论）。</p>
+<p><b>资金门槛动态化</b>：<code>门槛 = max(流通市值 × 比例, 市值阶梯地板)</code>。10 亿市值和 500 亿市值，1000 万净买对前者是大单、对后者是零头——用同一绝对金额判断毫无意义。</p>
+<p><b>战略赛道容错</b>：电子/计算机/通信/国防军工/电力设备/汽车整车/医药生物/机械设备/基础化工/有色金属（10 个）在 P3/P4/P5 享受 bias 上限放宽、斜率容错与加分。逻辑：机构主导市场里，硬科技的长期资金逻辑和游资炒作不同，用同一套刻板阈值会误杀。</p>
+<h3>4.3 P1 底仓（19:55 全量重建）</h3>
+<p><b>定位</b>：唯一的隔夜池，也是 P2–P5 的票源底座。</p>
+<table class="tbl">
+<tr><th>项</th><th>现状</th></tr>
+<tr><td>重建时点</td><td>19:55（错过可补跑 240 分钟）</td></tr>
+<tr><td>入池门槛</td><td><code>min_score</code> <b>42</b>（<code>config.yaml → strategies.p1.min_score</code>，2026-11-27 由 48 放宽）</td></tr>
+<tr><td>池容量</td><td><code>max_pool_size</code> 120</td></tr>
+<tr><td>档位</td><td>strict / neutral / relaxed 三档（profile 切换，影响整套评分基线）</td></tr>
+<tr><td>观察池</td><td>连续无票或缩量高压时填充，单票建议 ≤ 8%</td></tr>
+</table>
+<p><b>评分维度</b>（<code>score_calibration.compute_p1_multi_dim_smooth_score</code>）：</p>
+<ul>
+<li>趋势健康度（均线排列、斜率）</li>
+<li>量能配合（量比、成交额、<code>vol_spike_ratio</code>）</li>
+<li>资金流入（主力、机构、<code>capital_resonance_score</code>）</li>
+<li>筹码结构（获利盘、成本集中度）</li>
+<li>RPS 相对强度（60 日周期）</li>
+<li>资金记忆（<code>fund_memory_score</code>，21 交易日半衰期指数衰减）</li>
+<li>综合分与 <code>fund_memory_score</code> 按 <code>FUND_MEMORY_WEIGHT_P1</code> 做凸组合</li>
+</ul>
+<p><b>死亡原因五层分级</b>（<code>core/p1_death_cause_registry.py</code>，V31-A）：</p>
+<table class="tbl">
+<tr><th>层级</th><th>中文名</th><th>处置动作</th><th>语义</th></tr>
+<tr><td>L0</td><td>排除级 🔴</td><td>永久排除</td><td>碰了就亏钱，不因技术面修复</td></tr>
+<tr><td>L1</td><td>否决级 ⚪</td><td>长期排除</td><td>不符合 P1 定位，需人工判断</td></tr>
+<tr><td>L2</td><td>拦截级 🟡</td><td>等信号修复</td><td>时机不对，<b>可复活</b>（最需要追的一层）</td></tr>
+<tr><td>L3</td><td>降权级 🟠</td><td>仅扣分</td><td>只是不够好</td></tr>
+<tr><td>D</td><td>数据级 ⚫</td><td>系统问题</td><td>不是股票的问题，是系统还没搞清</td></tr>
+</table>
+<div class="box note">
+<p>修掉的四个真实 bug：MACD 文案里的「容错档 <b>st</b>rict」被裸 <code>ST</code> 规则命中 → 误判「永久排除」；<code>高位派发-15</code>（可复活）被前一条 <code>高位派发</code>（永久排除）首命中吃掉；空死因复用了 L3；复合死因按整条文案首命中分类。</p>
+</div>
+<p><b>两处口径修正（V31-B）</b>：</p>
+<ol>
+<li><b>MACD 柱斩杀线改为相对股价百分比</b>：旧值 <code>-0.13 元</code> 对 5 元股是 −2.6%（轻易砍）、对 100 元股是 −0.13%（几乎不砍）——低价股被得冠、高价股被放过。新口径 <code>macd_bar_kill_pct</code>（三档 −0.42%/−0.55%/−0.65% 起），旧绝对值保留兜底。</li>
+<li><b>股性呆滞换手底线连续化</b>：旧硬阶梯在 999→1000 亿、1999→2000 亿处垂直跳变（同一只票市值涨 0.1% 就换一套标准）。新 <code>turnover_kill_threshold_pct()</code> 用窄带 smoothstep（只在断点 ±100 亿平滑），锚点 6/6 与旧阶梯逐位相同，相邻 1 亿最大跳变 0.003 pp（旧阶跃的 1/133）。</li>
+</ol>
+<p><b>「洗盘」</b>：<code>pool_manager.build_p1_pool_and_cache</code> —— 重新过一遍全市场、重建底仓并写缓存。这是 P1 最耗时的操作（要拉全市场日线算分），因此做缓存；网页打开时不重算。</p>
+<h3>4.4 P2 竞价（09:26）</h3>
+<p><b>这是全天时间最紧的一次决策</b>：09:25 集合竞价结束 → 09:26 出结果 → 09:30 开盘买。只有几分钟。</p>
+<p>数据：T-1 完整日线 + 今日竞价快照。单票 O(1)，全市场一遍扫完。</p>
+<table class="tbl">
+<tr><th>编号</th><th>名称</th><th>核心条件（按当前 config）</th></tr>
+<tr><td>P2-01</td><td>★主升浪确认</td><td>昨获利盘 &gt; 80%、昨涨 5–6%、昨量比 ≥ 1.75、开盘 &gt; 昨日 <code>cost_95th</code> 且 &gt; <code>high_20</code>、竞价涨 1–3%、今日量比 ≥ 1.8、昨 ATR ≤ 8%、竞价额未相对昨日全天萎缩（阈值 5%）</td></tr>
+<tr><td>P2-02</td><td>★机构连贯发力</td><td>昨涨 4–6%、昨 MACD 柱 &gt; 0、昨量比 ≥ 1.8、昨主力净额 ≥ 0、开盘 &gt; MA5、竞价涨 0.5–2.5%、<code>vol_ma5</code> 上穿 <code>vol_ma20</code></td></tr>
+<tr><td>P2-03</td><td>★无尽苍穹</td><td>MA5 &gt; MA20 &gt; MA60、昨获利盘 ≥ 90%、机构净买连续两日达动态门槛、昨量比 ≥ 1.5、昨 ATR ≤ 8%、昨长上影 ≤ 2.5%、竞价涨 1–4%、预估开盘换手 &gt; 1.2%、竞价额未较昨日全天萎缩（阈值 5%）</td></tr>
+<tr><td>P2-04</td><td>★底仓重金点火</td><td>流通市值 &gt; 500 亿、近 20 日涨停 1–2 次、主力净额达动态门槛、竞价涨 2–4%、强度值达动态门槛、开盘 &gt; 昨 <code>cost_50th</code></td></tr>
+</table>
+<p>四条是<b>或</b>关系，命中即打原子 ID 标签。<code>P2-05 板块异动跟随</code>已彻底删除（代码/注册表/打分注入点全部移除）。</p>
+<p><b>P2 的两个特殊设计</b>：</p>
+<ul>
+<li><b>放宽金门禁</b>：命中 P2 核心筛选后放宽 <code>strict_golden_burst_ok</code> 的硬门槛。源码注释写明理由：不放宽的话「策略三 0.5% 高开」这种合理形态会被误杀。</li>
+<li><b>量纲陷阱不强行否决</b>：日线 <code>amount</code> 是千元、竞价快照可能是元；量纲不一致时「额萎缩」检测<b>不强行否决</b>（不确定就不下判断）。</li>
+</ul>
+<h3>4.5 P3 盘中（每 150 秒一拍）</h3>
+<ul>
+<li>每秒只跑一个 O(1) 时钟对齐函数；真正的全市场扫描每 150 秒一拍。</li>
+<li>允许时段：09:30–11:30、13:00–14:30；<b>14:31 起让路给 P4</b>。</li>
+<li>只访问每只票的 <code>tail(5)</code>，不做全表扫描。</li>
+</ul>
+<p><b>15 条原子战法（P3-01 ~ P3-15，V35 连续编号）</b>：</p>
+<table class="tbl">
+<tr><th>编号</th><th>名称</th><th>分档</th><th>核心条件</th></tr>
+<tr><td>P3-01</td><td>★右侧起爆</td><td>core</td><td>涨 2–5%、MACD 柱刚翻红、预估量 ≥ 1.5×<code>vol_ma5</code>、<code>vol_ma5</code> &gt; <code>vol_ma20</code>、获利盘 &gt; 85%、不破布林上轨、近 5 日阳量 &gt; 阴量×1.05、站稳 VWAP</td></tr>
+<tr><td>P3-02</td><td>★均线回踩低吸</td><td>core</td><td>涨 −1~3%、触及 MA20 ≤ 1.015 倍或距 MA20 ≤ 1.5%、站回 MA20 且 MA5 ≥ MA20、预估量 ≤ 1.05×<code>vol_ma5</code>、MACD 柱 ≥ 0、获利盘 &gt; 80%、真实换手 ≤ 20%、PB ≤ 10</td></tr>
+<tr><td>P3-03</td><td>★单峰跃迁</td><td>aux</td><td>获利盘 &gt; 90%、现价突破 <code>cost_95th</code>、涨 2–5%、量比 ≥ 1.5、突破前 20 日高点、RSI14 ≤ 80、阳量压过阴量、站稳 VWAP</td></tr>
+<tr><td>P3-04</td><td>★巨头连贯发力</td><td>core</td><td>流通市值 ≥ 300 亿、主力净买 ≥ 0.035% 流通市值、昨机构净买 ≥ 0.006%、MA5&gt;MA20&gt;MA60、涨 1.5–4.5%、量比 ≥ 1.2</td></tr>
+<tr><td>P3-05</td><td>★平台/二次确认</td><td>aux</td><td>现价 &gt; 不含当日的 20 日高点、MA20 五日斜率 &gt; 1.0、量比 ≥ 1.65、≥ <code>cost_50th</code>×1.05、主力净额 ≥ 0、ATR ≤ 6%、MACD 柱 &gt; 0</td></tr>
+<tr><td>P3-06</td><td>★资金逆势托底</td><td>aux</td><td>涨 2–3%、主力净买 ≥ 0.025% 流通市值、盘中未破昨收×0.99、量比 1.2–2.5、真实换手 ≤ 20%</td></tr>
+<tr><td>P3-07</td><td>★倍量启动延续</td><td>core</td><td>昨量 ≥ 1.85×<code>vol_ma5</code>、昨阳线、MA5&gt;MA10&gt;MA20、MA20 斜率 ≥ 0.15、站上 MA5/MA10、涨 0.8–5%、量比 ≥ 1.15、获利盘 ≥ 78%</td></tr>
+<tr><td>P3-08</td><td>★质量趋势底仓</td><td>core</td><td>PE ≤ 20、真实换手 &lt; 4%、收盘 ≥ MA60×0.98、涨 1.5–2.5%、≥ <code>cost_50th</code>×1.05、获利盘 ≥ 78%</td></tr>
+<tr><td>P3-09</td><td>★缩量分歧低吸</td><td>obs</td><td>市场缩量分 ≥ 0.7；bias20 ∈ [−3%,+5%]、<code>abs(bias5)</code> ≤ 8%、近 5–10 日换手落在 20–60% 分位、获利盘高于 60 日中位、量比 1.0–1.8、筹码浓度 &lt; 28</td></tr>
+<tr><td>P3-10</td><td>★均线粘合突破(B1)</td><td>aux</td><td>历史 ≥ 20 根；MA5/MA10/MA20 极差/MA20 &lt; 1.5%、现价高于 MA20 ≥ 2.0%</td></tr>
+<tr><td>P3-11</td><td>★RSI超跌反转</td><td>obs</td><td>RSI14 ≤ 30、涨 −1.5~2%、量比 ≤ 1.2（缩量企稳）、较日内低点回升 ≥ 1%、bias20 ≥ −12%（防飞刀）、站稳 VWAP</td></tr>
+<tr><td>P3-12</td><td>★单阳不破</td><td>obs</td><td>近 20 日最大量日非涨停 K、放量 ≥ 1.6×窗口均量、单阳前 4 日涨幅 ≥ 10%、创 60 日新高；其后 ≥ 3 日回调不破启动位、期间最高收盘涨幅 &lt; 15%；盘中涨 −1.5~4%、站上启动位、量比 1.0–3.0</td></tr>
+<tr><td>P3-13</td><td>★碎步突破</td><td>obs</td><td>近 6 日小实体（≤3.5%）窄幅（振幅≤5%）缩量横盘（均量 ≤ 1.25×20 日均量）、昨收 ≥ MA10×0.99；盘中放量（量比 ≥1.5）破近 15 日高点、涨 0.8–5%、bias20 ≤ 8%</td></tr>
+<tr><td>P3-14</td><td>★强势有序（验证档）</td><td>aux</td><td>全球实践口径改造（有序回撤后的强势延续），单发不独占金门禁豁免</td></tr>
+<tr><td>P3-15</td><td>★MA5贴线再确认（验证档）</td><td>aux</td><td>贴 MA5 不破 + 收回确认，单发不独占金门禁豁免</td></tr>
+</table>
+<p><b>分档门禁（这一段决定「命中 ≠ 入池」）</b>：</p>
+<pre>core（主战法）命中任意一条 → 通过 p3_core_screener_pass
+aux（辅助）    必须 ≥ 2 条共振
+obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 → 送模拟盘验证</pre>
+<div class="box note">
+<p>这是一个真实 Bug 的修复：原逻辑 <code>len(hits) &gt; 0</code> 会让「观察项」也绕过黄金门禁，弱信号直接进池。现改为 <code>core &gt; 0 或 aux ≥ 2</code>。</p>
+</div>
+<h3>4.6 P4 盘尾（14:31 / 36 / 41 / 46 / 51 五拍）</h3>
+<p>14:30–15:00 是建仓窗口：当天全貌已清楚，判断更可靠，但时间不多。</p>
+<p><b>17 条原子战法（P4-01 ~ P4-17）</b>——15 条正选 + 2 条观察档：</p>
+<table class="tbl">
+<tr><th>编号</th><th>名称</th><th>档</th><th>核心逻辑</th></tr>
+<tr><td>P4-01</td><td>★光头阳线抢筹</td><td>正选</td><td>收盘 ≥ 当日最高×0.992、涨 3–5.5%、量比 ≥ 1.5、获利盘 &gt; 86%、MA20 五日斜率 &gt; 0.5</td></tr>
+<tr><td>P4-02</td><td>★筹码锁死创新高</td><td>正选</td><td>获利盘 &gt; 92%、现价 &gt; <code>cost_95th</code>、收盘创「不含当日」20 日新高、当日缩量（量 ≤ <code>vol_ma5</code>）、真实换手 1–9%</td></tr>
+<tr><td>P4-03</td><td>★均线缩量低吸</td><td>正选</td><td>多头 MA5&gt;MA20&gt;MA60、涨 −1~2%、盘中触及 MA20/MA5 回踩带（1.01 倍）、尾盘站稳、极致缩量（&lt;0.8×<code>vol_ma5</code>）、MACD 柱 &gt; 0、获利盘 &lt; 80% 才放行（防飞刀）</td></tr>
+<tr><td>P4-04</td><td>★强势洗盘承接</td><td>正选</td><td>多头、触及 MA5×1.005、尾盘收在 MA5 上、主力净买 ≥ 0.028%、涨 1–4%、量比 ≥ 1.5、换手 ≤ 12%、MACD 死叉前兆拦截</td></tr>
+<tr><td>P4-05</td><td>★动能突破共振</td><td>正选</td><td>MA5&gt;MA20&gt;MA60、收盘站上「不含当日」20 日高点、主力净买 &gt; 0.024%、量 ≥ 0.45×<code>vol_ma5</code>、ATR ≤ 6%、bias ≤ 12%、筹码重压拦截</td></tr>
+<tr><td>P4-06</td><td>★底仓趋势延续</td><td>正选</td><td>P1 底仓分 ≥ 50、MA20 五日斜率 ≥ 0.3、bias20 ≤ 5%、量比 ≤ 2.5、上影 ≤ 2.5%（2026-10-15 重写，旧 13 门口径作废）</td></tr>
+<tr><td>P4-07</td><td>★连板缩量整理</td><td>正选</td><td>近 3 日有涨停、距涨停 ≤ 3 天、整理期涨 0.5–3.5%、量比 &lt; 1.1、站稳 MA5 且 bias5 ≤ 5%、MACD 柱 &gt; 0、获利盘 ≥ 78%、MA5 &gt; MA10</td></tr>
+<tr><td>P4-08</td><td>★双均线金叉确认</td><td>正选</td><td>5/20 均线金叉的尾盘确权（源自 DualMovingAverage 改造）</td></tr>
+<tr><td>P4-11</td><td>★长下影破位收回</td><td>正选</td><td>盘中长下影有效跌破近 20 日支撑、恐慌放量（量比 ≥1.2）、尾盘收回支撑上方</td></tr>
+<tr><td>P4-12</td><td>★均线多头放量精选</td><td>正选</td><td>个股多头排列 + 尾盘量比 ≥ 2 + 0 &lt; PE &lt; 100 + 申万 L1 行业指数 MA5&gt;MA10</td></tr>
+<tr><td>P4-13</td><td>★倍量过左峰</td><td>正选</td><td>量比 ≥ 1、突破新高 &lt; 5 天、倍量过前高</td></tr>
+<tr><td>P4-14</td><td>★老鸭头</td><td>正选</td><td>MA5&gt;MA10&gt;MA20、鸭子张嘴、得分 ≥ 25</td></tr>
+<tr><td>P4-15</td><td>★N字反转</td><td>正选</td><td>上涨-回调-再起、MACD ≥ 0、MA60 向上、量比 ≥ 1.2</td></tr>
+<tr><td>P4-16</td><td>★尾盘放量收高</td><td>验证档</td><td>MOC（收在日高附近 + 放量），不独占正选门禁豁免</td></tr>
+<tr><td>P4-17</td><td>★缩量回踩十日线</td><td>验证档</td><td>缩量贴 MA10 企稳，不独占正选门禁豁免</td></tr>
+<tr><td>P4-09</td><td>★两点半加速</td><td>观察</td><td>涨 2–6%、现价 ≥ 日内高点×0.992、较日内低点回升 ≥ 1.5%、上影 ≤ 2%、量比 ≥ 1.5、换手 ≤ 25%、站上开盘价</td></tr>
+<tr><td>P4-10</td><td>★水位突破确认</td><td>观察</td><td>昨 H/L/C 算 R-breaker 水位（P=(H+L+C)/3、R1=2P−L、S1=2P−H）：现价 ≥ R1 且 ≥ Pivot、涨 1.5–6%、量比 ≥ 1.0、上影 ≤ 2.5%</td></tr>
+</table>
+<p><b>2026 慢牛格局适配</b>（写在源码注释里）：① 战略赛道容错；② 北向资金评分已退役（<code>hk_vol</code> 恒 0）；③ 涨幅上限收紧至 5.5%（尾盘涨超 5.5% 更可能是游资接力）；④ <code>winner_rate</code> 机构地板 80%。</p>
+<p><b>快照时效</b>：<code>tail_snapshot_max_age_min</code> —— 尾盘快照太旧（1 小时前）直接拒绝，因为行情早变了。</p>
+<h3>4.7 P5 盘后（20:05）</h3>
+<p><b>唯一的向量化实现</b>：收盘后没有实时压力，可以一次算完整个市场。</p>
+<table class="tbl">
+<tr><th>项</th><th>口径</th></tr>
+<tr><td>票源</td><td><b>当日 P1 底仓</b>（与 P2/P3/P4 共用 <code>p1_cache</code>，不是独立全市场扫描）</td></tr>
+<tr><td>落盘</td><td>成功后写 <code>data/runtime/state/p5_last_session.json</code>，供次日 09:35 早盘验证 + 次日 P3/P4 并扫</td></tr>
+<tr><td>并扫开关</td><td><code>config.yaml → p34_union.include_p5_watchlist</code>（默认 true）</td></tr>
+</table>
+<p><b>33 条原子战法（P5-01 ~ P5-33）</b>，全部来自 <code>_P5_ACTION_PRIORITY</code>（唯一来源）与 <code>masks</code> 集合：</p>
+<table class="tbl">
+<tr><th>编号</th><th>名称</th><th>动作档</th></tr>
+<tr><td>P5-01</td><td>★量价趋势</td><td>核心</td></tr>
+<tr><td>P5-02</td><td>★量价放量</td><td>核心</td></tr>
+<tr><td>P5-03</td><td>★量价确认</td><td>核心</td></tr>
+<tr><td>P5-04</td><td>★资金方向</td><td>核心</td></tr>
+<tr><td>P5-05</td><td>★资金质量</td><td>核心</td></tr>
+<tr><td>P5-06</td><td>★资金确认</td><td>核心</td></tr>
+<tr><td>P5-07</td><td>★趋势结构</td><td>核心</td></tr>
+<tr><td>P5-08</td><td>★趋势质量</td><td>核心</td></tr>
+<tr><td>P5-09</td><td>★趋势确认</td><td>核心</td></tr>
+<tr><td>P5-10</td><td>★核心四因子共振</td><td>辅助</td></tr>
+<tr><td>P5-11</td><td>★单峰密集突破</td><td>辅助</td></tr>
+<tr><td>P5-12</td><td>★机构龙虎缩量回踩</td><td>辅助</td></tr>
+<tr><td>P5-13</td><td>★超级中军点火</td><td>辅助</td></tr>
+<tr><td>P5-14</td><td>★欧奈尔趋势模板</td><td>辅助</td></tr>
+<tr><td>P5-15</td><td>★箱体突破</td><td>追涨</td></tr>
+<tr><td>P5-16</td><td>★箱体回踩</td><td>低吸</td></tr>
+<tr><td>P5-17</td><td>★均线粘合</td><td>观察</td></tr>
+<tr><td>P5-18</td><td>★均线发散起点</td><td>追涨</td></tr>
+<tr><td>P5-19</td><td>★均线发散确认</td><td>追涨</td></tr>
+<tr><td>P5-20</td><td>★缩量分歧低吸</td><td>低吸</td></tr>
+<tr><td>P5-21</td><td>★高位旗形蓄势</td><td>观察</td></tr>
+<tr><td>P5-22</td><td>★双均线金叉</td><td>追涨</td></tr>
+<tr><td>P5-23</td><td>★布林上轨突破</td><td>追涨</td></tr>
+<tr><td>P5-24</td><td>★量价新高突破</td><td>追涨</td></tr>
+<tr><td>P5-25</td><td>★MACD金叉趋势</td><td>追涨</td></tr>
+<tr><td>P5-26</td><td>★首板低开候补</td><td>观察</td></tr>
+<tr><td>P5-27</td><td>★龙头首阴低吸</td><td>观察</td></tr>
+<tr><td>P5-28</td><td>★龙回头下影承接</td><td>低吸</td></tr>
+<tr><td>P5-29</td><td>★首板回踩情绪点</td><td>低吸</td></tr>
+<tr><td>P5-30</td><td>★高量柱攻防线</td><td>低吸</td></tr>
+<tr><td>P5-31</td><td>★金叉共振回踩</td><td>低吸</td></tr>
+<tr><td>P5-32</td><td>★缩量回踩十日线</td><td>验证档（清单外→保守放行）</td></tr>
+<tr><td>P5-33</td><td>★温和放量新高·资金配合</td><td>验证档（清单外→保守放行）</td></tr>
+</table>
+<p><b><code>P5-00·◆VWAP分时防伪</code> 不是战法</b>：它是防伪降权 mask，统计时主动排除。曾有一个真实 bug：面板路径显式剔除它，单票路径却把它加进 <code>hits</code>，导致「只有 VWAP 偏离、零战法」的票也能 <code>p5_core_screener_pass=True</code>。现在两条路径共用 <code>_P5_NON_STRATEGY_MASKS</code>。</p>
+<p><b>动作档语义（关键，别读错）</b>：</p>
+<pre>p5_hits_are_actionable(names)  # 只有「所有命中都落在观察档」才返回 False
+<span class="c"># 清单外的战法名 → 保守放行（宁可多放一个未知策略，也不让新策略因忘登记而静默失效）</span></pre>
+<p><b>P5 的三层防伪</b>：</p>
+<ol>
+<li><b>均线动能补偿</b>：健康乖离带内不因乖离小扣分，斜率大的反向加分（1.25–1.4 倍）。</li>
+<li><b>VWAP 惩罚</b>：盘后没有分时结构，用 VWAP 偏离做最后防线（软偏离 &gt; 1.8% 罚；硬偏离 &gt; 3.5% 乘数降到 0.55；尾盘 15 分钟尖峰 &gt; 1.2% 再乘 0.72）。</li>
+<li><b>防飞刀</b>：换手 &gt; 8% 且涨幅 &lt; 1% → 疑似出货直接拦；板块 beta &lt; 0.9 → 逆势票拦。</li>
+</ol>
+<p><b>P5-21（高位旗形蓄势）值得单独说</b>：它的注释记录参数是扫了 94 日底池内 6808 个样本定出来的（1.3 / 1.25 / 缩量 0.7 → 5 日 +0.92%、10 日 +1.29% 超额，日均约 5 只）。它和 P5-15（箱体突破）的区别是：P5-15 要求<b>昨日已突破</b>、当日回踩；P5-21 要求<b>尚未突破</b>、当日缩量。这是标准的「突破前蓄势」形态。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec05" style="--ch:#10b981">
+<div class="ch-head" style="border-color:#10b981">
+<div class="ch-num" style="background:linear-gradient(135deg,#10b981,#7bd8b9)">五</div>
+<div class="ch-title">战法注册表（以代码为准）</div>
+</div>
+<div class="box note">
+<b class="t">本节是全文唯一「以代码为准」的清单。</b>
+<p>维护提示：新增/删除战法后必须同步本节，否则就是「看着有、其实没跑」。</p>
+</div>
+<h3>5.1 总表</h3>
+<table class="tbl">
+<tr><th>池</th><th>原子战法数</th><th>编号范围</th><th>代码依据</th></tr>
+<tr><td>P1</td><td>—（综合评分，非单条战法）</td><td>—</td><td><code>core/pool_manager/</code> + <code>core/strategies/score_calibration.py</code></td></tr>
+<tr><td>P2</td><td><b>4</b></td><td>P2-01 ~ P2-04</td><td><code>core/strategies/p2_auction_screener.py</code></td></tr>
+<tr><td>P3</td><td><b>15</b></td><td>P3-01 ~ P3-15（含 P3-10 = B1 辅助子策略）</td><td><code>core/strategies/p3_intraday_screener.py</code> + <code>p3_aux_strategies.py</code></td></tr>
+<tr><td>P4</td><td><b>17</b></td><td>P4-01 ~ P4-17（15 正选 + 2 观察）</td><td><code>core/strategies/p4_tail_screener.py</code></td></tr>
+<tr><td>P5</td><td><b>33</b></td><td>P5-01 ~ P5-33（+ P5-00 防伪 mask，不计）</td><td><code>core/strategies/p5_postmarket_screener.py</code></td></tr>
+<tr><td><b>合计</b></td><td><b>69</b></td><td>—</td><td>—</td></tr>
+</table>
+<h3>5.2 P3 分档映射（代码里的 <code>_p3_hit_tier_cn</code>）</h3>
+<table class="tbl">
+<tr><th>分档</th><th>战法</th></tr>
+<tr><td>core</td><td>P3-01 右侧起爆 / P3-02 均线回踩低吸 / P3-04 巨头连贯发力 / P3-07 倍量启动延续 / P3-08 质量趋势底仓</td></tr>
+<tr><td>aux</td><td>P3-03 单峰跃迁 / P3-05 平台二次确认 / P3-06 资金逆势托底 / P3-10 均线粘合突破 / P3-14 强势有序 / P3-15 MA5贴线</td></tr>
+<tr><td>obs</td><td>P3-09 缩量分歧低吸 / P3-11 RSI超跌反转 / P3-12 单阳不破 / P3-13 碎步突破</td></tr>
+</table>
+<div class="box note">
+<p>注意：<code>_p3_hit_tier_cn</code> 对未识别名称返回 <code>aux</code>（保守，需要共振），不是 <code>core</code>。</p>
+</div>
+<h3>5.3 编号代际（跨代际统计必看）</h3>
+<p>2026-11-17 做过一次 P5 全量编号重整（V35）：A/B/C 档位字母与家族聚合别名全部取消，26 个原子战法重排为 P5-01~P5-25。<b>裸号跨代际含义冲突</b>是最危险的坑：</p>
+<table class="tbl">
+<tr><th>裸号</th><th>旧含义</th><th>新含义</th></tr>
+<tr><td><code>P5-08</code></td><td>超级中军点火</td><td><b>趋势质量</b></td></tr>
+<tr><td><code>P5-13</code></td><td>均线家族聚合别名（已删）</td><td><b>超级中军点火</b></td></tr>
+</table>
+<p>所以系统强制要求：<b>任何统计都必须经过 <code>core/strategy_generations.canonicalize_many()</code> 折算</b>，<code>ERA2_START_YYYYMMDD = "20261117"</code> 是分界日。旧→新对照表（<code>OLD_TO_NEW_P5</code>）只此一份，禁止在别处再抄。</p>
+<p><b>实测效果</b>：红牌表重建后 <b>81 个碎片桶 → 34 个干净桶，0 脏字符</b>。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec06" style="--ch:#0ea5e9">
+<div class="ch-head" style="border-color:#0ea5e9">
+<div class="ch-num" style="background:linear-gradient(135deg,#0ea5e9,#7acdf2)">六</div>
+<div class="ch-title">统一机制<small>门禁、意图、救援、分数</small></div>
+</div>
+<h3>6.1 黄金门禁（Golden Gate）</h3>
+<p><code>core/scan/utils.strict_golden_burst_ok(df, rt, pool_key)</code> —— 通用严格闸门，判断「这一波放量是否够格」。</p>
+<p>配置（<code>config.yaml → strategies.golden_burst</code>）：</p>
+<pre>golden_burst_pct_low: 4.0      # 涨幅下沿
+golden_burst_pct_high: 6.0     # 涨幅上沿
+golden_burst_vr_low: 1.8       # 量比下沿
+golden_burst_vr_high: 2.5      # 量比上沿
+p5_golden_vr_min: 1.1          # P5 专用量比下限
+p5_golden_pct_low: 2.0
+p5_golden_pct_high: 7.0</pre>
+<p><b>缩量放宽</b>（<code>adaptive_relaxed_golden_gate_ok</code>）：市场缩量分高时按 <code>sop_v11.observation_pool_relax</code> 三键（<code>vr_shrink_gate</code> 0.95 / <code>large_cap_yi_min</code> 500 / <code>turnover_floor_pct</code> 0.52）降档放行。</p>
+<h3>6.2 P1 前端闸解耦（2026-11-27，重要架构变更）</h3>
+<p><b>原来的问题</b>：P1 不只是底仓，还兼任 P2–P5 的<b>前端闸门</b>，在战法跑之前就把票掐掉：</p>
+<ol>
+<li>平滑分未达标 → <code>p1_strategies_allowed = False</code> → P2–P5 战法循环整段 <code>continue</code>；</li>
+<li>扫描层市值闸（P1 地板）；</li>
+<li>战法层市值闸（<code>strat_p3/strat_p4</code> 各一份）；</li>
+<li>综合分里 <code>p1_gene</code> 权重 0.30–0.60，P1 低分会把「战法满分」的票压成低分。</li>
+</ol>
+<p>四层叠起来的效果是：<b>战法的命中结果不是由战法决定，而是由 P1 决定</b>。</p>
+<p><b>现在的口径（用户 2026-11-27 定）</b>：P2–P5 的票由战法自身条件决定，P1 只承担「底仓 + 候选票源」。</p>
+<p>配置（<code>config.yaml → strategies.p1.p2345_front_gate</code>，当前生效值）：</p>
+<pre>block_on_p1_smooth_fail: true    # 暂仍中断（保守）
+apply_p1_min_circ_mv: false     # P1 市值地板不再作用到战法层 ← 关键
+p2345_min_circ_mv_wan: 0        # P2–P5 自己的市值地板（0 = 交给各战法）
+p1_gene_floor_when_blocked: 55.0 # 未过闸放行时基因分下限（防「战法满分被 P1 低分拖死」）</pre>
+<p>放行时命中行打标 <code>【P1未过闸·战法优先】</code> + <code>p1_front_gate_bypassed</code>，漏斗里计 <code>p1_prescreen.smooth_bypassed</code>。展示用的 <code>p1_score</code> / <code>p1_score_raw</code> 仍是<b>真实分</b>（不美化）。</p>
+<div class="box note">
+<p>缺省/脏值一律回落旧行为（拦截 + 用 P1 地板）。<b>配置坏了不会把风控放松。</b></p>
+</div>
+<h3>6.3 战法意图登记表（<code>core/strategy_intent.py</code>）</h3>
+<p><b>为什么需要</b>：一批战法的设计前提与 P1 准入<b>数学互斥</b>，挂上去就恒 0 命中，而且日志里看不出来（看起来只是「今天没合适标的」）：</p>
+<table class="tbl">
+<tr><th>战法</th><th>与 P1 的冲突</th></tr>
+<tr><td>P3-11 RSI 超跌反转</td><td>要求 RSI ≤ 30（近期在跌） vs P1 要求站上 MA60</td></tr>
+<tr><td>P4-11 长下影破位收回</td><td>要求盘中跌破 20 日支撑 vs P1 深海防线</td></tr>
+<tr><td>P5-26 首板低开候补</td><td>原帖 20 亿小票 vs P1 120 亿地板</td></tr>
+<tr><td>P5-28 龙回头下影承接</td><td>要求「涨 28% 后 A 字回调」 vs P1 深回撤闸</td></tr>
+</table>
+<p><b>三个域</b>：</p>
+<table class="tbl">
+<tr><th>domain</th><th>含义</th><th>处理</th></tr>
+<tr><td><code>trend</code></td><td>前提与 P1 一致</td><td>正常走 P1 票源</td></tr>
+<tr><td><code>counter_trend</code></td><td>前提与 P1 互斥</td><td>走<b>救援通道</b>（观察档）才能出票</td></tr>
+<tr><td><code>mixed</code></td><td>不互斥，但全局惩罚会压低得分</td><td>只做<b>打分减免</b></td></tr>
+</table>
+<p><b>九个减免标记（relief）</b>：<code>high_bias</code> / <code>crowding</code> / <code>upper_shadow</code> / <code>deep_sea</code> / <code>drawdown</code> / <code>macd_flip</code> / <code>negative_pct</code> / <code>near_ma20</code> / <code>turnover</code>。</p>
+<div class="box note">
+<p><code>relief</code> 是「减免」不是「放宽阈值」——它只作用于<b>全局打分惩罚</b>，战法自身的硬条件一个字都不动。</p>
+<p><b>未登记 = 保守默认</b>（trend + 无减免）。漏登记不会放松风控。</p>
+<p><code>tests/test_strategy_intent.py</code> 有<b>棘轮</b>：每条注册战法必须已登记或在白名单里（只减不增）。</p>
+</div>
+<h3>6.4 反向域救援通道（<code>core/scan/rescue_lane.py</code>）</h3>
+<p>对 <code>counter_trend</code> 战法额外准备一份「救援票源」：</p>
+<ul>
+<li>不经过 P1 单票准入闸，但<b>仍然</b>经过 ST / 退市 / 停牌 / 无 K 线等致命项；</li>
+<li>只跑该战法自己的硬条件；</li>
+<li>命中后 <code>rescue=True</code> → pipeline 强制走 <b>👁️ 观察信号</b>路径：不进主池、不占名额、不放行黄金门禁、<b>不写正式 <code>signal_log</code></b>；</li>
+<li>成本控制：每轮额外取数上限由各战法 <code>sXX_rescue_max_candidates</code>（默认 120）控制，复用 P1 候选代码列表（只按市值 SQL 过滤，不跑打分），不引入全表扫描。</li>
+</ul>
+<div class="box note">
+<b class="t">为什么必须是观察信号</b>
+<p>救援域放弃了 P1 的中期结构保护，等于把「趋势过滤」整个拿掉，只剩形态条件。这种信号的胜率必须先用模拟盘实测，不能因为「想让策略出票」就直接给仓位。</p>
+</div>
+<h3>6.5 分数体系：三把尺子（U1 实验的核心发现）</h3>
+<p><b>这是整套系统最反直觉、也最值钱的一个结论</b>：系统里<b>不存在</b>一个能统一过滤三池的绝对分。</p>
+<table class="tbl">
+<tr><th>尺子</th><th>分布（实测）</th><th>真实用途</th></tr>
+<tr><td>P1 综合分（<code>p1_cache.p1_score</code>）</td><td>43.0 – 94.0，median 56.1</td><td>P1 入池排序</td></tr>
+<tr><td>信号综合分（<code>signal_log.score</code>）</td><td>30.0 – 131.9，median 59.9</td><td>落库 / 推送</td></tr>
+<tr><td>引擎闸门对象（<code>paper_order.signal_score</code>）</td><td>p3：−25.0 ~ 62.2（median −10.4）；p5：84.0 ~ 102.1</td><td><code>min_signal_score</code> 的真实作用对象</td></tr>
+</table>
+<p><b>证据（U1，n=402 信号 / n=544 P1 缓存，2026-12-01 冻结）</b>：</p>
+<p>信号分分层（fwd5 净超额）：</p>
+<table class="tbl">
+<tr><th>档</th><th>n</th><th>net−excess</th><th>net 胜率</th></tr>
+<tr><td>&lt;50</td><td>159</td><td>−1.34</td><td>28.9%</td></tr>
+<tr><td>50–74</td><td>128</td><td><b>−0.49（最好）</b></td><td>33.6%</td></tr>
+<tr><td>75–99</td><td>101</td><td>−1.71</td><td>30.7%</td></tr>
+<tr><td>≥100</td><td>14</td><td>−0.07</td><td>27.3%</td></tr>
+<tr><td>≥125</td><td>3</td><td>−2.43</td><td>0%</td></tr>
+</table>
+<p>→ <b>倒 U 形</b>，不是单调。45 线两侧 <code>≥45</code> 侧 net −2.33 vs <code>&lt;45</code> 侧 net −2.90，<b>两档均为负</b>。</p>
+<p>P1 综合分分层：</p>
+<table class="tbl">
+<tr><th>档</th><th>n</th><th>net−excess</th></tr>
+<tr><td>≥75</td><td>54</td><td><b>−2.91（最差）</b></td></tr>
+<tr><td>65–75</td><td>72</td><td>−1.82</td></tr>
+<tr><td>55–65</td><td>184</td><td>−0.88</td></tr>
+<tr><td>45–55</td><td>199</td><td>−0.56</td></tr>
+<tr><td>&lt;45</td><td>35</td><td><b>+0.37（最好）</b></td></tr>
+</table>
+<p>→ <b>分越高越差</b>（单调反向）。也就是说 P1 的「高分」在当前口径下是<b>负面信号</b>。</p>
+<p><b>签署的三个判决</b>：</p>
+<ol>
+<li><b>45 绝对地板不装</b>：<code>min_signal_score</code> 维持 shadow，不 enforce。</li>
+<li><b>临时止血规则（Cohort C 上线）</b>：分池 × 当日池内分位，通过带 = <b>池内 20–90 分位</b>；<code>&lt;p20</code> 与 <code>≥p90</code> 两头拦下；批样本 &lt; 15 时放行（分位无意义）。标签 <code>expires_on: P0-2 新刻度落地</code>。</li>
+<li>P1 池 ≥75 的「最高分」信号在 P0-2 重建时需触发降级排序（本期只立证据，不动权重）。</li>
+</ol>
+<div class="box note">
+<p>任何人想再启用绝对分闸：<b>先把该分值画回 U1 的两张分层表并签字</b>。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec07" style="--ch:#ef4444">
+<div class="ch-head" style="border-color:#ef4444">
+<div class="ch-num" style="background:linear-gradient(135deg,#ef4444,#f69898)">七</div>
+<div class="ch-title">评分、推送与执行卡</div>
+</div>
+<h3>7.1 惩罚规则</h3>
+<p><code>config.yaml → penalty_rules</code>：</p>
+<table class="tbl">
+<tr><th>键</th><th>含义</th><th>现值</th></tr>
+<tr><td><code>max_score_cap</code></td><td>分数上限封顶</td><td>200</td></tr>
+<tr><td><code>min_pass_score</code></td><td>及格分</td><td>85</td></tr>
+<tr><td><code>penalty_multipliers.afternoon_sneak</code></td><td>尾盘偷袭乘数</td><td>0.7</td></tr>
+<tr><td><code>penalty_multipliers.early_afternoon</code></td><td>刚过午盘乘数</td><td>0.85</td></tr>
+<tr><td><code>penalty_multipliers.high_amplitude</code></td><td>高振幅乘数</td><td>0.8</td></tr>
+</table>
+<p>命中负面形态 → 分数乘惩罚系数。安全因子（<code>detectors_market._calc_safety_factor(relief=...)</code>）包含高位乖离、短期超买、脱离筹码三项，<b>有 relief 标记时按标记豁免</b>（不是放宽阈值，只是不打这一项的分）。</p>
+<h3>7.2 五层信号过滤器（当前 shadow）</h3>
+<p><code>core/signal_filter.py</code> 对每条候选逐层体检（阈值全部在 <code>FILTER_THRESHOLDS</code>，可调）：</p>
+<table class="tbl">
+<tr><th>层</th><th>名称</th><th>拦什么（现值）</th><th>缺数据时</th></tr>
+<tr><td>L1</td><td>基础分</td><td>综合分 &lt; 50（技术面平庸）</td><td>跳过该层</td></tr>
+<tr><td>L2</td><td>资金真实性</td><td>主力净流入 &lt; 200 万，或真实换手 &lt; 0.8%（流动性枯竭）/ &gt; 12%（对倒嫌疑）</td><td>跳过</td></tr>
+<tr><td>L3</td><td>异常形态</td><td>上影 &gt; 4.5%、乖离 MA20 &gt; 12%、连阴 ≥ 3 根</td><td>跳过</td></tr>
+<tr><td>L4</td><td>流动性溢价</td><td>流通市值 &lt; 50 亿，或流动性打分 &lt; 40（市值/换手/成交额三段计分）</td><td>跳过</td></tr>
+<tr><td>L5</td><td>基本面</td><td>PE &gt; 80（估值泡沫）</td><td>跳过</td></tr>
+</table>
+<p><b>⚠️ 当前为 shadow：只标注风险标签 + 统计 reject 分布，不拦任何票。</b></p>
+<p>历史回放（122 条真实信号）结论：reject 率 <b>31.1%</b>；通过组平均净收益 <b>−0.91%</b> vs 拒绝组 <b>−3.40%</b>（差 +2.49%）→ 过滤器有区分度。</p>
+<p><b>安全底线（均有测试覆盖）</b>：缺数据 → 跳过该层而非拒绝；抛异常 → pipeline 捕获并放行（fail-open）；<code>enabled: false</code> → 无论 mode 写什么一律禁用。</p>
+<p><b>切 enforce 的条件</b>：shadow 跑满 3–5 个交易日 + reject 率稳定在 10–50% + 抽查被拒票确认「确实不该买」。</p>
+<h3>7.3 推送体系</h3>
+<table class="tbl">
+<tr><th>组件</th><th>说明</th></tr>
+<tr><td><code>get_wechat_gateway()</code></td><td>主网关：选股信号</td></tr>
+<tr><td><code>get_wechat_secondary_gateway()</code></td><td>备用网关：系统告警</td></tr>
+<tr><td>防刷去重</td><td><code>core/push_dedup.py</code>：同票 + 同池 + 同战法 + 时间窗内只推一次；同票同日跨池仅保留最高分池</td></tr>
+<tr><td>每日清缓存</td><td>08:50 早盘编排入口先清一次（新的一天应该有新推送）</td></tr>
+<tr><td>告警静默</td><td><code>daemon_alert_silence</code>（白名单/黑名单/静默关键词），避免同一问题一晚上推 50 次</td></tr>
+<tr><td>脱敏</td><td><code>core/log_config.scrub_secrets</code> 打码 key/token/password；webhook URL 经 <code>_mask_webhook_url()</code></td></tr>
+<tr><td>总闸</td><td><code>master_control.json</code>（企微推送总闸 / 全自动巡航总闸），改配置<b>不需要重启</b></td></tr>
+<tr><td>推送门槛</td><td><code>novice_guard.push_min_score</code>（P1 60 / P2 50 / P3 50 / P4 55 / P5 70）——<b>低分票会入池但不推送</b></td></tr>
+</table>
+<h3>7.4 退出模板与执行卡</h3>
+<p><code>core/exit_strategy.py</code> 四套模板（<b>这是给人工执行用的建议，不是模拟盘规则</b>；模拟盘用 ATR 阶梯 v3，见第九章）：</p>
+<table class="tbl">
+<tr><th>模板</th><th>止损</th><th>移动止盈</th><th>减半止盈</th><th>全出止盈</th><th>最长持有</th></tr>
+<tr><td>tight 🔴 严止损</td><td>破 MA5 且 −1%</td><td>成本 −1%</td><td>8%</td><td>15%</td><td>3 天</td></tr>
+<tr><td>medium 🟡 中止损</td><td>破 MA10 且 −2%</td><td>成本 −2%</td><td>8%</td><td>15%</td><td>3 天</td></tr>
+<tr><td>wide 🟢 宽止损</td><td>破 MA20 −3% 或前低 −3%</td><td>成本 −3%</td><td>10%</td><td>18%</td><td>5 天</td></tr>
+<tr><td>hold 🟣 持有</td><td>浮盈&gt;5% 成本兜底 / 否则 MA20 −3%</td><td>成本</td><td>12%</td><td>20%</td><td>5 天</td></tr>
+</table>
+<p><b>风控执行卡</b>（<code>core/notification/format.py</code>）把「看到就要能下单」所需的一切算好印在卡片上：</p>
+<pre>风控执行卡
+建议仓位 主攻 30-40% · 出场模板 中止损型 · 战术止损 19.60
+· 止盈 半仓 21.60 / 清仓 23.00 · 最长持有 3日
+硬止损 -3.0%（铁律无条件）｜单票≤8% · 总仓≤40%</pre>
+<p><b>两层止损的区别</b>：<b>战术止损</b>按模板分档（−1/−2/−3%），属于分批减仓纪律；<b>硬止损</b>从模拟盘配置读 <code>stop_loss_pct</code>（当前 −3%，<code>_resolve_hard_stop_pct()</code>），无条件执行。两者并行不冲突。</p>
+<p>这些点位同时写入 <code>signal_log</code>（<code>exit_template</code> / <code>stop_loss_price</code> / <code>take_profit_half_price</code> / <code>take_profit_full_price</code> / <code>max_hold_days</code> / <code>suggested_position</code>），<b>事后复盘能对照实际走势看纪律执行得怎么样</b>。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec08" style="--ch:#7c3aed">
+<div class="ch-head" style="border-color:#7c3aed">
+<div class="ch-num" style="background:linear-gradient(135deg,#7c3aed,#b692f5)">八</div>
+<div class="ch-title">三层风控体系</div>
+</div>
+<p>系统的风控分三层，失效方式完全不同，所以必须分开设计：</p>
+<table class="tbl">
+<tr><th>层</th><th>管什么</th><th>失效后果</th><th>实现</th></tr>
+<tr><td><b>单笔层</b></td><td>一笔最多亏多少</td><td>单笔亏超预算</td><td>ATR 止损宽度 + 风险预算股数（第九章）</td></tr>
+<tr><td><b>组合层</b></td><td>一天最多亏多少</td><td>20 只票全在同一板块、一起跌</td><td>四道闸门（8.1）</td></tr>
+<tr><td><b>项目层</b></td><td>整个实验什么时候必须停</td><td>持续放血但没人踩刹车</td><td>学费上限 + 止血阀 + 反证判卷日（8.2）</td></tr>
+</table>
+<h3>8.1 组合级四道闸门（<code>core/paper_trading/risk_gate.py</code>）</h3>
+<table class="tbl">
+<tr><th>闸门</th><th>规则</th><th>现状</th></tr>
+<tr><td>行业集中度 <code>sector_gate</code></td><td>同行业 ≤ <code>max_per_sector</code>（3）只</td><td><b>enforce</b></td></tr>
+<tr><td>组合热度 <code>heat_gate</code></td><td>Σ(每笔在险金额) / 净值 ≤ <code>portfolio_risk_pct</code>（6%）</td><td><b>enforce</b></td></tr>
+<tr><td>熔断 <code>circuit_breaker</code></td><td>单日净值跌 ≥2.5% 或连亏 3 笔 → 冷却 2 个交易日</td><td><b>enforce</b></td></tr>
+<tr><td>环境闸 <code>regime_gate</code></td><td>情绪含「冰点」/ 主状态含「退潮防守」→ 禁新开</td><td><b>shadow</b>（只记录）</td></tr>
+</table>
+<p><b>在险金额</b> = 股数 × (入场价 − 止损价) —— 这是「所有止损同时打掉会亏多少」的真实口径，不是名义仓位。</p>
+<p><b>fail-open / fail-closed 的取舍（写死在注释里）</b>：</p>
+<ul>
+<li>行业/环境闸数据读不到 → <b>放行</b>（fail-open）。理由：闸门是减风险手段，不是交易前提；读不到行业就禁买会让系统停摆，而停摆的代价（错过所有信号）远大于多买一只同行业股票。</li>
+<li>熔断/热度是本地数据（持仓表 + 净值表）→ 读不到按「已超阈值」<b>拦下</b>（fail-closed）。理由：它们直接决定「今天还能不能开仓」，猜错方向会把风险放大。</li>
+</ul>
+<p><b>熔断冷却状态机（防自锁）</b>：<code>cb_consecutive_losses=3</code> 在「触发 → 禁新开 → 无新交易」下是<b>自锁</b>的（连亏笔数永远是 3，每天重算都触发 → 永久停机）。<code>cb_cooldown_days=2</code> 正是解这个锁：触发后落盘 <code>cb_state.json</code> → 冷却 2 个交易日 → 期满自动恢复，且连亏计数只从「触发日之后新平仓的交易」重算。</p>
+<div class="box note">
+<p>状态必须落盘：daemon 重启后冷却窗口不能清零，否则重启即绕过熔断。</p>
+</div>
+<h3>8.2 项目级治理（<code>core/paper_trading/governance.py</code>，2026-12-01 写死）</h3>
+<table class="tbl">
+<tr><th>条件</th><th>阈值</th><th>触发后</th></tr>
+<tr><td><b>学费上限</b>（纸面净值峰值回撤）</td><td><code>tuition_mdd_pct: 12.0</code></td><td><code>project_stop.json</code> 标 <code>tuition_triggered=true</code> + 企微告警一次。<b>归档、不重启</b>（由人执行；系统不会自动清仓、不改任何参数）</td></tr>
+<tr><td><b>反证截止日</b></td><td><code>reversal_review_date: 2027-01-25</code></td><td>置 <code>reversal_review_due=true</code>，按 U18 模板判卷</td></tr>
+<tr><td><b>止血阀</b>（U8）</td><td>滚动 60 回合悲观均值 &lt; −0.3%/回合 <b>且</b> 70 回合同向确认；或滚动 60 回合 PF &lt; 1.0</td><td>暂停新开仓（存量照常按规则卖）；恢复 = 两窗均值转正且 PF &gt; 1 自动解除</td></tr>
+</table>
+<div class="box note">
+<p>止血阀为什么是「60 + 70 确认」而不是「3 个 20 笔块连续为负」：后者在零期望下连续为负的概率约 12.5%（假阳率过高），会把正常波动误判成策略失效。</p>
+</div>
+<h3>8.3 实盘放行门禁（<code>core/go_live_gate.py</code>）</h3>
+<p><b>写成代码而不是写进文档</b>，因为文档里的「不要上实盘」会在情绪好的时候被忘掉。</p>
+<table class="tbl">
+<tr><th>放行条件</th><th>门槛（2026-11-28 上调后）</th></tr>
+<tr><td>样本量</td><td>已平仓 ≥ <b>100</b> 笔</td></tr>
+<tr><td>独立样本</td><td>覆盖 ≥ <b>30</b> 个不同信号日（同一波段里的多笔成交不算独立证据）</td></tr>
+<tr><td>悲观口径期望</td><td><b>&gt; 0</b></td></tr>
+<tr><td>悲观口径盈利因子</td><td>≥ <b>1.2</b></td></tr>
+<tr><td>95% 置信下限</td><td><b>&gt; 0</b>（用<b>真实逐笔</b>方差，不用聚合均值重复）</td></tr>
+<tr><td>集中度（U7）</td><td>单一战法 PnL 贡献 ≤ 60%（&lt;400 回合）/ ≤ 40%（≥400 回合），<b>收缩估计</b>口径</td></tr>
+<tr><td>红牌清理</td><td>不存在「样本 ≥30 且期望 ≤ −1%」的战法仍在被推送</td></tr>
+</table>
+<p><b>当前结论（<code>data/runtime/state/go_live_gate.json</code>，2026-11-30 19:16）</b>：</p>
+<pre>allowed = false
+n_trades = 349        independent_days = 22（&lt; 30）
+avg_pnl_pct = -2.82   （悲观口径）  PF = 0.18   CI_lower_95 = -1.73
+red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n=135)
+                   / P5-08(-1.84%, n=127) / P5-16(-1.68%, n=38)</pre>
+<p><b>含义</b>：每下 1 万块钱平均亏 282 块。<b>这不是「哪个战法更好」的问题，是结构问题。</b></p>
+<p><b>其他纪律</b>：</p>
+<ul>
+<li><code>is_live_allowed()</code>：只有 <code>allowed=True</code> 且结论 ≤ 3 天新鲜才算放行。</li>
+<li><code>assert_live_allowed()</code>：故意做成<b>抛异常</b>而不是返回 False —— 真实下单路径上「忘了判断返回值」是最危险的 bug。</li>
+<li>结论翻转时主动推企微（放行 / 收回）。</li>
+</ul>
+<h3>8.4 红牌闸（<code>core/red_card_gate.py</code>）</h3>
+<p><b>落库纪律的变更（2026-11-30 修订，重要）</b>：</p>
+<table class="tbl">
+<tr><th></th><th>旧行为</th><th>现行为</th></tr>
+<tr><td>红牌信号是否落 <code>signal_log</code></td><td>不落库</td><td><b>照常落库</b>，写 <code>red_card_blocked</code> 列</td></tr>
+<tr><td>拦截位置</td><td>落库环节</td><td><b>进池 / 入队 / 建仓</b> 三个交易层动作</td></tr>
+</table>
+<p><b>为什么改</b>：旧实现「红牌即不落库」形成<b>闭环死结</b>——被红牌的战法从此不产生任何样本，红牌表永远不可能因为新样本转正而解封。而红牌表的统计窗是滚动的，封死样本等于让这张表永久冻结在首次判定上。</p>
+<p><b>候选侧折算规则（与红牌侧不对称，这是关键）</b>：现行扫描发射的编号一律不带字母后缀且已是现行编号 → 候选侧<b>不做</b>裸号映射（否则现行的 P5-08 趋势质量会被折成 P5-13 再次误伤）。只有带字母后缀的编号（现行体系不再产出，只可能是旧队列残留）才走旧→新映射。</p>
+<h3>8.5 情绪硬闸（H1）与卖出冷却</h3>
+<p><b>H1 情绪硬闸</b>（<code>core/sentiment_shadow.entry_gate</code>，通过 <code>h1_sentiment_latest.json</code> 状态文件）：</p>
+<table class="tbl">
+<tr><th>情绪分</th><th>动作</th></tr>
+<tr><td>≤ 35 (<code>all_block</code>)</td><td>所有池禁新开仓</td></tr>
+<tr><td>35 &lt; score ≤ 45 (<code>p5_block</code>)</td><td>仅 P5 禁入队/禁执行</td></tr>
+<tr><td>其他</td><td>放行</td></tr>
+</table>
+<p>新鲜度纪律：状态文件的 <code>business_date</code> 必须是今天（北京时间），否则视为过期 → <b>放行</b>（宁可漏拦一天，不允许因数据陈旧把系统永久锁死）。任何异常 fail-open。</p>
+<p><b>卖出冷却</b>（<code>rebuy_cooldown_days: 1</code>）：同一只票卖出当日禁止重买，次一交易日恢复。背景：30 秒持仓监控 + 2.5 分钟扫描下，「卖出 → 同一信号回买 → 再止损」是手续费绞肉机。只拦新买入，信号照常落库（命中写 <code>SKIP</code> 流水 <code>REBUY_COOLDOWN:last_sell=…</code>），P5 待执行队列自动转 <code>DROPPED</code>。</p>
+<h3>8.6 大盘熔断（防空洞）</h3>
+<p><code>core/sop_v11.py</code>（以下键位于 <code>config.yaml → sop_v11.circuit_breaker</code> 段，当前值如下）：</p>
+<table class="tbl">
+<tr><th>配置</th><th>含义</th></tr>
+<tr><td><code>circuit_breaker.enabled</code></td><td>是否启用</td></tr>
+<tr><td><code>active_after_hhmm</code></td><td>从几点开始生效（当前 <code>'14:30'</code>）</td></tr>
+<tr><td><code>index_thresholds_pct</code></td><td>各指数跌幅阈值（当前 000300.SH: −2.0 / 399006.SZ: −2.5）</td></tr>
+<tr><td><code>enforce_block_p4</code></td><td>是否强制拦截 P4 扫描（当前 false = 仅提示）</td></tr>
+</table>
+<h3>8.7 纪律红线（写死在 UI 与代码里的东西）</h3>
+<p>界面侧边栏「机构实盘铁纪律」五条（<b>硬编码提示，程序不强制</b>，第 3 条有对应的 <code>sop_v11</code> 熔断会真的拦）：</p>
+<pre>1. 仓位底线：单票 ≤ 8%，总仓 ≤ 40%
+2. 止损铁律：浮亏 5% 无条件斩仓
+3. 情绪过滤：大盘处于【冰点/退潮】时，P3 全忽略
+4. 确认机制：看到 P3 底牌，必须等量比 &gt; 2.0 且站上 MA5
+5. 敬畏市场：谋定后动，严禁盘中冲动追高</pre>
+<p>其余硬约束：T+1 强制、100 股整手、0.01 元取整（<code>Decimal ROUND_HALF_UP</code>）、跌停封板卖不出（<code>SKIP_LIMIT_DOWN</code>）、涨停封板买不进（<code>SKIP_LIMIT_UP</code>）、停牌（价有效但量为 0）跳过、新股上市初期无涨跌幅。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec09" style="--ch:#db2777">
+<div class="ch-head" style="border-color:#db2777">
+<div class="ch-num" style="background:linear-gradient(135deg,#db2777,#eb88b4)">九</div>
+<div class="ch-title">模拟盘与出场阶梯 v3</div>
+</div>
+<h3>9.1 模拟盘存在的唯一理由</h3>
+<p>系统最贵的不是代码，是<b>「不知道」</b>：各池每天选出来的票，到底哪条战法真的有用？</p>
+<p>模拟盘用真金白银的口径回答它——它不判断涨跌，只做一件事：<b>把正式信号当成买入指令，按一套写死的规则机械执行，然后把结果如实摊开</b>。</p>
+<h3>9.2 买入/卖出的价格口径（这里每一行都曾经是 bug）</h3>
+<table class="tbl">
+<tr><th>环节</th><th>口径</th><th>为什么</th></tr>
+<tr><td>买入价</td><td>信号行「现价」<b>+ 滑点 0.1%</b></td><td>信号时刻真实价，不是收盘价</td></tr>
+<tr><td>P5 次日队列</td><td>P5 收盘后才出信号 → 只入队；次日 P2 竞价行到达时按竞拍价（≈次日开盘）成交</td><td>避免「盘后用收盘价成交」的前视偏差</td></tr>
+<tr><td>卖出价</td><td>触发阈值那一刻的<b>实时价 − 滑点 0.1%</b></td><td>不是收盘价</td></tr>
+<tr><td>成交价夹逼</td><td>夹在当日 <code>[low, high]</code>；一字涨停买不进 / 一字跌停卖不出</td><td>不可成交不能被当成能成交</td></tr>
+<tr><td>价格取整</td><td><code>Decimal ROUND_HALF_UP</code> 到 <b>0.01 元</b></td><td>浮点会把 9.045 算成 9.0449</td></tr>
+<tr><td>P3 延迟模式（U14）</td><td>09:30–09:45 <b>只登记缓单</b>，09:46 以 09:45 锚价刷新重放；09:30 反事实价留痕</td><td>开盘 15 分钟的价格噪声不该变成仓位</td></tr>
+</table>
+<h3>9.3 出场阶梯 v3：从「固定 −3%/+6%」到「ATR 风险预算」</h3>
+<h4>旧规则的七个结构性缺陷（每一条都对应一次真实的亏损机制）</h4>
+<table class="tbl">
+<tr><th>#</th><th>缺陷</th><th>亏损机制</th></tr>
+<tr><td>1</td><td>止损宽度固定 −3%</td><td>低波动票（ATR≈1%）的 −3% 是 3 倍 ATR → 噪声必然打掉；高波动票（ATR≈4%）的 −3% 不到 1 个 ATR → 开盘就破位。<b>同一套规则在不同波动下等于不同的风控。</b></td></tr>
+<tr><td>2</td><td>仓位固定 5 万</td><td>宽度不可变 + 金额固定 ⇒ 每笔真实风险差异可达 3 倍以上。「A 战法比 B 战法赚得多」可能只是 A 恰好选到了高波动票。</td></tr>
+<tr><td>3</td><td>止盈固定 +6%</td><td>payoff 被锁死：3R 的大波段与 1R 的小波段同价卖出。期望值被系统性削掉右尾。</td></tr>
+<tr><td>4</td><td>无保本机制</td><td>浮盈 +5% 回落到 −3% 止损是常态路径，每次都把已到手的利润全数归还。</td></tr>
+<tr><td>5</td><td>无时间维度</td><td>不涨不跌的票无限占用资金。资金效率是期望值的一部分。</td></tr>
+<tr><td>6</td><td>无行业上限</td><td>60 只集中在 3 个板块 = 3 个仓位，不是 60 个。<b>那是伪分散。</b></td></tr>
+<tr><td>7</td><td>无组合熔断</td><td>单日 −5% 之后继续按原速率开仓，把一次坏日子滚成一段坏月份。</td></tr>
+</table>
+<h4>新参数（<code>config.yaml → paper_trading</code>，已生效）</h4>
+<table class="tbl">
+<tr><th>项</th><th>定值</th><th>依据</th></tr>
+<tr><td><code>exit_mode</code></td><td><b><code>atr</code></b></td><td>legacy 保留为 control 组，可一行回退</td></tr>
+<tr><td>止损宽度</td><td><code>max(1.2 × ATR14, 结构位距离)</code>，<b>上限 4.5%</b></td><td>Turtle System 1 用 2N；A 股 T+1 + 30 秒采样取紧一档 1.2N；上限防「一个跌停的位置」</td></tr>
+<tr><td>ATR 口径</td><td>Wilder ATR14，<b>只用买入日之前</b>的 bar</td><td>防前视（单测锁定）</td></tr>
+<tr><td>结构位距离</td><td>支撑 = <code>max(前 20 根最低 low, 前 20 根收盘 MA)</code>；支撑高于入场价 → 记 0</td><td>宽度交给 ATR；封顶时 <code>stop_capped=1</code> 落库（封顶止损 ≠ 结构止损）</td></tr>
+<tr><td>宽度下限</td><td><code>min_stop_width_pct = 1.0%</code>，低于此<b>拒绝开仓</b></td><td>宽度 &lt;1% 一跳就破，等于没有止损</td></tr>
+<tr><td>第一腿</td><td><b>+0.8R 卖 1/3</b> → 止损立即移到<b>含费成本</b>（<code>breakeven_fee_pct = 0.5%</code>）</td><td>第一产出是<b>胜率</b>（边界单转小赢单），第二产出才是 payoff</td></tr>
+<tr><td>第二腿</td><td><b>+1.5R 再卖 1/3</b></td><td>与第一腿同比例；50/50 不在预注册假设内</td></tr>
+<tr><td>余仓</td><td><code>max(买入后最高价 − 1.5×ATR, 含费成本)</code> 移动止盈</td><td>Chandelier Exit 口径；floor 用成本价，<b>禁止已保本仓位重新变亏损</b></td></tr>
+<tr><td>时间止损</td><td>T+3 未达 +0.5R <b>且</b> 未创买入后新高 → 换仓</td><td>两个条件同时成立才走（只满足一个说明还在蓄势）</td></tr>
+<tr><td>分批取整</td><td>&lt; 300 股不分批；1/3 向下取整到 100 股；剩余 ≥ 1 手</td><td>—</td></tr>
+<tr><td>破均线</td><td><b>只在已保本后生效</b>（<code>ma_after_breakeven_only: true</code>）</td><td>防开盘噪声双杀</td></tr>
+<tr><td>仓位口径</td><td><code>sizing_mode: fixed_amount</code> + <b>净值 clamp</b>（U2）：<code>clamp(1.67% × 当日在册净值, 4 万, 6 万)</code></td><td>300 万 → 50,100（与原 5 万衔接）；240 万 → 40,080（现金底线不被固定额压穿）。顺周期降杠杆是主动选择</td></tr>
+<tr><td>ATR 不可得</td><td><code>atr_unavailable_action: skip</code>（不买）</td><td>没有可靠宽度就不下注；切成 <code>legacy_fixed</code> 会单独标 <code>exit_mode=atr_fallback</code>，归因分组</td></tr>
+</table>
+<h4>三个必须理解的实现细节</h4>
+<p><b>① 止损位是「所有生效止损线的最大值」</b></p>
+<p><code>decide_exit</code> 把硬止损 / 保本线 / 移动止盈<b>合并成一条</b>再判定，而不是各自独立判定。原因：三条线独立判定时，最先命中的往往是<b>更松的那一条</b>，于是按更差的价成交、还记错了出场原因。数学上止损位永远是 <code>max(硬止损, 含费成本, 最高价−1.5ATR)</code> —— <b>只紧不松</b>。</p>
+<div class="box note">
+<p>这条 bug 在 L6 用例上被抓到过：两腿都卖完后，保本线 10.05 与移动线 10.12 同时触发，独立判定记成了「STOP @10.05」，正确是「TRAIL @10.12」。</p>
+</div>
+<p><b>② 分批必须按股数比例释放成本</b></p>
+<p><code>cost_released = 剩余 net_cost × (卖出股数 / 卖出前股数)</code>。若保留原始 <code>net_cost</code> 不动，最后一腿会把已经卖掉的成本再减一次，<b>凭空多出利润</b>。恒等式（L10 锁定）：<code>Σ(各腿 pnl) == 整笔交易净盈亏</code>。</p>
+<p><b>③ 新老口径不能混账</b></p>
+<ul>
+<li>卖出分支用<b>持仓行自己的 <code>exit_mode</code></b>，不是当前配置。config 从 legacy 切 atr 时，存量仓位是在旧规则下建的——半路换规则等于用「没被优化过的宽度」去管它，配对差分直接作废。</li>
+<li>归因按 <code>rule_version</code> 分桶，<b>不跨版本合并</b>。</li>
+<li><code>atr_fallback</code> 是第三种口径，必须单独分组（它的宽度与波动无关）。</li>
+</ul>
+<h4>版本戳与配对差分</h4>
+<table class="tbl">
+<tr><th><code>rule_version</code></th><th>含义</th></tr>
+<tr><td><code>v2026-11-19A</code></td><td>11-19 审计补丁（双锚点修复、当日涨跌线切 shadow）</td></tr>
+<tr><td><code>v2026-11-30A</code></td><td><code>exit_mode</code> legacy→atr、红牌 + H1 情绪硬闸、卖出冷却</td></tr>
+<tr><td><b><code>v2026-12-01A</code></b></td><td><b>Cohort C</b>：U2 预算 clamp / U5 分数带 / U8 止血阀 / P0-1 票源统一 enforce</td></tr>
+</table>
+<div class="box note">
+<p>11-30 早上已建仓的 17 只 legacy 仓盖的是 <code>v2026-11-19A</code> 戳；卖出流水<b>继承仓位进场版本戳</b>，永远留在旧版本桶（对照组）。</p>
+</div>
+<h3>9.4 数据表（六张，不是四张）</h3>
+<table class="tbl">
+<tr><th>表</th><th>用途</th><th>关键设计</th></tr>
+<tr><td><code>paper_account</code></td><td>单例账户</td><td>资金、状态、实验进度 <code>trading_day_index</code></td></tr>
+<tr><td><code>paper_position</code></td><td>当前持仓（只存未平仓）</td><td><code>PRIMARY KEY (account_id, code)</code>；含分批状态 <code>leg1_done/leg2_done/breakeven_price</code>、<code>position_key</code>、<code>sector</code>、<code>regime_*</code>、<code>risk_amount</code></td></tr>
+<tr><td><code>paper_order</code></td><td><b>不可变</b>流水账（只 append）</td><td><code>client_order_id</code> 唯一索引 → 幂等；<code>exit_leg</code> / <code>r_multiple</code> / <code>mfe_capture_ratio</code> / <code>both_touched</code></td></tr>
+<tr><td><code>paper_equity_daily</code></td><td>每日一行净值</td><td><code>cash_pct</code> / <code>risk_heat_pct</code> / <code>cohort_start</code></td></tr>
+<tr><td><code>paper_pending_signal</code></td><td>P5 次日待执行队列</td><td><code>PENDING → EXECUTED / DROPPED / EXPIRED</code>；同一 (信号日, 代码) 幂等；超 5 个自然日过期</td></tr>
+<tr><td><code>paper_capital_event</code></td><td><b>资金事件账（TWR 唯一 flow 来源）</b></td><td>只有 INJECT / WITHDRAW 是 flow；买卖不是 flow</td></tr>
+</table>
+<p><b>关于 TWR（2026-11-19 审计补丁）</b>：11-18 追加 200 万时，库里记了 <b>+207.9% 的「收益」</b>。修复后：</p>
+<pre>日收益 r_t = (NAV_t − flow_t) / NAV_{t−1} − 1
+累计 cum_t = Π(1+r) − 1，链起点 = 净值序列首行（cum=0）
+断档日（守护停机，路径缺失）：r_t = 0 且 stale=1，不进指数、不插值</pre>
+<p>重放结果：11-18 伪收益 +207.9% → <b>−0.0000%</b>；11-19 累计 <b>−3.77%</b>。</p>
+<h3>9.5 费用口径（A 股实际）</h3>
+<table class="tbl">
+<tr><th>费用项</th><th>费率</th><th>方向</th></tr>
+<tr><td>券商佣金</td><td>0.03%，最低 5 元/笔</td><td>买卖双边</td></tr>
+<tr><td>印花税</td><td>0.05%</td><td><b>仅卖出单边</b></td></tr>
+<tr><td>过户费</td><td>0.001%</td><td>买卖双边</td></tr>
+<tr><td>证管费/经手费</td><td>—</td><td>已含在佣金内，不重复计</td></tr>
+</table>
+<p>资金对账恒等式：</p>
+<pre>买入现金流出 = 成交额 + 佣金 + 过户费
+卖出现金流入 = 成交额 − 佣金 − 印花税 − 过户费
+净盈亏 = 卖出现金流入 − 买入现金流出</pre>
+<h3>9.6 守护进程挂钩点（全部异常隔离）</h3>
+<table class="tbl">
+<tr><th>时间 / 时机</th><th>任务</th></tr>
+<tr><td>08:40</td><td><code>paper_init_job()</code>：建表 + 初始化账户 + 早晨净值缺口回填</td></tr>
+<tr><td>P2 竞价出正式行后</td><td><code>paper_on_signals_safe("p2", rows)</code>：按竞价价买入；<b>并结算昨日 P5 待执行队列</b></td></tr>
+<tr><td>09:26（独立挂钩）</td><td><code>paper_settle_pending_safe()</code>：P2 零信号日也结算（2026-11-18 修复）</td></tr>
+<tr><td>P3 / P4 出正式行后</td><td>按信号价买入（P3 走 delay-not-drop）</td></tr>
+<tr><td>P5 出正式行后</td><td><b>仅入待执行队列</b>（不当日成交）</td></tr>
+<tr><td>交易时段每 <code>monitor_interval_sec</code>（30s）</td><td><code>paper_tick_job()</code>：四条阈值 + 破均线 + 熔断全清</td></tr>
+<tr><td>15:05</td><td><code>paper_settle_job()</code>：先补停机缺口，再写当日净值，最后跑治理检查</td></tr>
+</table>
+<div class="box note">
+<b class="t">模拟盘是旁路能力</b>
+<p>任何异常都被 <code>try/except</code> 吞掉并写日志，<b>绝不影响</b> P2–P5 扫描与企微推送主链路。</p>
+<p><b>监控在独立线程</b>：旧实现把出场监控绑在主循环线程上，盘中实测出现过 <b>125.5 秒的 LOOP_GAP</b>——意味着止损在那 2 分钟里根本没被检查，−3% 的仓位实际以 −3.9% 成交。现由 <code>_start_paper_monitor_thread()</code> 独立驱动。</p>
+</div>
+<h3>9.7 诚实体检报告（<code>core/paper_trading/honest_report.py</code>）</h3>
+<p><b>为什么需要它</b>：原先的「战法胜率榜」口径是「买入后死拿到 T+10 收盘」，和模拟盘真正执行的规则（分段止盈止损）<b>不是同一套</b>。用一套规则的数据评价另一套规则，结论会系统性失真。</p>
+<p>现在的报告用<b>真实执行规则</b>重算（<code>core/stop_rule_backtest</code>），给出决策所需最小信息集：</p>
+<table class="tbl">
+<tr><th>指标</th><th>判读</th></tr>
+<tr><td>期望值（平均每笔净收益）</td><td><b>最该看的一个数</b>，&gt;0 才可能长期赚钱</td></tr>
+<tr><td>盈利因子 PF</td><td>&gt;1.5 健康，&gt;2 优秀，&lt;1 必亏</td></tr>
+<tr><td>止盈率 / 止损率</td><td>看打法是否符合预期</td></tr>
+<tr><td>样本量</td><td>&lt; 20 标「样本不足」，≥ 60 才「样本充足」</td></tr>
+</table>
+<p><b>悲观口径（U4/U9 校准，重要）</b>：</p>
+<pre>额外往返 = 费用缓冲 0.05% + 跳空拖累 gap_p50 × trigger_rate
+        = 0.05% + 0.78% × 0.57 ≈ 0.49%
+压力口径（只警示，不参与放行判定）= 0.05% + 0.57 × 3.75% ≈ 2.19%</pre>
+<p>数据来源：35 个 legacy −3% 止损回合实测（<code>docs/EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md</code>）。</p>
+<p><b>U9 的三分法结论（这份数字直接改写了「要不要提速轮询」的决策）</b>：</p>
+<table class="tbl">
+<tr><th>类</th><th>定义</th><th>n</th><th>p50</th><th>p90</th></tr>
+<tr><td>GAP</td><td>出场日开盘已低于止损线（隔夜/竞价跳空主导）</td><td>9</td><td><b>+0.78%</b></td><td><b>+3.75%</b></td></tr>
+<tr><td>LAG</td><td>开盘高于止损线、盘中触线卖出（轮询滞后主导）</td><td>13</td><td>+0.10%</td><td>+0.24%</td></tr>
+<tr><td>ALL_EXIT</td><td>全平仓参照</td><td>32</td><td>+0.10%</td><td>+1.45%</td></tr>
+</table>
+<div class="box note">
+<b class="t">判决：10 秒提速不是本期杠杆（LAG p90 仅 +0.24%，30 秒轮询的拖累已接近噪声）。跳空才是主导项。</b>
+<p>对策是把 gap 建模进悲观口径，而不是提轮询频率。</p>
+</div>
+<p><b>悲观口径的一个已修 bug</b>：悲观回测曾漏传 <code>exit_mode</code> —— 引擎跑 ATR 阶梯、悲观回测却按 legacy 固定止损算，放行门禁拿的是「另一套规则的钱」。现两口径共用 <code>exit_cfg_kwargs_from_paper()</code>，唯一变量只剩滑点。</p>
+<h3>9.8 归因（<code>attribution.py</code> / <code>postmarket_attribution.py</code>）</h3>
+<table class="tbl">
+<tr><th>口径</th><th>说明</th></tr>
+<tr><td><b>Trade 级聚合</b></td><td>分批腿并回「一笔交易」（<code>position_key</code> = 代码 + 买入日）。按 SELL 行统计会把样本放大 3 倍、把「+0.8R 卖 1/3」当成一笔完整交易 → 胜率与期望全错</td></tr>
+<tr><td>净收益率</td><td>一律含佣金 + 印花税 + 过户费</td></tr>
+<tr><td>Wilson 区间</td><td>用于「能否裁战法」判据；<code>TIER_STRONG = 60</code> 才允许下裁断</td></tr>
+<tr><td>R 倍数</td><td>跨波动可比的唯一口径（% 口径会被高波动票主导）</td></tr>
+<tr><td>MFE 捕获率</td><td>已实现收益 / 最大浮盈 —— <b>卖点质量</b>，&lt;0.3 说明「冲高不卖、回落才卖」</td></tr>
+<tr><td>出场腿构成</td><td>按 <code>exit_leg</code>（STOP / LEG1 / LEG2 / TRAIL / BREAKEVEN / TIME / MA20 / MA10 …）分桶</td></tr>
+<tr><td>战法 × 环境二维</td><td>建仓时的 <code>sector</code> / <code>regime_primary</code> / <code>regime_sentiment</code> 作为分组键</td></tr>
+<tr><td>版本隔离</td><td>按 <code>rule_version</code> 分桶，<code>pre-versioning</code>（NULL）单列，<b>永不与任何版本合并</b></td></tr>
+</table>
+<p><b>判读顺序（写在设计文档里）</b>：先看 MFE 捕获率（卖点质量）→ 再看 R 倍数分布（是否右偏）→ 最后才看胜率。<b>只看胜率会系统性地选出「小赚大亏」的战法。</b></p>
+<p><b>样本门槛（2026-11-28 全链路上调）</b>：</p>
+<table class="tbl">
+<tr><th>位置</th><th>常量</th><th>值</th></tr>
+<tr><td><code>honest_report</code></td><td><code>MIN_SAMPLE</code> / <code>STRONG_SAMPLE</code></td><td>20 / 60</td></tr>
+<tr><td><code>stop_rule_backtest</code></td><td>同上</td><td>20 / 60</td></tr>
+<tr><td><code>attribution</code></td><td><code>MIN_SAMPLE</code> / <code>STRONG_SAMPLE</code> / <code>TIER_STRONG</code></td><td>20 / 40 / 60</td></tr>
+<tr><td><code>postmarket_attribution</code></td><td><code>MIN_SAMPLE</code> / <code>STRONG_SAMPLE</code> / <code>RED_CARD_MIN_SIGNALS</code></td><td>20 / 40 / 50</td></tr>
+<tr><td><code>reporting</code></td><td><code>MIN_SAMPLE</code> / <code>STRONG_SAMPLE</code></td><td>20 / 60</td></tr>
+<tr><td><code>strategy_effectiveness_dashboard</code></td><td><code>_SAMPLE_TIERS</code></td><td>60 / 20</td></tr>
+<tr><td><code>strategy_health_flags</code></td><td><code>MIN_SAMPLE_N</code></td><td>60</td></tr>
+<tr><td><code>go_live_gate</code></td><td><code>MIN_TRADES</code> / <code>MIN_INDEPENDENT_DAYS</code> / <code>RED_CARD_MIN_TRADES</code></td><td>100 / 30 / 30</td></tr>
+<tr><td><code>strategy_weight_optimizer</code></td><td>升/降/弃用 + 自动应用</td><td>20 / 40 / 60 / 400</td></tr>
+</table>
+<div class="box note">
+<p>10 笔时胜率标准误约 ±16pct，60 笔降到 ±6pct —— 这才是「能下结论」的量级。上调的<b>预期副作用</b>是：短期更多战法落进「样本不足」，最优战法评选可能连续若干天为空。<b>那正是想要的效果：宁可在报告里写「不知道」。</b></p>
+</div>
+<h3>9.9 战法有效性的三条链路（别混淆）</h3>
+<table class="tbl">
+<tr><th>#</th><th>链路</th><th>数据源</th><th>看什么</th><th>在哪看</th></tr>
+<tr><td>1</td><td>信号回看（T+N）</td><td><code>signal_log</code> + 日线</td><td>信号发出后 T+1/2/5/10 真实涨跌</td><td>UI 底部「📊 战法胜率与权重反馈」</td></tr>
+<tr><td>2</td><td>诚实体检报告</td><td><code>stop_rule_backtest</code>（按执行规则重算）</td><td>期望/PF/止盈率/止损率（乐观 + 悲观 + 压力三口径）</td><td>每日企微推送</td></tr>
+<tr><td>3</td><td>模拟盘实盘化</td><td><code>paper_order</code></td><td>真金白银口径的净胜率 / 止损率 / 止盈率 / 平均持仓天数</td><td><code>ui/pages/1_模拟盘.py</code></td></tr>
+</table>
+<p><b>三条链路的样本会重叠，胜率不可直接相加或做差。</b> 实践建议：<b>先看链路 2</b>（口径最诚实，悲观口径直接决定能否上真钱）→ 再看链路 3（离真金白银最近，整手/T+1/涨跌停/费用全算了）→ 链路 1 适合做大样本、跨池、跨时段的横向对比。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec10" style="--ch:#0369a1">
+<div class="ch-head" style="border-color:#0369a1">
+<div class="ch-num" style="background:linear-gradient(135deg,#0369a1,#74accb)">十</div>
+<div class="ch-title">实验与判卷体系（U1~U19）</div>
+</div>
+<p>这是 V33 之后系统最重要的变化：<b>把「调参数」变成「做实验」</b>。</p>
+<h3>10.1 核心思想</h3>
+<table class="tbl">
+<tr><th>旧做法（会骗自己）</th><th>新做法</th></tr>
+<tr><td>看最近赚了/亏了，改阈值</td><td>预注册假设 → 跑对照实验 → 冻结结论页 → 按结论改</td></tr>
+<tr><td>「感觉 45 分以下是垃圾」</td><td>把 45 分画成分层表，看 fwd5 净超额</td></tr>
+<tr><td>「止损太慢，提速到 10 秒」</td><td>归因止损损失来源（GAP vs LAG），LAG 只有 +0.24% → 不提速</td></tr>
+<tr><td>「样本 167 笔，够了吧」</td><td>数独立信号日：167 笔落在 15 天里 = 1 个样本</td></tr>
+</table>
+<h3>10.2 U 系列实验清单</h3>
+<table class="tbl">
+<tr><th>编号</th><th>主题</th><th>结论</th><th>文档</th></tr>
+<tr><td><b>U1</b></td><td>双刻度实验（分数闸）</td><td><b>否决 45 绝对地板</b>：三把尺子不同源、45 线两侧同为负、final_score 呈倒 U。改分池批内分位 20–90</td><td><code>EXP_U1_FINAL_SCORE_GATE_20261201.md</code></td></tr>
+<tr><td><b>U2</b></td><td>单票预算 clamp</td><td><code>clamp(1.67% × 净值, 4万, 6万)</code>，消除固定 5 万在回撤中压穿现金底线</td><td>commit <code>0b46f2d</code></td></tr>
+<tr><td><b>U3</b></td><td>熔断三级</td><td>−2.0% 黄灯展示 / −2.5% 停新开 / −3.5% 盘中 NAV 代理全清（14:55 分界）</td><td>同上</td></tr>
+<tr><td><b>U4</b></td><td>悲观口径校准</td><td>按 U9 实测重标定（gap 0.78% × 触发率 0.57 + 费用缓冲）</td><td><code>honest_report.py</code></td></tr>
+<tr><td><b>U5</b></td><td>临时分数带</td><td>分池 × 批内分位 20–90 通过；<code>expires_on = P0-2 新刻度落地</code></td><td>同上</td></tr>
+<tr><td><b>U7</b></td><td>集中度闸</td><td>收缩估计（笔均向组合均值收缩，权重 n/(n+20)）；200 回合 60% / 400 回合 40%</td><td><code>go_live_gate.py</code></td></tr>
+<tr><td><b>U8</b></td><td>止血阀</td><td>滚动 60 回合 + 70 确认（替代「3×20 笔块」的 12.5% 假阳方案）</td><td><code>governance.py</code></td></tr>
+<tr><td><b>U9</b></td><td>止损跳空归因</td><td><b>轮询滞后不是流血来源</b>（LAG p90 +0.24%）；<b>跳空是主导项</b>（GAP p50 +0.78% / p90 +3.75%）；10s 提速推迟</td><td><code>EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md</code></td></tr>
+<tr><td><b>U10</b></td><td>外部看门狗 + 失明区间</td><td>纯 PowerShell 原语（进程表 + 文件 mtime + HTTP），应用挂了照样工作；异常期开区间落 <code>blind_intervals.json</code>，该区间 cohort 标 contaminated</td><td><code>tools/heartbeat_watchdog.ps1</code></td></tr>
+<tr><td><b>U11</b></td><td>配置治理</td><td>config hash 快照 + last-known-good + 一行回滚；停机条件写死</td><td><code>tools/config_snapshot.py</code></td></tr>
+<tr><td><b>U13</b></td><td>仓位结构 nominal</td><td>组合 85% / 单票 2% 反推有效目标 40±10 只；60 只仅为保护上限；热度闸退化为统计指标</td><td><code>config.yaml</code> 注释</td></tr>
+<tr><td><b>U14</b></td><td>P3 delay-not-drop</td><td>09:30–09:45 只登记缓单，09:46 锚价重放；09:30 反事实价留痕</td><td><code>auto_sniper_daemon.py</code></td></tr>
+<tr><td><b>U15</b></td><td>基线对照</td><td>低波+低换手+资金净流入+不破 MA20 的简单基线 vs 现有战法，8 个月逐月 net</td><td>待判（U18 输入）</td></tr>
+<tr><td><b>U18</b></td><td>第 8 周判卷模板</td><td><b>预注册判据，当天只许填数不许改题</b></td><td><code>VERDICT_TEMPLATE_U18_20261201.md</code></td></tr>
+<tr><td><b>U19</b></td><td>双周体检节律</td><td>每 2 周 10 分钟填一页；<b>只填数，不改任何参数</b></td><td><code>BIWEEKLY_CHECK_U19_20261201.md</code></td></tr>
+</table>
+<h3>10.3 U18 预注册判据（2026-12-01 冻结，不得修改）</h3>
+<p><b>判卷日：2027-01-25（第 8 周周五）收盘后。</b></p>
+<p><b>放行五条（全部满足才 allowed）</b>：</p>
+<ol>
+<li>悲观点估计 <b>≥ +0.15%/回合</b>（<code>go_live_gate.json metrics.avg_pnl_pct</code>，pessimistic 口径）</li>
+<li>PF <b>≥ 1.3</b></li>
+<li>模拟盘 MDD <b>≤ 8%</b></li>
+<li>单一战法贡献 ≤ 60%（&lt;400 回合）/ ≤ 40%（≥400 回合），收缩估计</li>
+<li>成交偏差 p50 <b>≤ 0.2%</b></li>
+</ol>
+<p><b>门槛</b>：≥ 200 平仓回合 + ≥ 60 独立日（不足 = <b>不许下结论</b>，而非通过）。</p>
+<p><b>基线闸（U15）</b>：基线 net 超额 ≥ 6/8 个月为正 → 换血/裁断照走；&lt; 6/8 → <b>正式反证</b>。</p>
+<p><b>四个决策分支（只选一个）</b>：</p>
+<ul>
+<li><b>A 继续微调</b>：五条全过 + 基线闸 ≥6/8 → 进真钱评审（费后小规模试水 3 个月）</li>
+<li><b>B 换血</b>：五条有缺项但基线闸 ≥6/8 → 裁断旧战法、基线为主策略</li>
+<li><b>C 正式反证</b>：基线闸 &lt;6/8 或悲观期望 &lt;0 且止血阀已触发 ≥1 次 → 停止调战法，归档假设；外壳转 fallback 组合（20–30 只低换手 + 宽基/红利）</li>
+<li><b>D 提前停机</b>：学费上限触发（回撤 ≥12%）或单周二级熔断 ≥2 次 → 归档，不重启</li>
+</ul>
+<div class="box note">
+<b class="t">这张纸存在的意义</b>
+<p>第 8 周那天，按它自己写的判据判自己。<b>最贵的错误是拿一个错误的分数做正确的决定。</b></p>
+</div>
+<h3>10.4 当前实验状态（2026-12-01）</h3>
+<table class="tbl">
+<tr><th>项</th><th>值</th></tr>
+<tr><td>累计平仓回合</td><td>349（<code>go_live_gate.json</code>，11-30 口径）</td></tr>
+<tr><td>独立信号日</td><td>22（&lt; 30，<b>不许下结论</b>）</td></tr>
+<tr><td>悲观期望</td><td>−2.82%/回合</td></tr>
+<tr><td>PF</td><td>0.18</td></tr>
+<tr><td>纸面峰值回撤</td><td>0.01%（<code>project_stop.json</code>，2026-12-01 15:24）</td></tr>
+<tr><td>学费上限</td><td>12%（未触发）</td></tr>
+<tr><td>反证判卷日</td><td>2027-01-25（未到期）</td></tr>
+<tr><td>止血阀</td><td>未触发</td></tr>
+<tr><td>红牌战法</td><td>5 张（P5-07/19/09/08/16）</td></tr>
+<tr><td>运行 config hash</td><td><code>1ef38748</code>（LKG = <code>11bdb67d</code>）</td></tr>
+</table>
+<hr class="sep">
+</section>
+<section class="ch" id="sec11" style="--ch:#78350f">
+<div class="ch-head" style="border-color:#78350f">
+<div class="ch-num" style="background:linear-gradient(135deg,#78350f,#b48f7b)">十一</div>
+<div class="ch-title">运维、健康门禁与自愈</div>
+</div>
+<h3>11.1 每日调度表（daemon 注册表，北京时间）</h3>
+<table class="tbl">
+<tr><th>时点</th><th>任务</th><th>补跑窗口</th></tr>
+<tr><td>07:00</td><td>每日系统体检摘要推送</td><td>—</td></tr>
+<tr><td>08:00</td><td>每日 DB 体检落盘</td><td>—</td></tr>
+<tr><td>08:40 / 08:41</td><td>模拟盘初始化 / 监控线程看护</td><td>—</td></tr>
+<tr><td>08:50</td><td>早盘编排入口（清防刷缓存 → 补位链）</td><td>—</td></tr>
+<tr><td>09:05</td><td>战法榜早盘推送</td><td>60 min</td></tr>
+<tr><td>09:18</td><td>早盘合并简报</td><td>—</td></tr>
+<tr><td>09:20</td><td>每周心跳（ISO 周去重）</td><td>—</td></tr>
+<tr><td>09:26</td><td><b>P2 竞价扫描</b></td><td>—</td></tr>
+<tr><td>09:35</td><td>P5 早盘验证快照</td><td>—</td></tr>
+<tr><td>09:35 / 10:30 / 11:25 / 13:25 / 14:25 / <b>14:39</b></td><td>分时六槽快照（1440 故意提前错峰）</td><td>—</td></tr>
+<tr><td>每 150 秒</td><td>P3 盘中扫描（09:30–11:30、13:00–14:30）</td><td>—</td></tr>
+<tr><td>14:31 / 36 / 41 / 46 / 51</td><td><b>P4 盘尾五拍</b></td><td><code>wait_for_lock_sec=900</code></td></tr>
+<tr><td>15:05</td><td>模拟盘收盘结算</td><td>90 min</td></tr>
+<tr><td>18:30</td><td><b>信号 T+N 回填</b>（三步链）</td><td>120 min</td></tr>
+<tr><td>18:45</td><td>战法效果榜推送</td><td>120 min</td></tr>
+<tr><td>19:45</td><td>晚间日线增量同步（含补洞 + 指数同步 + 估值同步）</td><td>60 min</td></tr>
+<tr><td>19:46</td><td>晚间 HiThink 特色数据同步</td><td>60 min</td></tr>
+<tr><td>19:55</td><td><b>P1 全量重建</b> + 高分池推送（≥60 入榜 / ≥85 主榜，<code>notifiers.py</code> 为准）</td><td>240 min</td></tr>
+<tr><td>20:05</td><td><b>P5 盘后扫描</b></td><td>230 min</td></tr>
+<tr><td>20:30</td><td>晚间安全压缩</td><td>180 min</td></tr>
+<tr><td>每 30 分钟</td><td>WAL checkpoint</td><td>—</td></tr>
+<tr><td>每 5 分钟</td><td>daemon 心跳写入</td><td>—</td></tr>
+<tr><td>每 60 分钟</td><td>健康检查（仅异常时告警）</td><td>—</td></tr>
+<tr><td>03:00</td><td>全量 VACUUM（维护调度器独立执行）</td><td>—</td></tr>
+</table>
+<p><b>18:30 三步链</b>（V29.1 接通，第 3 步强制 <code>auto_apply=False</code>）：</p>
+<pre>① backfill_pnl()                            → signal_pnl（T+1/2/5/10）
+② compute_strategy_effectiveness()          → strategy_effectiveness
+③ optimize_strategy_weights(auto_apply=False) → strategy_weight_recommendation.json（仅统计）
+④ build_ui_snapshot()                        → strategy_effectiveness_ui_snapshot.json（UI 只读）</pre>
+<h3>11.2 健康门禁体系（四层）</h3>
+<table class="tbl">
+<tr><th>层</th><th>工具</th><th>时机</th><th>目标</th></tr>
+<tr><td>启动门禁</td><td><code>python verify_system.py</code></td><td>每次启动前</td><td><b>16 项 P0</b>，任一 FAIL 拒绝启动（exit 0 = 可上线）</td></tr>
+<tr><td>运行巡检</td><td><code>python tools/system_health.py</code></td><td>随时（daemon 运行中）</td><td>OK / WARN / FAIL 速览</td></tr>
+<tr><td>停机全量</td><td><code>full_health_check.bat</code></td><td>停机窗口</td><td>目标 0 FAIL（含读库项）</td></tr>
+<tr><td>每日自检</td><td>08:00 DB 体检 + 07:00 摘要推送</td><td>每日</td><td>落盘 + 企微</td></tr>
+</table>
+<p><b>16 项 P0 门禁</b>：</p>
+<table class="tbl">
+<tr><th>编号</th><th>检查项</th></tr>
+<tr><td>P0-1</td><td>Python 版本</td></tr>
+<tr><td>P0-2</td><td>关键依赖包</td></tr>
+<tr><td>P0-3</td><td><code>APP_VERSION</code>（实值时点：<code>V32.0</code>，与 <code>verify_system.py</code> 期望值同串；文档口径 V33.0 为发布口径，bump 时两者一次性同步）</td></tr>
+<tr><td>P0-4</td><td><code>config.yaml</code> 配置</td></tr>
+<tr><td>P0-5</td><td>核心模块可导入</td></tr>
+<tr><td>P0-6</td><td>DuckDB 主库</td></tr>
+<tr><td>P0-7</td><td>Tushare / HiThink 限流器</td></tr>
+<tr><td>P0-8</td><td>企微 Webhook</td></tr>
+<tr><td>P0-9</td><td>时区锚定（<b>比 epoch 偏差，不判 hour 范围</b>）</td></tr>
+<tr><td>P0-10</td><td>数据新鲜度（上线硬门禁；离线时用交易日序列兜底，不静默跳过）</td></tr>
+<tr><td>P0-11</td><td>流水线执行状态（同步/P1/P5 最后成功日）。三态口径见 §11.7：<code>ok</code> 未到下限判 FAIL；<code>degraded</code> 到下限但 <code>judged_day</code> 落后 = 早盘补建正常口径（INFO，19:55 会升级为 ok）；<code>judged_day</code> 也到下限 = 真降级（FAIL）</td></tr>
+<tr><td>P0-12</td><td>大盘估值温度（覆盖率 + 非空 + 新鲜度三项）</td></tr>
+<tr><td>P0-13</td><td>企微推送调用契约（签名一致性，防 <code>dedup_key</code> 类回归）</td></tr>
+<tr><td>P0-14</td><td>扫描信号落库闭环（<code>signal_log</code>）</td></tr>
+<tr><td>P0-15</td><td>市值入库底线（库内不得存在 &lt; 120 亿的行）</td></tr>
+<tr><td>P0-16</td><td>出场阶梯 v3 就绪度（只产生 WARN，不产生 FAIL）：口径自洽（<code>exit_mode=atr</code> 但 <code>sizing_mode≠risk_budget</code> 仅 WARN——当前已按 P0-4 有意回 <code>fixed_amount</code>，宽度仍由 ATR 定）/ ATR 历史覆盖率 ≥80% / 行业映射非空</td></tr>
+</table>
+<div class="box note">
+<b class="t">daemon 运行时读库项 FAIL 是设计内行为</b>
+<p>（DuckDB 单写锁），停机窗口重跑即完整校验。这不是 bug，是环境约束。</p>
+</div>
+<h3>11.3 24×7 自愈</h3>
+<table class="tbl">
+<tr><th>机制</th><th>实现</th><th>解决什么</th></tr>
+<tr><td>单实例锁</td><td><code>auto_sniper_daemon.lock</code>（判 PID 存活）</td><td>双实例抢写锁</td></tr>
+<tr><td>看门狗循环</td><td><code>start_daemon_24x7.bat</code></td><td>python 子进程崩溃自动重启</td></tr>
+<tr><td>自启计划任务</td><td><code>tools/install_daemon_autostart.ps1</code>（<code>QuantDaemon_AutoStart</code> 登录时启动）</td><td>机器重启后无人拉起（2026-11-10~13 停 3 天的根因）</td></tr>
+<tr><td>外置看门狗</td><td><code>QuantDaemon_Watchdog</code> 每 10 分钟跑 <code>tools/daemon_watchdog.py</code></td><td>死亡被发现 + 企微告警 + 拉起</td></tr>
+<tr><td>心跳看门狗（U10）</td><td><code>tools/heartbeat_watchdog.ps1</code>：进程存在 + <b>DB mtime 新鲜度</b>（40 min）</td><td><b>进程活着但卡死</b>也能抓到</td></tr>
+<tr><td>崩溃现场</td><td><code>faulthandler</code> → <code>data/runtime/daemon_crash_trace.log</code>（全线程栈）</td><td>段错误/栈溢出事后无从定位</td></tr>
+<tr><td>异常钩子</td><td><code>sys.excepthook</code> + <code>atexit</code></td><td>区分「正常退出」vs「被强杀」（ATEXIT 行缺失 = 强杀）</td></tr>
+<tr><td>手动模式</td><td><code>start_manual.bat</code> + <code>tools/manual_supervisor.py</code></td><td>崩溃自动拉起、<b>Ctrl+C 即停不自动重启</b>、写 <code>user_manual_stop.json</code></td></tr>
+<tr><td>维护模式</td><td><code>master_control.json → maintenance_mode</code></td><td>暂停所有写库任务</td></tr>
+<tr><td>错过补跑</td><td><code>catchup_minutes</code>（各任务独立）</td><td>临时故障自愈，无需人工干预</td></tr>
+<tr><td>非交易日</td><td>自动跳过（交易日历）</td><td>周末不空跑</td></tr>
+<tr><td>交易窗口保护</td><td>09:00–15:30 内不执行库维护类任务</td><td>避免维护锁吞掉推送窗口</td></tr>
+</table>
+<h3>11.4 UI 页面布局与互斥</h3>
+<p><b>入口与互斥</b>：</p>
+<table class="tbl">
+<tr><th>入口</th><th>命令</th><th>说明</th></tr>
+<tr><td>实盘指挥舱</td><td><code>start_server.bat</code>（<code>streamlit run ui/app.py</code>）</td><td>与 daemon 互斥</td></tr>
+<tr><td>策略实验室</td><td><code>streamlit run run_lab.py</code></td><td>独立进程</td></tr>
+<tr><td>模拟盘持仓</td><td><code>ui/pages/1_模拟盘.py</code>（multipage）</td><td>打开时检查 <code>DAEMON_LOCK_FILE</code>，daemon 在跑则 <code>st.stop()</code></td></tr>
+<tr><td>题材热度</td><td><code>ui/pages/2_题材热度.py</code></td><td>只读；daemon 在跑则整页中止</td></tr>
+<tr><td>情绪温度计</td><td><code>ui/pages/3_情绪温度计.py</code></td><td>Shadow 只读；daemon 在跑时信号质量侧自动降级、情绪时间线照常</td></tr>
+</table>
+<p><b>主屏（航母指挥舱）自上而下 14 个区块</b>（<code>ui/app.py</code>，全部只读渲染，重计算在 daemon）：</p>
+<table class="tbl">
+<tr><th>#</th><th>区块</th><th>内容</th><th>数据来源</th></tr>
+<tr><td>1</td><td>双轨 Regime 雷达</td><td>主 Regime（战略方向 + 纪律防线建议）/ 副 Regime（情绪前瞻 + 前线观察）两张卡 + 策略指南</td><td><code>regime_analyzer</code>（扫盘时实时判定）</td></tr>
+<tr><td>2</td><td>顶部仪表盘</td><td>上证 / 创业板 / 沪深 300 现价涨跌 + 「底仓锁定数量 (P1)」4 张卡</td><td>实时行情拉取失败回退 DuckDB 日线；P1 走旧日缓存时徽标标注「↩︎ 日期 缓存」</td></tr>
+<tr><td>3</td><td>数据健康徽章</td><td>🟢 数据可信 / 🟡 需关注 / 🔴 数据不可信 + 最新交易日(T-N) / 跟踪域覆盖 / daemon 日志时延 / 信号样本</td><td><code>ui/data_health_badge.py</code>（10 分钟缓存；异常降级成一句黄条，不阻塞任何流程）</td></tr>
+<tr><td>4</td><td>扫描按钮区</td><td>两行六钮：<code>P1底仓池</code>（红色主钮）· <code>♻️ 刷新大盘</code> · <code>2档竞价池</code>；<code>3档盘中池</code> · <code>4档盘尾池</code> · <code>5档·盘后池</code></td><td>每个按钮在 UI 进程内<b>同步执行</b>对应池扫描，互斥锁防并发重入，带进度条与日志流</td></tr>
+<tr><td>5</td><td>扫描漏斗卡</td><td>14 列双轮对比：左 7 列本轮（最近一次按钮扫描）、右 7 列上轮；列 = 战区 / 候选 / 战法核对 / 门禁通过 / 命中战法 / 入池 / 入池率</td><td>扫描返回的 <code>funnel</code> + session 上轮快照（刷新页面即清空）；附 SOP 大盘熔断提醒条</td></tr>
+<tr><td>6</td><td>阵亡基因追溯</td><td>搜索代码 / 简称：入选则展示分项平滑打分拆解；未入选给出降级诊断 + 分项明细；查无记录时提示三种可能原因</td><td>session 内扫描缓存（<code>p1_rejected_cache</code>，P0 模式为 <code>p0_rejected_cache</code>）</td></tr>
+<tr><td>7</td><td>大盘指数熔断（防空洞）</td><td>手动刷新 <code>evaluate_market_circuit_breaker</code> 实时拉指数；<code>enforce_block_p4=true</code> 时在 P4 扫描前拦截</td><td>与漏斗卡内的熔断提醒可并存（实时拉数 vs 最近一次扫描快照）</td></tr>
+<tr><td>8</td><td>五池网格</td><td>上层 3 列：⭐1档·底仓（至少 20 行）/ 🔥2档·竞价 / 🌊3档·盘中；下层 2 列：🕒4档·盘尾 / 👑5档·盘后</td><td>统一 18 列序（代码/名称/涨幅/现价/综合分/板块趋势/建议最低分/风险标签/操盘提示/缩量说明/战法/量能爆能/量比/真换手/行业/股性/建议仓位/纪律防线）；每池可展开「周线 buff 明细」</td></tr>
+<tr><td>9</td><td>高危警报舱</td><td>左「绝对禁买区（防诱多拦截）」、右「无条件斩仓区（底仓破位）」红框警示</td><td><code>core/danger_signal_utils.py</code> + 黑名单</td></tr>
+<tr><td>10</td><td>交易铁律卡</td><td>P4 先手 / P5 验真 / P5 现原形三条纪律提示</td><td>静态文案（硬规则在风控与模拟盘中真正执行）</td></tr>
+<tr><td>11</td><td>阵亡将士诊断舱</td><td>全量拦截明细表 + 死因分层概览（L0/L1/L2/L3/D 计数）+ 死因大数据透视（分类占比表 + 柱状图）</td><td><code>p1_death_cause_registry</code> 落库数据</td></tr>
+<tr><td>12</td><td>战法胜率与权重反馈</td><td>只读面板：按战法 T+N 聚合 + 权重推荐</td><td>daemon 18:30 汇总的 <code>strategy_effectiveness_ui_snapshot.json</code></td></tr>
+<tr><td>13</td><td>后勤工具箱</td><td>① 五池一键导出 TXT（落盘 <code>xuanguchi/&lt;日期&gt;/&lt;时间&gt;/</code>）② 沙盘推演（仅前 30 只底仓跑 👑终极共振 回测）</td><td><code>run_batch_backtest</code>（与实盘同源参数）</td></tr>
+<tr><td>14</td><td>洗盘结果日报</td><td>当日入池数 / 最高分 / 头号拦截占比与环比 + 最近 5 个记录日的微趋势</td><td>晚间链落盘的 wash metrics JSON（<code>core/runtime_data_paths.py</code>）</td></tr>
+</table>
+<p><b>侧栏自上而下 9 段</b>（<code>ui/ui_sidebar.py</code> + <code>ui/app.py</code>）：</p>
+<table class="tbl">
+<tr><th>#</th><th>区块</th><th>内容</th></tr>
+<tr><td>1</td><td>🎛️ 系统总控中心</td><td>三个跨进程开关（写 <code>master_control.json</code>，与 daemon 共用同一状态文件，改完即生效、无需重启）：🔔 企微实盘推送总闸 / 🤖 24H 全自动巡航 / 🌟 推送 P1 高分池（开关文案 ≥75 分；推送链路实际口径：≥60 入榜、≥85 主榜，见 §11.1）/ 磁盘刷新 + 文件修改时间</td></tr>
+<tr><td>2</td><td>⚙️ 风控模式</td><td><code>⚠️ 仅界面预警（不拦出票）</code> 开关：开 = 红线只打标，关 = 触线硬否决；写入 <code>config.yaml → risk_control.ui_alert_only</code>，下一轮扫描生效</td></tr>
+<tr><td>3</td><td>📡 系统状态探针</td><td>一句话说明：盘中 P2–P5 扫描同步执行，定时快照与异步队列归 daemon，前端不启动后台任务</td></tr>
+<tr><td>4</td><td>🔭 池子视图</td><td>「仅看主池 / 主池+观察池」展示范围切换 + 今日连续无主池信号天数（1档底仓 / 扫描主池分开计）</td></tr>
+<tr><td>5</td><td>💾 数据底座</td><td>expander：数据库健康评级卡 + 同步健康度；① 数据健康检查（缺失查询 / 接口探针 trade_cal·cyq_perf·margin_detail·top_inst·limit_list_d / 申万板块趋势诊断：只读诊断 + 同步诊断 dry-run 预览→二次确认）；② 数据同步（轻量补缺，撞锁自动「让路」daemon、最多 3 次重试）；③ 数据维护（仅压缩 / 停Daemon→压缩→重启 / 🚨 一键强制数据库维护）；维护模式期间本节全部禁用并显示提示</td></tr>
+<tr><td>6</td><td>🛡️ 机构实盘中控舱</td><td>本地数据基准日 + 数据库快照卡（体积 / 条数 / 标的数 / 健康评级）+ 同步健康度面板（含备份状况）</td></tr>
+<tr><td>7</td><td>🎯 P1 战略底仓模式</td><td>模式单选：<code>🔴 P1底仓池</code> / <code>⭐ 直通车: 专属自选</code>（P0 模式显示 TXT 上传器，导入 <code>data/p0_custom.txt</code>）；显示 P5 次日早盘已验证 / 剔除计数</td></tr>
+<tr><td>8</td><td>📡 实时板块雷达</td><td>刷新按钮 + 领涨板块 Top 8 / 领跌板块 Bottom 8（各前三加 👑 / 💀 标记）</td></tr>
+<tr><td>9</td><td>⚠️ 机构实盘铁纪律</td><td>五条硬纪律提示（仓位护栏 / 止损铁律 / 情绪过滤 / 确认机制 / 严禁追高；硬规则本身在风控与模拟盘中执行）</td></tr>
+</table>
+<p><b>三个一级子页</b>（<code>ui/pages/</code>）：</p>
+<table class="tbl">
+<tr><th>页面</th><th>布局与口径</th></tr>
+<tr><td>1_模拟盘</td><td>daemon 在跑则整页 <code>st.stop()</code>（DuckDB 单写者保护）。自上而下：账户总览卡（总资产/现金/市值/盈亏/费用/实验进度）→ 📦 当前持仓（距止损/止盈%、持有天数）→ 🧾 已平仓记录 → 🏆 战法排行榜（按净收益率）→ 📈 日净值表 + 净值曲线 → 💰 费用汇总（A 股实际口径）。全部走 <code>reporting.build_snapshot()</code>，不写库、不下单</td></tr>
+<tr><td>2_题材热度</td><td>数据源 <code>fact_limit_theme</code>（KPL 涨停原因归类），只读、不参与选股。自上而下：统计窗口滑条（5/10/15/20/30 交易日，默认 10）→ 四指标卡（数据截至 / 当日涨停家数 / 昨日→今日晋级率 / 窗口长度）→ 每日涨停家数柱状图 → 题材排行表（当日家数 / 窗口累计 / 活跃天数 / 最近上榜 / 今日代表个股）→ 累计热度 Top 10 柱状图 → 口径说明 expander；缓存 10 分钟；daemon 在跑则整页中止</td></tr>
+<tr><td>3_情绪温度计</td><td>H1 Shadow 只读看板：门槛滑条（10/20/30 交易日，默认 20）→ 情绪状态时间线（分数走势）→ 分状态信号质量（信号数 / 胜率 / 均收益 / 均超额）→ 吻合度三口径（Pearson / 多空质量差 / 命中率）；样本不足时明确标注「仅预览，不作为接线依据」；daemon 在跑时信号质量侧自动降级、情绪时间线照常。只记录、不拦截，接不接线由人拍板</td></tr>
+</table>
+<p><b>策略实验室</b>（<code>run_lab.py</code> → <code>ui/strategy_lab.py</code>）：独立 Streamlit 进程，与大屏隔离。自上而下：📘 与系统对齐说明 / 🔭 缩量观察池放宽（三键）/ 池选择（P1–P5）+ P1 档位（Profile）/ 参数滑块组 / 📊 智能参数平原扫描（防过拟合雷达）/ 立即测试 / 💾 存档 + 📜 历史加载。<b>所有覆写只进 session_state（<code>strategy_lab_overrides</code> / <code>lab_opr_overrides</code>），不修改磁盘 <code>config.yaml</code></b>。</p>
+<p><b>切换纪律</b>：Ctrl+C 停当前进程 → 启动另一进程。UI 打不开先查 <code>data/runtime/state/</code> 下的锁文件与 sentinel。</p>
+<h3>11.5 运维脚本速查</h3>
+<table class="tbl">
+<tr><th>脚本</th><th>用途</th></tr>
+<tr><td><code>verify_system.py</code></td><td>16 项 P0 启动门禁</td></tr>
+<tr><td><code>tools/system_health.py</code></td><td>运行中巡检（<code>data_health_snapshot()</code>）</td></tr>
+<tr><td><code>full_health_check.bat</code></td><td>停机窗口全量体检</td></tr>
+<tr><td><code>tools/db_inspector.py</code></td><td>数据库体检（每日 08:00 自动）</td></tr>
+<tr><td><code>tools/config_snapshot.py</code></td><td>配置 hash 快照 / <code>--list</code> / <code>--rollback &lt;hash8&gt;</code></td></tr>
+<tr><td><code>tools/build_docs.py</code></td><td>文档构建：Markdown → HTML → PDF（<code>--check</code> 校验是否同步）</td></tr>
+<tr><td><code>tools/heartbeat_watchdog.ps1</code></td><td>U10 外部看门狗（<code>-DryRun</code> 手动验证）</td></tr>
+<tr><td><code>tools/daemon_watchdog.py</code></td><td>进程死亡检查 + 拉起</td></tr>
+<tr><td><code>tools/regime_gate_switch_readiness.py</code></td><td>regime 闸切换就绪审计（exit 0=READY / 1=NOT_READY / 2=exit_mode 还不是 atr）</td></tr>
+<tr><td><code>tools/replay_signal_filter.py --full</code></td><td>信号过滤器历史回放评估</td></tr>
+<tr><td><code>tools/_release_full_run.py</code></td><td>一键全量回归（23 套注册表；缺文件的自动 SKIP，实际 PASS 数以日志汇总为准）</td></tr>
+<tr><td><code>tools/weekly_db_maintenance_orchestrated.py</code></td><td>手动紧急维护（VACUUM）</td></tr>
+<tr><td><code>tools/signal_shortlist.py</code></td><td>信号层六道硬筛 + 漏斗诊断</td></tr>
+<tr><td><code>tools/backup_snapshot.py</code></td><td>源码/配置快照（含无凭据审计）</td></tr>
+<tr><td><code>tools/twr_replay.py</code></td><td>TWR 序列重放校验</td></tr>
+<tr><td><code>tools/make_qa_db.py</code></td><td>生成隔离 QA 库（测试不碰生产库）</td></tr>
+</table>
+<h3>11.6 目录与产物</h3>
+<pre>xiaojie/
+├── auto_sniper_daemon.py      # 24×7 守护主入口
+├── constants.py               # 全局常量（APP_VERSION / 门禁 / 市值底线 / 涨跌停）
+├── config.yaml                # 总配置（含凭据，不入库）
+├── verify_system.py           # 16 项 P0 启动门禁
+├── run_lab.py                 # 策略实验室入口
+├── start_server.bat           # 启动 UI（含互斥检测）
+├── start_daemon_24x7.bat      # 启动守护（先体检后看门狗）
+├── start_manual.bat           # 手动模式（Ctrl+C 即停不重启）
+├── full_health_check.bat      # 停机窗口全量体检
+├── weekly_maintenance.bat     # 每周库维护
+├── install_all_deps.bat       # 一键装依赖（生产用 requirements.lock）
+├── core/                      # 业务核心
+├── data/                      # 数据层
+├── ui/                        # Streamlit 界面
+├── service/                   # 扫描服务层
+├── tools/                     # 运维与回归脚本
+├── scripts/                   # 辅助脚本（迁移/分流路由）
+├── tests/                     # pytest 用例（12 个文件：11 个 test_*.py + conftest.py）
+├── docs/                      # 全部技术文档
+├── _snapshots/                # 源码快照备份（唯一回滚手段之一）
+├── _ext_repos/                # 外部策略参考库
+└── data/runtime/              # 运行时产物（日志/状态/锁，不入库）</pre>
+<p><b>运行时产物位置</b>：</p>
+<table class="tbl">
+<tr><th>内容</th><th>位置</th></tr>
+<tr><td>主库</td><td><code>data/quant_data.duckdb</code>（+ <code>.wal</code>）</td></tr>
+<tr><td>守护日志</td><td><code>data/runtime/sniper.log</code></td></tr>
+<tr><td>流水线状态</td><td><code>data/runtime/state/sniper_pipeline_state.json</code></td></tr>
+<tr><td>体检报告</td><td><code>data/runtime/verify_reports/</code></td></tr>
+<tr><td>心跳 / 任务矩阵 / 摘要</td><td><code>data/runtime/observability/daemon_heartbeat.jsonl</code> / <code>daemon_task_matrix.json</code> / <code>daemon_daily_summary.json</code></td></tr>
+<tr><td>影子账本</td><td><code>data/runtime/observability/{risk_gate,day_line,sentiment,regime_brake}_shadow.jsonl</code></td></tr>
+<tr><td>放行门禁</td><td><code>data/runtime/state/go_live_gate.json</code></td></tr>
+<tr><td>停机条件</td><td><code>data/runtime/state/project_stop.json</code></td></tr>
+<tr><td>止血阀</td><td><code>data/runtime/state/strategy_stop.json</code></td></tr>
+<tr><td>熔断冷却</td><td><code>data/runtime/state/cb_state.json</code></td></tr>
+<tr><td>配置版本</td><td><code>data/runtime/config_versions/&lt;ts&gt;_&lt;hash8&gt;/</code> + <code>state/config_version.json</code></td></tr>
+<tr><td>失明区间</td><td><code>data/runtime/state/blind_intervals.json</code></td></tr>
+<tr><td>推送账本</td><td><code>data/push_history.json</code></td></tr>
+</table>
+<h3>11.7 状态语义规范（三态 × 三个日期口径 · V32.2 新增）</h3>
+<div class="box note">
+<b class="t">这一节晚于代码存在，是因为它的缺失已经连续制造了三次同类误判。</b>
+<p>规范本身现在是强制的：所有写状态位、读状态位、判完成、打告警的代码都必须遵守。</p>
+</div>
+<h4>11.7.1 为什么需要一条「状态语义」规范</h4>
+<p>系统的健康判定依赖两组状态位：<code>pipeline_state.json</code>（每阶段最后成功日）与 <code>download_health.json</code>（每日三态质量）。这两组状态位历史上被反复用错，症状各不相同，但病根只有一个：</p>
+<div class="box note">
+<b class="t">状态由「过程」决定，而不是由「事实」决定。</b>
+</div>
+<table class="tbl">
+<tr><th>事故</th><th>过程性口径</th><th>应改为事实性口径</th></tr>
+<tr><td>断点续传：「本地已齐」被判成单日失败</td><td>「这次有没有真去拉数据」</td><td>「这一天库里到底有没有数据」</td></tr>
+<tr><td>19:55 P1 连续 5 天推不上去</td><td>「今天有没有走下载 → 有没有写质量账本」</td><td>「库内当日数据是否完整（补判）」</td></tr>
+<tr><td>早盘补建池子必判降级</td><td>「拿日历今天查质量」</td><td>「拿它实际用到的数据日查质量」</td></tr>
+<tr><td>daemon 在跑却报「已停摆」</td><td>「degraded 键是否 == 今天」</td><td>「judged_day 与应到交易日的关系」</td></tr>
+</table>
+<h4>11.7.2 状态定义（账本三态 + 读取方 <code>unknown</code> 兜底）</h4>
+<p><code>assess_frame_quality()</code>（<code>data/fetcher/_health_record.py</code>）产出的是 <b>三态</b>：<code>ok</code> / <code>degraded</code> / <code>failed</code>；<code>unknown</code> <b>不是账本状态</b>，而是 <code>read_day_quality()</code> 读不到记录时的<b>读取方语义</b>（返回 <code>{}</code>，调用方按 <code>unknown</code> 处理）。任何判定/告警代码都必须把 <code>unknown</code> 与三态一起处理，但不要把 <code>unknown</code> 当成第四种「落盘状态」。</p>
+<table class="tbl">
+<tr><th>状态</th><th>含义</th><th>谁产出</th><th>能否标 <code>ok</code></th></tr>
+<tr><td><code>ok</code></td><td>六个关键特征组（行情/复权/估值/资金流/筹码/情绪）都有供数</td><td><code>assess_frame_quality</code>（<code>QUALITY_GROUPS</code> 全绿）</td><td>是</td></tr>
+<tr><td><code>degraded</code></td><td>做过，但某特征组整组为 NULL（信号维度残缺）</td><td>同上</td><td>否</td></tr>
+<tr><td><code>failed</code></td><td>行情缺失（<code>close</code>/<code>vol</code> 整组空或行数 &lt; 50%）</td><td>同上</td><td>否</td></tr>
+<tr><td><code>unknown</code></td><td><b>读取方兜底</b>：读不到质量记录（<code>read_day_quality</code> 返回空）。<b>默认视为不可标 ok</b></td><td><code>read_day_quality</code> 的调用方</td><td>否</td></tr>
+</table>
+<p><b>铁律</b>：<code>unknown</code> 永不等于 <code>ok</code>。监控自身读失败就默认「一切正常」，等于第一个失效的部件就是监控。</p>
+<h4>11.7.3 三个日期口径（必须分清，混用即误判）</h4>
+<table class="tbl">
+<tr><th>口径</th><th>用于</th><th>早盘的取值</th><th>盘后的取值</th></tr>
+<tr><td>日历今天</td><td>状态位键名 / 幂等键 / 推送去重</td><td>= 今天</td><td>= 今天</td></tr>
+<tr><td><b>数据日</b> <code>judged_day</code></td><td>判 <code>ok/degraded/failed</code></td><td>= 最近已落库交易日</td><td>= 今天</td></tr>
+<tr><td>应到交易日</td><td>新鲜度门禁 / 体检下限</td><td>由交易日历决定（体检层 <code>verify_system._expected_latest_trade_date()</code>；扫描层另有 <code>core/scan/utils._expected_latest_daily_anchor_for_intraday()</code>）</td><td>由交易日历决定</td></tr>
+</table>
+<p><b>分界</b>：<code>19:45</code>（晚间增量窗口）。此前当日数据「本不该存在」，允许把数据日回退到最近已落库交易日；此后仍缺当日数据 = 真实漏更，<b>必须保持 <code>unknown</code>/<code>failed</code>，不得回退洗白</b>。</p>
+<p>唯一实现入口：<code>auto_sniper_daemon._read_today_data_quality()</code>，结果写进 <code>last_&lt;pool&gt;_quality_judged_day</code>，供 P0-11 区分「真降级」与「早盘正常口径」。</p>
+<h4>11.7.4 <code>degraded</code> 的幂等契约（与调度器）</h4>
+<p><code>last_&lt;pool&gt;_degraded_bj_date == today</code> 的语义是 <b>「今天做过、当时数据不全」</b>，不是 <b>「今天不用再做」</b>。调度器三段式：</p>
+<pre>未过 19:45          → degraded 即完成（防早盘~盘中 catchup 每分钟重派）
+过 19:45 且未复判    → 不算完成，允许再派发一次做「窗口后复判」
+过 19:45 且已复判    → 完成（已尝试过，等数据源恢复，不再刷屏）</pre>
+<p>复判标记 <code>last_&lt;pool&gt;_degraded_recheck_bj_date</code> 只在 <code>_is_past_evening_sync_window()</code> 为真时写入。转 <code>ok</code> 时该标记与 <code>degraded</code> 标记一并清空，避免体检永远显示「最近一次为降级执行」。</p>
+<h4>11.7.5 质量账本的补判</h4>
+<p>质量账本原先只在<b>真的发起下载</b>时写，三条不写账本但需读质量的路径：19:45「库内已最新→跳过」、断点续传「已在库→跳过」、08:50「晚间已同步→整段跳过」。</p>
+<p>修法：<code>ensure_day_quality_record(day)</code> 在账本缺记录时，用 <code>daily_data</code> 当日真实数据按同一套 <code>QUALITY_GROUPS</code> 重算并落盘（<code>source="DB_BACKFILL"</code>）。连接三级兜底（进程内单例 → 原生 <code>read_only</code> → 放弃），因为 daemon 独占写锁时独立进程的只读直连会 IOException。</p>
+<div class="box note">
+<b class="t">写任何「读质量」的代码前先问一句：账本里凭什么一定有这一天？</b>
+<p>答案不成立就必须走补判。</p>
+</div>
+<h4>11.7.6 其它同源修正（V32.2）</h4>
+<table class="tbl">
+<tr><th>位置</th><th>原缺陷</th><th>修正</th></tr>
+<tr><td>P5 入队漏斗</td><td>只有「入队=N 红牌=X 情绪=Y」，看不出「重复去重丢了几只」</td><td>增加 <code>重复去重</code> / <code>观察档</code> 两级计数</td></tr>
+<tr><td>模拟盘批次</td><td>只打「候选/买入/跳过」总数，看不出被哪道闸拦</td><td><code>_record_skip</code> 收口处按 reason 前缀分桶，批次尾部打「拦截层级[次数]」</td></tr>
+<tr><td>DeepSeek 配置</td><td><code>timeout_seconds=90</code> 被静默夹到 30、<code>max_tokens=800</code> 被夹到 600</td><td>上限放宽（240 秒 / 1600 tokens）并打 WARN</td></tr>
+<tr><td>DeepSeek 失败语义</td><td>空回复（<code>content=""</code>）被记成 <code>success=True</code>，指标全绿</td><td>空回复/兜底文案一律按截断处理，失败类型区分「返回空」与「返回截断」</td></tr>
+<tr><td>DeepSeek 超时</td><td>超时不触发 fallback（换快的模型本可出结论）</td><td><code>超时</code> 纳入 <code>_FALLBACK_TRIGGERS</code>；思考模式 token 下限提到 2048</td></tr>
+<tr><td>AI 卡片呈现</td><td>失败与正常点评外观一致</td><td>失败态渲染成 <code>⚠️ AI 点评缺失</code> 并指向 <code>fact_ai_analysis_log</code></td></tr>
+<tr><td>03:00 维护</td><td>用 <code>datetime.now()</code>（Windows 上可能差 8 小时）+ 重启即重复 VACUUM</td><td>显式 <code>ZoneInfo(Asia/Shanghai)</code> + 当日幂等标记 + 维护锁避让</td></tr>
+<tr><td>db_inspector gaps</td><td>用 <code>freq="B"</code> 工作日常规日历判缺口，长假必产假告警</td><td>改用 <code>dim_trade_calendar</code> 开市日；不可用时退回工作日并显式标注</td></tr>
+<tr><td>signal_ledger 对账</td><td>严格匹配失败率不可解释</td><td><code>summarize</code> 输出「严格 / 跨池兜底 / 未匹配占比」并给出三种成因的排查指向</td></tr>
+<tr><td>P0-14 信号落库闭环</td><td>锁冲突（<code>IO Error: Cannot open file</code>）被判 FAIL，与 P0-6/10/12/15 的 WARN 口径自相矛盾</td><td>锁冲突同样降级 WARN（「读不到库」≠「数据丢了」）</td></tr>
+<tr><td>P0-11 判定口径</td><td>只认 <code>degraded</code> 日期，早盘补建必判「daemon 停摆」</td><td>引入 <code>judged_day</code> + <code>recheck</code> 三段式：早盘口径 INFO、晚间复判仍降级才 FAIL</td></tr>
+</table>
+<hr class="sep">
+</section>
+<section class="ch" id="sec12" style="--ch:#dc2626">
+<div class="ch-head" style="border-color:#dc2626">
+<div class="ch-num" style="background:linear-gradient(135deg,#dc2626,#eb8787)">十二</div>
+<div class="ch-title">关键决策记录（ADR 摘要）</div>
+</div>
+<p>以下每一条都是「看起来可以简化、但历史上已经因此出过事」的决定。</p>
+<h3>ADR-01 · 为什么用 DuckDB 单文件而不是 MySQL/SQLite</h3>
+<p><b>决策</b>：DuckDB 单文件 + 强制单写者。</p>
+<p><b>理由</b>：单文件便于备份迁移；嵌入式无服务；列式分析在「2000 只 × 130 天均线」上是主场；单写者天然避免抢锁。</p>
+<p><b>代价</b>：UI 与 daemon 必须互斥；体检读库项在 daemon 运行时必然降级；任何模块私自 <code>connect()</code> 都会炸。</p>
+<p><b>替代方案被否决的原因</b>：SQLite 列式分析性能不达标；MySQL 需要运维一个服务，且个人使用场景下「备份 = 复制文件」的价值远大于并发能力。</p>
+<h3>ADR-02 · 为什么前视偏差必须显式化</h3>
+<p><b>决策</b>：主口径 <code>buy_delay=1</code>（信号次日开盘成交）；曾用 <code>buy_delay=0</code> 的 3 条战法保留 <code>legacy_lookahead_risk</code> 标记，旧数字放进 <code>legacy_delay0</code> 对照块。</p>
+<p><b>理由</b>：<code>buy_delay=0</code> 意味着「用信号当天的收盘价买入」——但信号就是在收盘后算出来的，实盘根本不可能成交。这类战法在回测里会系统性占优。</p>
+<p><b>做法</b>：不删除旧结论（历史结论仍可追溯），而是标记 + 分块对照。</p>
+<h3>ADR-03 · 为什么权重优化器默认 <code>auto_apply=False</code></h3>
+<p><b>决策</b>：<code>optimize_strategy_weights(auto_apply=False)</code>，只产出建议报表。</p>
+<p><b>理由</b>：</p>
+<table class="tbl">
+<tr><th>原因</th><th>说明</th></tr>
+<tr><td>防过拟合</td><td>样本量不足时自动调权，等于用更复杂的方式过拟合</td></tr>
+<tr><td>可追溯</td><td>一旦自动改权，就无法追溯战法真实表现</td></tr>
+<tr><td>人工复核</td><td>建议 → 人工判断 → 手动应用，每一步都清楚</td></tr>
+</table>
+<p><b>启用门槛</b>：合计样本 ≥ 400（2026-11-28 由 200 上调）且 7 日胜率趋势稳定。</p>
+<h3>ADR-04 · 为什么红牌「照常落库、只在交易层拦」</h3>
+<p><b>决策</b>（2026-11-30 修订）：红牌信号写 <code>signal_log</code> + <code>red_card_blocked=1</code>，只在进池/入队/建仓三处拦。</p>
+<p><b>理由</b>：旧实现「红牌即不落库」形成闭环死结 —— 被红牌的战法从此不产生样本，红牌表永远无法因新样本转正而解封。</p>
+<h3>ADR-05 · 为什么要「三把尺子」而不是统一一个分数</h3>
+<p><b>决策</b>：承认 P1 综合分、信号综合分、引擎闸门对象是<b>三把不同的尺子</b>，不试图统一。</p>
+<p><b>理由</b>：U1 实验证明三者分布不重叠（P1 43–94 / 信号 30–132 / 引擎 p3 为负、p5 84–102），且 P1 分数与后续收益<b>反向</b>。硬造一个统一的绝对分闸，对 p3 近乎全拦、对 p5 形同虚设。</p>
+<p><b>替代方案</b>：分池 × 批内分位（20–90 带），并在 P0-2 重建新刻度。</p>
+<h3>ADR-06 · 为什么 ATR 止损而不是固定百分比</h3>
+<p>见 9.3 七个缺陷。核心一句：<b>固定止损把「止损宽度」和「仓位规模」两个独立变量绑死</b>，导致同一套规则在不同波动下的风控强度相差 3 倍以上。</p>
+<h3>ADR-07 · 为什么「止损位取最大值」而不是各自独立判定</h3>
+<p>见 9.3 细节 ①。三条线独立判定时最先命中的往往是<b>更松</b>的那条 → 按更差价格成交 + 记错原因。</p>
+<h3>ADR-08 · 为什么模拟盘监控必须在独立线程</h3>
+<p><b>决策</b>：<code>_start_paper_monitor_thread()</code> 独立线程按 <code>monitor_interval_sec</code> 跑，不挂主循环。</p>
+<p><b>理由</b>：盘中实测 <code>LOOP_GAP = 125.5 秒</code> —— 止损在 2 分钟里根本没被检查，−3% 的仓位实际以 −3.9% 成交。<b>出场监控的时效性不能依赖主循环的空闲程度。</b></p>
+<h3>ADR-09 · 为什么 P5 信号不当日成交</h3>
+<p><b>决策</b>：P5 盘后行 → <code>paper_pending_signal</code> 队列 → 次日 P2 竞价价近似成交。</p>
+<p><b>理由</b>：P5 在收盘后才出信号，用当日收盘价成交是<b>前视偏差</b>（你不可能在收盘那一刻就知道信号）。</p>
+<h3>ADR-10 · 为什么 H1 情绪闸和 regime 闸都要 fail-open</h3>
+<p><b>决策</b>：读不到数据一律放行（fail-open），但熔断/热度是 fail-closed。</p>
+<p><b>理由</b>：闸门是减风险手段，不是交易前提。读不到行业数据就禁买会让系统停摆，而停摆的代价（错过所有信号）大于多买一只同行业票。但熔断/热度直接决定「今天还能不能开仓」，猜错方向会把风险放大。</p>
+<h3>ADR-11 · 为什么样本门槛全部上调</h3>
+<p><b>决策</b>（2026-11-28）：<code>MIN_SAMPLE</code> 10→20、<code>STRONG_SAMPLE</code> 30→60、<code>go_live_gate</code> 60/20→100/30。</p>
+<p><b>理由</b>：用户口径「样本还是多一点更好。宁可报告里写『不知道』，也不要拿三四笔的运气当结论。」10 笔时胜率标准误 ±16pct，60 笔才 ±6pct。</p>
+<h3>ADR-12 · 为什么把停机条件写进代码</h3>
+<p><b>决策</b>：<code>governance.py</code> 里写死学费上限 12%、反证判卷日 2027-01-25，并落 <code>project_stop.json</code>。</p>
+<p><b>理由</b>：文档里的「不行就停」会在情绪好的时候被忘掉。写进代码后，它每天自动计算，触发时主动推企微，且<b>系统不会自动清仓、不改任何参数</b>（决策权留给人，但提醒义务交给机器）。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec13" style="--ch:#475569">
+<div class="ch-head" style="border-color:#475569">
+<div class="ch-num" style="background:linear-gradient(135deg,#475569,#99a1ac)">十三</div>
+<div class="ch-title">已知限制与诚实条款</div>
+</div>
+<p><b>这一节的主旨：告诉你不该指望它什么。</b></p>
+<h3>13.1 结构性限制（短期无法消除）</h3>
+<table class="tbl">
+<tr><th>#</th><th>限制</th><th>影响</th><th>现状</th></tr>
+<tr><td>1</td><td><b>30 秒采样 vs 日线</b></td><td>回测用日线 OHLC，引擎用采样价 + 日内 high/low。差异集中在「同一根 K 线内止盈与止损都被触及」（<code>both_touched</code>）</td><td>引擎按保守口径记止损、回测同口径；靠 <code>both_touched</code> 占比监控（&gt;20% 说明「固定按止损记账」是主导误差项）</td></tr>
+<tr><td>2</td><td><b>分批的执行摩擦</b></td><td>每一腿都是独立成交，最低 5 元佣金在小仓位上占比显著（5 万分 3 腿 ≈ 每腿 1.67 万，佣金 5 元/腿 = 0.09% 总摩擦）</td><td><code>&lt;300 股不分批</code> 就是为此设的止损线</td></tr>
+<tr><td>3</td><td><b>行业映射时效</b></td><td><code>dim_security.industry</code> 长期不更新 → 行业闸按旧分类计数</td><td>P0-16 只检查「非空」，<b>不检查时效</b>（已知缺口）</td></tr>
+<tr><td>4</td><td><b>ATR 钳制的票池偏向</b></td><td>宽度被钳制时（<code>capped=1</code>）止损位不在结构位上</td><td>必须靠 <code>stop_capped</code> 标签单独审视，不能与结构止损样本合并结论</td></tr>
+<tr><td>5</td><td><b>模拟盘不判断成交容量</b></td><td>涨停封板时买入仍会成交（现实中可能买不到）</td><td>已用 <code>SKIP_LIMIT_UP</code> 拦一字板，但部分成交/排队深度无法模拟</td></tr>
+<tr><td>6</td><td><b>止损止盈按采样判定</b></td><td>不是逐笔；极端行情下成交价可能偏离阈值</td><td>悲观口径已计入这部分成本</td></tr>
+<tr><td>7</td><td><b>战法排行榜样本重叠</b></td><td>一个信号命中多个原子战法 → 各战法样本相互重叠，<b>累计盈亏不可相加</b></td><td>报告顶部强制披露；Trade 级聚合避免重复计数</td></tr>
+<tr><td>8</td><td><b>费用参数是市场通行值</b></td><td>未从官方公告核验</td><td>按实际券商费率改 <code>config.yaml</code> 即可</td></tr>
+<tr><td>9</td><td><b><code>regime_analyzer</code> 仍为报告型</b></td><td>未接入 P2/P3/P4 阈值门（<code>paper_trading.regime_gate_mode</code> 是 shadow）</td><td>需先观察 3 个月吻合率 &gt; 70% 再接线</td></tr>
+<tr><td>10</td><td><b>回测样本期偏弱</b></td><td>大量历史结论来自下跌段（2026-10 ~ 11）</td><td>绝对值全负属环境项；U9/U1 都明确标注了这个边界</td></tr>
+</table>
+<h3>13.2 当前运行态的诚实披露（2026-12-01）</h3>
+<table class="tbl">
+<tr><th>项</th><th>真实情况</th></tr>
+<tr><td>实盘放行</td><td><b>未放行</b>。悲观期望 −2.82%/笔，PF 0.18，独立信号日 22（&lt; 30）</td></tr>
+<tr><td>样本量</td><td>349 笔 / 22 日 —— <b>不足以支撑任何「哪个战法更好」的结论</b></td></tr>
+<tr><td>战法红牌</td><td>5 张（P5-07/19/09/08/16 全部期望 ≤ −1.68%/笔）</td></tr>
+<tr><td>负期望的含义</td><td>「每下 1 万平均亏 282 块」不是运气问题，是结构问题（已通过出场阶梯 v3 + 组合风控 + 分数带重构）</td></tr>
+<tr><td>regime 闸</td><td>shadow。<code>risk_gate_shadow.jsonl</code> 现有 64 条记录，其中 regime 闸 47 条 —— <b>全部 <code>name=测试股</code>，即测试夹具产物，真实 daemon 写入为 0</b>；观察期刚开始，<code>regime_gate_switch_readiness.py</code> 按设计判 NOT_READY</td></tr>
+<tr><td><code>dim_index_valuation</code></td><td>曾长期为空（P0-12 FAIL）→ 已接入晚间链自补；若长期不开仓（ATR <code>skip</code> 兜底），先查 P0-16 覆盖率</td></tr>
+<tr><td><code>paper_trading</code> 持仓上限</td><td>名义 60 只，实际绑定约束是「只数 × 3 同行业 ≈ 净值 5%」（U13）</td></tr>
+</table>
+<h3>13.3 明确不做的事</h3>
+<table class="tbl">
+<tr><th>不做</th><th>原因</th></tr>
+<tr><td>不下单</td><td>不连接任何券商接口，不自动买卖</td></tr>
+<tr><td>不预测涨跌</td><td>只做条件筛选，不给「明天会涨」的预测</td></tr>
+<tr><td>不给单一答案</td><td>同一天可能多个档位命中同一只票，这是正常的</td></tr>
+<tr><td>不替代判断</td><td>输出是候选清单，最终决策在你</td></tr>
+<tr><td>不用绝对分统一过滤三池</td><td>U1 实验已证伪（见 6.5）</td></tr>
+<tr><td>不在样本不足时下结论</td><td>报告会写「不知道」</td></tr>
+<tr><td>不自动应用权重提案</td><td><code>auto_apply=False</code>，需人工复核</td></tr>
+<tr><td>不自动清仓 / 不改参数</td><td>治理模块只在触发时提醒，决策权留给人</td></tr>
+</table>
+<h3>13.4 安全与合规</h3>
+<table class="tbl">
+<tr><th>项</th><th>现状</th><th>建议</th></tr>
+<tr><td>凭据存储</td><td>明文在 <code>config.yaml</code>（已被 <code>.gitignore</code> 挡在版本库外）</td><td>迁到环境变量 / <code>.env</code>；定期轮换</td></tr>
+<tr><td>日志脱敏</td><td><code>scrub_secrets</code> 打码 key/token/password；webhook URL <code>_mask_webhook_url()</code></td><td>—</td></tr>
+<tr><td>文件 ACL</td><td><code>config.yaml</code> 与 <code>data/runtime/</code> 允许本机其他账号读写</td><td>收紧到当前用户</td></tr>
+<tr><td>仓库历史</td><td>不含可用凭据（旧版历史归档于 <code>archive/v26</code>）</td><td>建议轮换旧版曾出现的密钥</td></tr>
+<tr><td>数据源合规</td><td>只读公开行情数据，不做转售</td><td>个人研究使用</td></tr>
+</table>
+<h3>13.5 投资风险提示</h3>
+<p><b>这套系统是研究工具，不是投资建议。</b></p>
+<p>它输出的是候选清单，不预测涨跌，不保证收益。所有决策由你本人做出，风险由你本人承担。<b>系统当前明确处于「负期望 + 证据不足」状态，<code>go_live_gate</code> 每天都在这份报告里复述这句话——请尊重它。</b></p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec14" style="--ch:#2563eb">
+<div class="ch-head" style="border-color:#2563eb">
+<div class="ch-num" style="background:linear-gradient(135deg,#2563eb,#87a9f4)">十四</div>
+<div class="ch-title">复刻规格（实现级 · 不给源码也能重写）</div>
+</div>
+<div class="box note">
+<b class="t">本章的目的</b>
+<p>只拿这份文档、不给一行源码，也能重写出一套<b>行为等价</b>的系统。</p>
+<p>前十三章回答「为什么」，本章回答「到底怎么算」。所有数字都取自 <code>config.yaml</code>（2026-12-01 / V33.0 基线）与对应代码分支，凡代码与配置不一致处以代码为准并特别标注。</p>
+<p><b>读法</b>：先读 14.1 的口径总则（单位、字段、时点），再按池读 14.3~14.7，最后读 14.8~14.11（综合分、门禁、买卖、风控）。14.12 是逐条对拍的验收清单。</p>
+</div>
+<h3>14.1 复刻总则（先把这 10 条钉死，否则后面全错）</h3>
+<table class="tbl">
+<tr><th>#</th><th>规则</th><th>为什么复刻必须照做</th></tr>
+<tr><td>1</td><td><b>时点口径</b>：所有日线特征只用「截至 T-1 收盘」的 bar；盘中/尾盘用实时快照叠加到 T-1 序列的<b>末行</b>上</td><td>用含当日的 bar 算突破/均线就是前视偏差，回测会虚高</td></tr>
+<tr><td>2</td><td><b>价格口径</b>：复权价（QFQ）；成交额 <code>amount</code> 单位<b>千元</b>（下载层统一）；竞价快照的 <code>amount</code> 可能是<b>元</b> —— 量纲不一致时「额萎缩」检测不强行否决</td><td>曾因单位错误把「额萎缩」误杀整池</td></tr>
+<tr><td>3</td><td><b>市值口径</b>：<code>circ_mv</code> 单位<b>万元</b>；120 亿 = 1,200,000 万元。三处校验：取数层、写库层、启动体检</td><td>低于 120 亿的票不允许进入数据库</td></tr>
+<tr><td>4</td><td><b>换手口径</b>：一律用<b>自由流通换手率 <code>turnover_rate_f</code></b>（%）；缺失时用 <code>vol(手) × 100 × close / (circ_mv×1e4) × 100</code> 反算，<b>绝不降级为普通换手率</b></td><td>普通换手率按总股本算，会让同一只票在两个池得出相反结论</td></tr>
+<tr><td>5</td><td><b>量比口径</b>：<code>vol_ratio</code> = 当日成交量 / 过去 5 日（或 20 日）均量，以数据源返回值为准；缺失时用 <code>vol / vol_ma5</code> 兜底，<b>禁止 vr=0 误杀</b>（vr≤0 时取 max(昨 vr, 0.05)）</td><td>行情未推量比时，全池会被 0 值误杀</td></tr>
+<tr><td>6</td><td><b>MACD 口径</b>：一律折算成 <b>1× 柱</b> = <code>(DIF − DEA)</code>；2× 口径（<code>(diff−dea)×2</code>）读入时 <b>除以 2</b> 归一</td><td>混用 1×/2× 会让同一阈值时松时紧</td></tr>
+<tr><td>7</td><td><b>金额门槛动态化</b>：<code>门槛 = 流通市值 × 比例</code>（比例见各战法），不做「所有票同一个绝对金额」</td><td>1000 万对 10 亿票是大单、对 500 亿票是零头</td></tr>
+<tr><td>8</td><td><b>取整</b>：价格 <code>Decimal ROUND_HALF_UP</code> 到 0.01 元；股数整手 100 股；分批腿向下取整到整手</td><td>浮点会把 9.045 算成 9.0449</td></tr>
+<tr><td>9</td><td><b>缺失即跳过</b>：任何一层数据缺失 → 该层判定跳过（放行），但<b>信号输出改 0 分并写风险标签</b>的模式除外（见 14.8）</td><td>宁可放票，不可因单字段缺失清空整天信号</td></tr>
+<tr><td>10</td><td><b>可复现优先级</b>：<code>配置 &gt; 代码默认值</code>。下表标注「代码硬编码」的项，配置无法覆盖</td><td>复刻时以配置为准，代码默认值只在缺键时生效</td></tr>
+</table>
+<p><b>指标字典（复刻者必须逐项实现，字段名用原名）</b>：</p>
+<table class="tbl">
+<tr><th>指标</th><th>定义</th><th>出现出口</th></tr>
+<tr><td><code>ma5/ma10/ma20/ma60</code></td><td>收盘价 N 日简单均线</td><td>全池</td></tr>
+<tr><td><code>ma20_slope_5</code></td><td><code>(ma20 − ma20_5日前) / ma20_5日前 × 100</code>（<b>5 日斜率百分数</b>）</td><td>P1⑧、P4-01、P4-10</td></tr>
+<tr><td><code>bias_20</code></td><td><code>(close − ma20) / ma20 × 100</code></td><td>P1⑧⑩、P3-06、P5 全局</td></tr>
+<tr><td><code>vol_ma5 / vol_ma20</code></td><td>成交量 5/20 日均</td><td>全池</td></tr>
+<tr><td><code>vol_spike_ratio</code></td><td><code>vol / max(vol_ma5, vol_ma20)</code></td><td>统一放量口径</td></tr>
+<tr><td><code>winner_rate</code></td><td>获利盘比例（筹码分布中成本低于现价的筹码占比，%）</td><td>P1~P5</td></tr>
+<tr><td><code>cost_5th/50th/95th</code></td><td>筹码成本分位价（5%/50%/95% 筹码的成本价）</td><td>P2/P3/P5</td></tr>
+<tr><td><code>cyq_concentration</code></td><td>筹码集中度（筹码峰值附近集中程度，%）；<b>越低越集中越好</b></td><td>P2/P3/P4 打分</td></tr>
+<tr><td><code>high_20 / high_10d / low_60</code></td><td>近 20 日/10 日最高、近 60 日最低（<b>均不含当日</b>）</td><td>突破类</td></tr>
+<tr><td><code>atr_pct</code></td><td><code>ATR14 / close × 100</code></td><td>P2 防飞刀、P4 防火墙、出场宽度</td></tr>
+<tr><td><code>max_60d_pct</code></td><td>近 60 日最大涨幅（%）</td><td>P1⑥</td></tr>
+<tr><td><code>pct_chg_5d / pct_chg_20d</code></td><td>5/20 日累计涨幅（%）</td><td>P1⑤</td></tr>
+<tr><td><code>net_main_amount</code></td><td>主力净流入额（元；负=净流出）</td><td>全池</td></tr>
+<tr><td><code>inst_net_buy</code></td><td>机构净买入额（元）</td><td>P2-S2/S3、P3-04</td></tr>
+<tr><td><code>tail_vol_ratio</code></td><td>尾盘量比：14:40 后 <code>vol(now)/vol(14:40 锚)</code>，14:25–14:40 用 14:25 锚</td><td>P4 黄金门禁、P4 打分</td></tr>
+<tr><td><code>sector_beta</code></td><td>个股所属板块当日相对强度（0.7~1.5 裁剪）</td><td>P4/P5 板块加成</td></tr>
+<tr><td><code>fund_memory_score</code></td><td>股性记忆分（0~200，21 交易日半衰期指数衰减加权）</td><td>P1 融合</td></tr>
+</table>
+<h3>14.2 五池输出契约（每池必须产出的字段）</h3>
+<p>每条候选（命中战法后）输出统一结构：<code>{pool, code, name, 战法命中清单 hits, burst_score, surge_bonus, penalty, 综合分, 风险标签 risk_tags, 死因/否决原因, P1 基因分, detail{...}}</code>。</p>
+<ul>
+<li><code>burst_score</code>：池内 0~100 的「爆发分」（各池公式不同，见 14.3~14.7）。</li>
+<li><code>surge_bonus</code>：二波/再启动加分（0~16，经对数压缩，见 14.8）。</li>
+<li><code>penalty</code>：罚分（≥0），引擎罚与第三层风控罚相加。</li>
+<li><code>综合分</code>：最终排序/推送/落库用（公式见 14.8）。</li>
+<li><b>未命中任何战法</b> → 不产出信号（但保留死因，供阵亡追溯）。</li>
+</ul>
+<hr class="sep">
+<h3>14.3 P1 底仓评分（实现级公式，<code>score_calibration.compute_p1_multi_dim_smooth_score</code>）</h3>
+<h4>14.3.1 执行顺序</h4>
+<pre>① 左侧否决（不通过 → 直接 0 分淘汰）
+② 逐维插值打分（①~⑪）
+③ base_score = Σ(分项×系数) + 附加分
+④ 组合乘数（互斥链）+ 负形态折价 → clip[1.0, 1.15]
+⑤ 股性记忆凸组合 → final（cap 100）
+⑥ 计算 effective_pass_line，判定 passed</pre>
+<h4>14.3.2 左侧否决（放量豁免先于一切）</h4>
+<pre>break_left = (ma20_slope_5 &lt; −0.05)
+          or (ma60&gt;0 且 ma20 &lt; ma60×0.985)
+          or (bias_20 &lt; −12.0)
+
+exempt_1 = vol_ratio ≥ 1.4 且 pct_chg ≥ 2.5 且 close ≥ ma20
+exempt_2 = vol_ratio ≥ 2.5 且 pct_chg ≥ 4.0 且 close ≥ ma20×0.97
+
+若 break_left 且 非 exempt_1 且 非 exempt_2 → (0.0, False, "左侧极寒未放量，一票否决")</pre>
+<h4>14.3.3 十一个分项的插值表（<code>np.interp</code> 线性插值 + 端点外截断）</h4>
+<p><b>① 筹码真空（满分 14）</b>——真实换手率分段：</p>
+<pre>x = [0.0, 0.8, 1.5, 3.0, 5.0, 8.0]
+y = [0, 2, 6, 12, 16, 18] × (14/18)</pre>
+<p><b>② 趋势距离（满分 10）</b>——<code>dist% = (ma20−ma60)/ma60×100</code>：</p>
+<pre>x = [−5, 0, 2, 6, 12, 18]
+y = [0, 8, 16, 16, 6, 0] × (10/16)     # 2~6% 平台区满分，过度发散降分</pre>
+<p><b>③ 均线成熟（满分 8）</b>——<code>maturity = ma20/ma60</code>：</p>
+<pre>x = [0.95, 1.00, 1.02, 1.15, 1.30, 1.45]
+y = [0, 4, 12, 12, 4, 0] × (8/12)     # 1.02~1.15 成熟多头平台区</pre>
+<p><b>④ 资金攻击（满分 15）= 净流入强度(9) + 换手活跃度(6) 双因子独立计分</b>：</p>
+<pre>时间权重 tw = [0.2, 0.4, 0.6, 0.8, 1.0]  # 近5日，最早→最新
+加权净流入 = Σ(net_main_amount_i × tw_i)
+ratio = 加权净流入 / 近5日成交额合计
+
+因子1: x=[−0.05,0,0.02,0.05,0.10,0.20] → y=[0,0,3,6,8,10]，封顶 9
+因子2: activity = max(vol_ratio, turnover_rate_f/2)
+       x=[0.8,1.2,1.8,2.5,4.0] → y=[0,1,2.5,4.5,6]，封顶 6
+fund_score = min(因子1+因子2, 15)</pre>
+<p><b>⑤ 启动势能（满分 10）</b>：</p>
+<pre>score_pct : pct_chg_20d  x=[−10,0,5,12,18,25] → y=[0,2,6,6,2,0]
+score_vol : vol_ratio    x=[1.0,1.4,2.0,3.5]  → y=[0,2,4,3]
+突破奖励  : close &gt; high_10d×0.995 → +2，否则 0
+衰减因子  : pct_chg_5d  x=[0,5,12,18] → y=[1.0,1.0,0.88,0.90]   # &gt;12% 保留主升浪
+momentum = min(10, round((score_pct+score_vol+奖励)×衰减, 2))
+
+假突破惩罚: 若 is_breakout 且 vol_ratio&lt;1.25 → fake_penalty = −min(9, momentum×0.85)</pre>
+<p><b>⑥ 波段涨幅（满分 10）</b>——<code>max_60d_pct</code> 双峰曲线：</p>
+<pre>x = [−5, 3, 6, 9, 11, 14, 18, 22, 25, 30]
+y = [0, 6, 10, 8, 4, 8, 10, 8, 2, 0]      # 6% 与 18% 双峰，&gt;25% 归零</pre>
+<p><b>⑦ 黄金起爆（满分 12）</b>——按流通市值三档（亿元）：</p>
+<table class="tbl">
+<tr><th>档</th><th>涨幅曲线 <code>pct_chg→分</code></th><th>量比曲线 <code>vol_ratio→分</code></th></tr>
+<tr><td>&gt;500 亿</td><td>[1.0,2.5,4.5] → [0,8,4]</td><td>[1.0,1.4,2.0] → [0,4,4]</td></tr>
+<tr><td>300~500 亿</td><td>[1.5,3.5,5.5] → [0,8,4]</td><td>[1.2,1.6,2.2] → [0,4,4]</td></tr>
+<tr><td>&lt;300 亿</td><td>[1.5,3.0,5.5,8.0] → [0,6,8,4]</td><td>[1.3,1.8,2.5] → [0,4,4]</td></tr>
+</table>
+<p><code>golden_score = min(12, 涨幅分 + 量比分)</code></p>
+<p><b>⑧ 趋势健康（满分 4）</b>——<code>bias_20</code>：</p>
+<pre>x = [−15, −5, −2, 1, 4, 8]
+y = [0, 1.3, 3.3, 4.0, 3.3, 1.3]          # 贴线(1%)满分，双向偏离降分</pre>
+<p><b>⑨ 主升斜率（满分 9）</b>——<code>ma20_slope_5</code>：</p>
+<pre>x = [0, 1.2, 1.8, 2.8, 3.8, 5.5]
+y = [0, 3, 6, 8, 5, 0] × (9/8)            # 2.8% 附近满分，过快(&gt;3.8%)降分</pre>
+<p><b>⑩ 动态 PE（满分 3）</b>——<code>pe&gt;0</code> 时相对行业 75 分位 <code>q75</code>：</p>
+<pre>x = [0, q75×0.8, q75×1.2, q75×1.8, q75×2.5]
+y = [4, 4, 3, 1, 0] × (3/4)               # pe≤0 时该项 0 分</pre>
+<p><b>⑪ 高位熔断（扣分项）</b>——<code>bias_20</code>（只对正值插值）：</p>
+<pre>x = [0, 5, 8, 10, 12, 15]
+y = [3, 3, 2, 0, −4, −8]                  # 展示用 melt_score=max(y,0)，实际扣 melt_penalty=min(y,0)
+增强: 若 bias_20&gt;8 且 vol_ratio&lt;1.5 → melt_penalty × 1.5（高位+缩量 = 真泡沫）</pre>
+<h4>14.3.4 base_score 合成（系数是硬编码，配置不可改）</h4>
+<pre>base = 筹码真空×1.10 + 趋势距离×1.15 + 均线成熟×1.10
+     + 资金攻击×1.05 + 启动势能×0.85 + 波段涨幅×0.70
+     + 黄金起爆×0.80 + 趋势健康×1.10 + 主升斜率×1.05
+     + 动态PE×0.80
+     + 高位熔断扣分 + 假突破惩罚
+     + 行业动态加分×1.00 + 行业排名加分×1.00 + 板块趋势加分×1.00
+     + 市值加分×1.00 + 业绩预告加分×1.00 + 筹码集中加分×1.00
+     + 行业动量加分×1.00 + 量价背离惩罚×1.00 + 板块内RS排序×1.00
+     + 周线趋势×0.6 + 周线放量×0.5 + 周线量价组合×1.0</pre>
+<p><b>附加项定义</b>：</p>
+<ul>
+<li><b>行业排名加分</b>：<code>ind_rank ≤ 3 → 5.0</code>；<code>≤ 8 → 2.0</code>；否则 0。</li>
+<li><b>市值加分</b>：<code>500~1000 亿 → 2.0</code>；<code>1000~2000 亿 → 3.0</code>；<code>≥2000 亿 → 4.0</code>。</li>
+<li><b>周线趋势（满分 6）</b>：standard_full +6 / initial_full +4 / ma20_above_shake +2 / danger_flat 0 / below_ma60 −2 / short_align −4；不足 30 周历史 → 0（<code>safety.min_history_weeks: 30</code>）。</li>
+<li><b>周线放量（满分 4）</b>：warm_up_full +4 / warm_down +2 / flat +1 / surge_up_tired +1 / shrink_up −2 / surge_down −4。</li>
+<li><b>周线量价组合</b>：pullback_volume_shrink +1.0 / three_week_surge −1.0。</li>
+</ul>
+<h4>14.3.5 组合乘数（互斥链，按优先级取第一个命中；阈值来自 <code>strategies.p1.combo_multiplier</code>）</h4>
+<p>分项门槛速记：<code>chip_core</code> = 筹码≥8.5；<code>trend_core</code> = 趋势距离≥6.0 且 均线成熟≥4.5；<code>fund_core</code> = 资金≥8.0；<code>momentum_core</code> = 势能≥6.5 或 黄金起爆≥8.0；<code>healthy_core</code> = 趋势健康≥2.4 且 斜率≥4.2；<code>fund_shape_strong</code> = 净流入因子(满分9)≥4.0。</p>
+<pre>1) 顶级底仓共振:  [chip, trend, fund, healthy] 中 ≥3 件成立 且 (fund_core 或 fund_shape_strong)
+                  → top_tier = 1.15
+2) 硬科技共振:    行业∈{电子,计算机,通信} 且 fund_core 且 momentum_core
+                  → max(mult, top_tier×1.05)      # 最终 clip 到 1.15
+3) 筹码唤醒+资金修复: chip_core 且 fund_core 且 momentum_core → second_tier = 1.12
+4) 趋势动能共振:  trend_core 且 momentum_core 且 healthy_core → third_tier = 1.10
+5) 行业暗流建仓:  行业加分≥8.0 且 排名加分≥2.0 且 fund_core → industry_dark_flow = 1.08
+
+叠加（取 max，不累乘）：
+  资金形状唤醒: fund≥11.0 且 chip≥6.0 且 health≥2.0 → max(mult, 1.15)
+  资金脉冲确认: fund≥9.0 且 momentum≥5.0 且 chip≥5.0 → max(mult, 1.10)
+  业绩预增共振: 业绩加分≥2.0 且 fund≥10.0 且 趋势距离≥8.0 → max(mult, 1.10)
+  筹码集中共振: 集中加分≥2.0 且 health≥3.0 → max(mult, 1.08)
+  周线双强共振: 周线趋势≥4.5 且 周线放量≥2.5 → max(mult, 1.05)
+
+负形态折价（连乘到 anti_pattern）：
+  假突破惩罚&lt;0 → ×0.94；高位熔断&lt;0 → ×0.92
+  动态PE≤0.5 且 势能≥7.5 且 fund&lt;6.0 → ×0.95
+  量价背离惩罚 &lt; −1.5 → ×0.94
+
+最终乘数 = clip(mult × anti_pattern, 1.00, 1.15)</pre>
+<h4>14.3.6 融合与准入</h4>
+<pre>amplified = round(base × 最终乘数, 2)
+fm100     = clip(fund_memory_score / 200 × 100, 0, 100)
+final     = round((1−w)×amplified + w×fm100, 2)，w = fund_memory_weight_p1 = 0.2
+final     = min(final, 100)
+
+effective_pass_line = pass_line
+  若 势能≥8.0 且 fund≥10.0 且 假突破惩罚≥−2.0 且 ma20≥ma60×0.98 且 行业加分≥12.0
+  → pass_line − 4.0      # 战略三行业（电子/计算机/通信）资金+动能双强共振容错</pre>
+<p><b>入池双门（必须同时满足）</b>：</p>
+<table class="tbl">
+<tr><th>门</th><th>值（<code>strategies.p1.profiles.&lt;profile&gt;</code>）</th><th>说明</th></tr>
+<tr><td><code>pass_line</code></td><td>strict <b>46</b> / neutral <b>44</b> / relaxed <b>41</b></td><td>环境及格线（effective_pass_line 在此时可能 −4）</td></tr>
+<tr><td><code>min_score</code></td><td>strict <b>50</b> / neutral <b>42</b> / relaxed <b>36</b></td><td>该档绝对底（旧版全局 42 已按档细化）</td></tr>
+<tr><td>池容量</td><td><code>max_pool_size: 120</code></td><td>超出的按综合分截断，死因「超池上限·L1 名额限制」</td></tr>
+</table>
+<div class="box note">
+<p>⚠️ 与 4.3 节「min_score 42」的表述：42 是顶层兜底值；V38 起 profiles 内三档值优先（<code>thresholds._load_p1_min_score</code> 先读 profiles 再回退顶层）。复刻时按上表实现。</p>
+</div>
+<h4>14.3.7 P1 的四道形态闸（全部在评分前后强制执行）</h4>
+<p><b>A. 三档环境参数</b>（<code>profiles</code>，其余键为禁用阈值）：</p>
+<table class="tbl">
+<tr><th>参数</th><th>strict</th><th>neutral</th><th>relaxed</th></tr>
+<tr><td><code>trend_ma120_min_ratio</code>（close/MA120）</td><td>1.0</td><td>0.98</td><td>0.975</td></tr>
+<tr><td><code>trend_slope_fastpass</code></td><td>0.35</td><td>0.12</td><td>0.10</td></tr>
+<tr><td><code>near_ma20_min_ratio</code></td><td>0.99</td><td>0.985</td><td>0.982</td></tr>
+<tr><td><code>ma20_pregate_lookback / above_days</code></td><td>3 / 2</td><td>5 / 2</td><td>5 / 2</td></tr>
+<tr><td><code>macd_bar_kill</code>（绝对值兜底，元）</td><td>−0.08</td><td>−0.13</td><td>−0.16</td></tr>
+<tr><td><code>macd_bar_kill_pct</code>（现行口径，<b>% of close</b>，三值=分位标定）</td><td>[−0.4268,−0.5652,−0.6930]</td><td>[−0.5547,−0.6665,−0.7715]</td><td>[−0.6180,−0.7182,−0.8123]</td></tr>
+<tr><td><code>vol_divergence_ratio</code></td><td>0.9</td><td>0.85</td><td>0.82</td></tr>
+</table>
+<div class="box note">
+<b class="t">MACD 柱斩杀线现行口径</b>
+<p><code>macd_hist / close × 100 &lt; macd_bar_kill_pct[k]</code> 淘汰。旧绝对值仅作兼容兜底。<b>深海防线</b>：连续 2 日收盘 &lt; MA20 任何档位都淘汰。</p>
+</div>
+<p><b>B. 防一日游守卫</b>（<code>one_day_trip_guard</code>，直接否决 2 条 + 扣分 3 条）：</p>
+<table class="tbl">
+<tr><th>规则</th><th>条件</th><th>处置</th></tr>
+<tr><td>拉高回落</td><td><code>涨幅 ≥ 5.0</code> 且 <code>收盘位置 ≤ 0.32</code> 且 <code>自高点回落 ≥ 3.0%</code></td><td><b>直接否决</b></td></tr>
+<tr><td>放量闷杀</td><td><code>量比 ≥ 2.5</code> 且 <code>涨幅 ≤ −3.0%</code></td><td><b>直接否决</b></td></tr>
+<tr><td>高位长上影</td><td><code>上影占比 ≥ 0.50</code> 且 <code>3 日累计涨幅 ≥ 15.0%</code></td><td>扣 4.0</td></tr>
+<tr><td>跌深暴涨未站上 MA20</td><td><code>5 日跌幅 ≤ −8.0%</code> 且 <code>单日涨幅 ≥ 7.0%</code></td><td>扣 3.0</td></tr>
+<tr><td>5 日过热收盘偏弱</td><td><code>5 日涨幅 ≥ 30.0%</code> 且 <code>收盘位置 ≤ 0.45</code></td><td>扣 3.0</td></tr>
+</table>
+<div class="box note">
+<p>收盘位置 = <code>(close − low) / (high − low)</code>。</p>
+</div>
+<p><b>C. 个股行为惩罚</b>（<code>stock_behavior_penalty</code>）：回看 20 日，长上影命中 ≥3 次 或 盘中砸盘命中 ≥3 次 → 按程度扣 1.5 / 3.0 / 6.0，满罚 8.0。</p>
+<p><b>D. 千亿蓝筹加分</b>（<code>large_cap_bonus</code>）：流通 ≥1000 亿触发，<code>基础 1.5 + 趋势 1.5 + 资金连续流入(≥3日) 1.0 + 温和放量(量比 1.1~3.0 且涨幅 1~7%) 1.0</code>，<code>max_bonus: 5.0</code>，<code>turnover_relax_factor: 0.75</code>（大票换手门槛放宽系数）。</p>
+<hr class="sep">
+<h3>14.4 P2 竞价突袭（09:26，实现级）</h3>
+<h4>14.4.1 顺序</h4>
+<pre>① 票源 = P1 主池 ∪ 昨日 P5 名单
+② 全局否决（下方）→ 不通过即淘汰
+③ 黄金门禁（P2 口径，放宽版）
+④ 四战法并行（或关系），命中即打原子 ID
+⑤ burst_score 合成 + 罚分
+⑥ 输出：推送 + signal_log + 模拟盘按竞价价买入 + 结算昨日 P5 队列</pre>
+<h4>14.4.2 全局否决（按此顺序短路）</h4>
+<table class="tbl">
+<tr><th>步</th><th>条件</th><th>结果</th></tr>
+<tr><td>1</td><td>K 线为空 / <code>price ≤ 0</code> / <code>pre_close ≤ 0</code></td><td>硬否决</td></tr>
+<tr><td>2</td><td><code>vol_ratio &lt; 0.4</code> 或 <code>竞价涨幅 &lt; −6%</code></td><td>放弃</td></tr>
+<tr><td>3</td><td><code>is_p2_p5_veto</code>（A 股特色统一评分高风险：ST/退市/炸板恶化等）</td><td>否决</td></tr>
+<tr><td>4</td><td><code>circ_mv &lt; 1,200,000 万</code></td><td>否决</td></tr>
+<tr><td>5</td><td><code>open_bias20 &gt; 6.0%</code>（<code>open/ma20−1</code>）</td><td>否决</td></tr>
+<tr><td>6</td><td><code>竞价涨幅 &gt; 4.5%</code></td><td>否决</td></tr>
+<tr><td>7</td><td>昨日 <code>turnover_rate_f &lt; 3.5%</code></td><td>否决</td></tr>
+<tr><td>8</td><td><code>p2_core_screener_pass = False</code>（四战法全不中）</td><td>不出信号</td></tr>
+</table>
+<p><b>P2 黄金门禁口径</b>（<code>strict_golden_burst_ok(pool_key="p2")</code>）：<code>竞价涨幅 &gt; 1.0%</code> 且 <code>vol_ratio ≥ 1.2</code>；当筹码字段有效（<code>winner&gt;0 且 0.05×price &lt; cost_50th &lt; 20×price</code>）时，追加 <code>winner_rate &gt; 85</code> 且 <code>open &gt; cost_50th</code>。<b>筹码字段缺失/脏值不拦截</b>（由四战法自身兜底）。</p>
+<h4>14.4.3 四战法完整条件（AND）</h4>
+<table class="tbl">
+<tr><th>战法</th><th>昨日条件</th><th>今日竞价条件</th><th>防飞刀</th></tr>
+<tr><td><b>P2-01 主升浪确认</b></td><td><code>winner_rate &gt; 80</code></td><td><code>open &gt; cost_95th</code> 且 <code>open &gt; high_20</code> 且 <code>竞价涨幅 ∈ [1.0, 3.0]%</code> 且 <code>vol_ratio ≥ 1.8</code></td><td>昨 <code>atr_pct ≤ 8.0</code>；竞价额未相对昨全天萎缩（比 ≥0.05）</td></tr>
+<tr><td><b>P2-02 机构连贯发力</b></td><td><code>昨日涨幅 ∈ [4.0, 6.0]%</code> 且 昨 MACD 柱 &gt;0 且 <code>昨 vol_ratio ≥ 1.8</code></td><td><code>open &gt; ma5</code> 且 <code>竞价涨幅 ∈ [0.5, 2.5]%</code> 且 <code>vol_ma5 上穿 vol_ma20</code></td><td>昨 <code>主力净额 ≥ 0</code></td></tr>
+<tr><td><b>P2-03 无尽苍穹</b></td><td><code>winner_rate ≥ 90</code> 且 <code>inst_net_buy</code> 连续 2 日 &gt; 动态门槛（<code>0.006% × 流通市值</code>）且 <code>ma5&gt;ma20&gt;ma60</code></td><td><code>竞价涨幅 ∈ [1.0, 4.0]%</code> 且 <code>vol_ratio ≥ 1.5</code> 且 竞价换手 ≥1.2%</td><td>昨 <code>atr_pct ≤ 8.0</code>；竞价额 ≥ 昨全天×0.05</td></tr>
+<tr><td><b>P2-04 底仓重金点火</b></td><td>流通 ≥ 500 亿 且 <code>主力净流入 ≥ 0.018% × 流通市值</code> 且 近 20 日涨停 1~2 次</td><td><code>竞价涨幅 ∈ [2.0, 4.0]%</code> 且 强度 ≥ <code>0.0004 × 流通市值(万)</code> 且 <code>open &gt; cost_50th</code></td><td>—</td></tr>
+</table>
+<h4>14.4.4 burst_score（0~100）</h4>
+<pre>s_vol  = interp(vol_ratio,       [0,0.8,1.2,2.0,4.0,8.0], [0,20,50,80,95,100])
+s_fund = interp(资金万分比,        [0,1,2.5,5,8,15],        [0,30,60,85,100,100])
+         资金万分比 = net_main / (circ_mv亿×1e8) × 10000
+s_chip = interp(cyq_concentration, [5,10,15,20,25,30],      [100,100,70,40,20,0])
+
+raw = s_vol×0.3 + s_fund×0.3 + s_chip×0.2 + 10
+若 sort_weight_bonus &gt; 1 → raw += (bonus−1)×25
+T+1 记忆分（样本 ≥ t1_memory_min_samples 才生效）→ raw += t1_score，再 clip[0,100]
+burst = min(raw, 100)</pre>
+<h4>14.4.5 罚分要点（完整表见 7.1 与 USER_MANUAL 7.5）</h4>
+<p>连板 ≥3 且高开 &gt;5% +30；连板 ≥2 且高开 &gt;6% +20；昨涨停今高开 &gt;5% 且 vr≥3 <b>−15（奖励）</b>；昨涨停今高开 &gt;3% 且 vr≥2 −8；昨涨停今低开 0~−2% +10；低开 &lt;−2% +25；次新 &lt;10日 +25 / &lt;20日 +15；对倒嫌疑 +20；异常高开 +15；vr&lt;1.0 插值罚 0~40；低开插值罚 0~50；竞价乖离 MA20 &gt;10% +15；VWAP 深渊硬罚；开盘确认命中/未命中 ∓；板块冷 +12/+6；板块热 ×0.90/×0.95；regime 主升 ×boost / 退潮 ×relax；T+1 记忆为负追加。</p>
+<hr class="sep">
+<h3>14.5 P3 盘中（每 150 秒，实现级）</h3>
+<h4>14.5.1 池级硬闸（全部一票否决）</h4>
+<pre>涨幅 &gt; +5.0%           → 否决（不追高）
+涨幅 &lt; −1.5%           → 否决（已走坏）
+circ_mv &lt; 1,200,000 万 → 否决
+bias_20 &gt; 6.5%         → 否决（战略行业放宽 +2.5% → 9.0%）
+winner_rate &lt; 82.0     → 否决（机构型底线）
+突破阳线: vol/vol_ma5 &lt; 1.05 → 不算突破
+突破确认: price &lt; VWAP×(1−0.004) → 不确认
+巨头型: vol_ratio &lt; 1.2 → 不成立</pre>
+<h4>14.5.2 十五战法（core / aux / obs 三档，或关系）</h4>
+<table class="tbl">
+<tr><th>编号</th><th>档</th><th>完整条件（AND）</th></tr>
+<tr><td>P3-01 右侧起爆</td><td>core</td><td><code>涨幅 ∈ [2,5]%</code>；<code>预估量 ≥ 1.5×vol_ma5</code>；<code>winner ≥ 85</code>；<code>macd 柱刚翻红</code>；<code>vol_ma5 &gt; vol_ma20</code>；不破布林上轨；近 5 日阳量 &gt; 阴量×1.05；站稳 VWAP</td></tr>
+<tr><td>P3-02 均线回踩低吸</td><td>core</td><td><code>涨幅 ≤ 3%</code>；触及 MA20 且 <code>price ≤ 1.015×ma20</code>（或距 MA20 ≤1.5%）；站回 MA20 且 <code>ma5 ≥ ma20</code>；<code>预估量 ≤ 1.05×vol_ma5</code>；<code>macd 柱 ≥ 0</code>；<code>winner ≥ 80</code>；<code>真实换手 ≤ 20%</code>；<code>PB ≤ 10</code></td></tr>
+<tr><td>P3-03 单峰跃迁</td><td>aux</td><td><code>winner ≥ 90</code>；<code>price &gt; cost_95th</code>；<code>涨幅 ∈ [2,5]%</code>；<code>vol_ratio ≥ 1.5</code>；突破前 20 日高点（不含当日）；<code>RSI14 ≤ 80</code>；阳量压阴量；站稳 VWAP</td></tr>
+<tr><td>P3-04 巨头连贯发力</td><td>core</td><td><code>circ_mv ≥ 300 亿</code>；<code>主力净买 ≥ 0.035%×流通市值</code>；昨 <code>inst_net_buy ≥ 0.006%×流通市值</code>；<code>ma5&gt;ma20&gt;ma60</code>；<code>涨幅 ∈ [1.5,4.5]%</code>；<code>vol_ratio ≥ 1.2</code></td></tr>
+<tr><td>P3-05 平台/二次确认</td><td>aux</td><td><code>price &gt; 20 日高点(不含当日)</code>；<code>ma20 五日斜率 &gt; 1.0</code>；<code>vol_ratio ≥ 1.65</code>；<code>≥ cost_50th×1.05</code>；<code>主力净额 ≥ 0</code>；<code>atr_pct ≤ 6</code>；<code>macd 柱 &gt; 0</code></td></tr>
+<tr><td>P3-06 资金逆势托底</td><td>aux</td><td><code>涨幅 ∈ [2,5]%</code>；<code>主力净买 ≥ 0.025%×流通市值</code>；盘中未破 <code>昨收×0.99</code>；<code>vol_ratio ∈ [1.2,2.5]</code>；<code>真实换手 ≤ 20%</code>；<code>bias_20 ≤ 10%</code></td></tr>
+<tr><td>P3-07 倍量启动延续</td><td>core</td><td>昨 <code>vol ≥ 1.85×vol_ma5</code> 且 昨阳线 且 <code>ma5&gt;ma10&gt;ma20</code> 且 <code>ma20 斜率 ≥ 0.15</code>；今站上 MA5/MA10；<code>涨幅 ∈ [0.8,5]%</code>；<code>vol_ratio ≥ 1.15</code>；<code>winner ≥ 78</code></td></tr>
+<tr><td>P3-08 质量趋势底仓</td><td>core</td><td><code>PE ≤ 20</code>；<code>真实换手 &lt; 4%</code>；<code>close ≥ ma60×0.98</code>；<code>涨幅 ∈ [1.5,2.5]%</code>；<code>≥ cost_50th×1.05</code>；<code>winner ≥ 78</code></td></tr>
+<tr><td>P3-09 缩量分歧低吸</td><td>obs</td><td>市场缩量分 ≥0.7；<code>bias20 ∈ [−1.5%,+5%]</code>；`</td></tr>
+<tr><td>P3-10 均线粘合突破</td><td>aux(B1)</td><td>历史 ≥20 根；<code>(MA5/MA10/MA20 极差)/MA20 &lt; 1.5%</code>；<code>price ≥ ma20×1.02</code></td></tr>
+<tr><td>P3-11 RSI超跌反转</td><td>obs</td><td><code>RSI14 &lt; 30</code>；<code>涨幅 ∈ [−1.5,2]%</code>；<code>vol_ratio ≤ 1.2</code>；<code>较日内低点回升 ≥ 1%</code>；<code>bias20 ≥ −12%</code>；站稳 VWAP</td></tr>
+<tr><td>P3-12 单阳不破</td><td>obs</td><td>近 20 日最大量日非涨停 K；放量 ≥1.6×窗口均量；单阳前 4 日涨幅 ≥10%；创 60 日新高；其后 ≥3 日回调不破启动位；期间最高收盘涨幅 &lt;15%；盘中 <code>涨幅 ∈ [−1.5,4]%</code> 且站上启动位 且 <code>vol_ratio ∈ [1.0,3.0]</code></td></tr>
+<tr><td>P3-13 碎步突破</td><td>obs</td><td>近 6 日小实体(≤3.5%)+窄幅(振幅≤5%)+缩量横盘(均量≤1.25×20日均量)；<code>昨收 ≥ ma10×0.99</code>；盘中 <code>vol_ratio ≥ 1.5</code> 破近 15 日高点；<code>涨幅 ∈ [0.8,5]%</code>；<code>bias20 ≤ 8%</code></td></tr>
+<tr><td>P3-14 强势有序</td><td>aux</td><td><code>涨幅 ∈ [2,5]%</code>；<code>vol_ratio ∈ [1.5,3.0]</code>；<code>price ≥ VWAP×(1+0.002)</code>；<code>macd 柱 &gt; 0</code>；<code>low ≥ 昨收×0.995</code></td></tr>
+<tr><td>P3-15 MA5贴线再确认</td><td>aux</td><td><code>ma5&gt;ma10&gt;ma20</code>；`</td></tr>
+</table>
+<p><b>分档门禁（命中 ≠ 入池）</b>：<code>core ≥ 1 条</code> → 通过；否则 <code>aux ≥ 2 条</code> → 通过；否则仅 <code>obs</code> → 降级为 👁️ 观察信号（不入主池、不放行黄金门禁、不进正式 signal_log）。</p>
+<h4>14.5.3 burst_score</h4>
+<pre>s_momentum: rel = max(0,涨幅)/atr_pct(默认2.0)；factor = rel × vol_ratio
+            interp(factor, [0,0.5,1,2.5,5], [0,30,60,90,100])
+s_kill    : ratio = price/cost_95th
+            interp(ratio, [0.90,0.95,1.00,1.02,1.05], [0,30,60,90,100])；cost_95th≤0 → 50
+s_support : inflow = net_main/(circ_mv亿×1e8)×1000
+            interp(inflow, [0,0.5,2,5,10], [0,30,65,85,100])
+
+regime_boost: 主升/趋势/修复 → 1.08；退潮/主跌/空头 → 0.82；其它 → 0.96
+              regime_score ≥0.7 → max(,1.05)；&lt;0.35 → min(,0.88)
+hot_sector : mainline≥4 → +10；≥3 → +7；≥1.5 → +4；≤−2 → −8；else 若 regime&lt;0.35 → −3；clip[−10,12]
+
+raw = (s_momentum×0.4 + s_kill×0.3 + s_support×0.3) × regime_boost
+    + hot_sector + 财务质量分(±2)
+    + 12（若站稳 VWAP，且 raw = max(raw, 85)）
+    + 战法专属：右侧起爆 +10 / 均线回踩 +6 / 巨头 +6 / 倍量 +7
+    + 连板加权：3板且封单≥1亿 +8；3板 +5；2板 +3
+    + 开盘分型：高开高走站稳VWAP +15；高开低走破VWAP −20；低开高走翻正 +10；低开低走扩大 −30
+    + 周线 buff（复用 P1 weekly，同 14.3.4）
+    + 大盘温度 ±1.5（层温度分×0.5）
+    + 二波/再启动 surge_bonus（0~16 对数压缩）
+
+结构加成：core=0 → raw×0.85；core=1 → ×1.03；core≥2 → ×1.08
+          aux 命中数 n → +min(6, n×1.5)；obs 命中数 n → +min(2, n×0.3)
+burst = clip(raw, 0, 100)</pre>
+<p><b>罚分（叠加到 penalty）</b>：跟风拉升 +18；独自点火 +28；另有量化预警两档 +15/+10（按触发项）。</p>
+<hr class="sep">
+<h3>14.6 P4 盘尾（14:31/36/41/46/51 五拍，实现级）</h3>
+<h4>14.6.1 时段闸（分钟数，自 0:00 起）与全局否决</h4>
+<p>时段：<code>570</code>(09:30) 开盘、<code>690</code>(11:30) 午收、<code>780</code>(13:00) 午开、<code>870</code>(14:30) 观察窗、<code>875</code>(14:35) 黄金窗口（可出信号）、<code>885</code>(14:45) 尾段收紧、<code>895</code>(14:55) 冻结窗、<code>900</code>(15:00) 收市。<b>14:35 前不出信号，14:55 后不出新信号。</b></p>
+<p>全局否决（任一命中即淘汰）：</p>
+<table class="tbl">
+<tr><th>条件</th><th>阈值</th></tr>
+<tr><td>流通市值 &lt;</td><td>1,200,000 万</td></tr>
+<tr><td><code>winner_rate</code> &lt;</td><td>82.0</td></tr>
+<tr><td>尾盘主力净流出恢复 &gt;</td><td>1.2%（<code>global_fund_reflow_pct_max</code>）</td></tr>
+<tr><td>上影占比 &gt;</td><td>0.02（<code>global_upper_shadow_ratio_max</code>）</td></tr>
+<tr><td>高换手 &gt;12% 但无上影/资金确认</td><td><code>global_upper_turnover_f_min: 12.0</code></td></tr>
+<tr><td>收盘 &lt; MA60×0.98（MA60 下行否决）</td><td><code>ma60_downtrend_rel: 0.98</code></td></tr>
+<tr><td>HiThink 炸板池（回开次数&gt;0）</td><td>直接否决</td></tr>
+<tr><td>尾盘快照太旧（&gt;45 分钟）</td><td>直接拒绝（<code>tail_snapshot_max_age_min: 45</code>）</td></tr>
+</table>
+<h4>14.6.2 十七战法（15 正选 + 2 观察，AND）</h4>
+<table class="tbl">
+<tr><th>编号</th><th>档</th><th>完整条件</th></tr>
+<tr><td>P4-01 光头阳线抢筹</td><td>正选</td><td><code>close ≥ high×0.992</code>；<code>涨幅 ∈ [3,5.5]%</code>；<code>vol_ratio ≥ 1.5</code>；<code>winner ≥ 86</code>；<code>ma20 五日斜率 ≥ 0.5</code></td></tr>
+<tr><td>P4-02 筹码锁死创新高</td><td>正选</td><td><code>winner ≥ 92</code>；<code>price &gt; cost_95th</code>；收盘创「不含当日」20 日新高；当日缩量(<code>vol ≤ vol_ma5</code>)；<code>真实换手 ∈ [1,9]%</code></td></tr>
+<tr><td>P4-03 均线缩量低吸</td><td>正选</td><td><code>ma5&gt;ma20&gt;ma60</code>；<code>涨幅 ∈ [−1,2]%</code>；盘中触及 MA20/MA5 回踩带(<code>×1.01</code>)；尾盘站稳；<code>量 &lt; 0.8×vol_ma5</code>；<code>macd 柱 &gt; 0</code>；<code>winner &lt; 80</code> 才放行（防飞刀）</td></tr>
+<tr><td>P4-04 强势洗盘承接</td><td>正选</td><td>多头排列；触及 <code>MA5×1.005</code>；尾盘收在 MA5 上；<code>主力净买 ≥ 0.028%×流通市值</code>；<code>涨幅 ∈ [1,4]%</code>；<code>vol_ratio ≥ 1.5</code>；<code>换手 ≤ 12%</code>；MACD 死叉前兆拦截</td></tr>
+<tr><td>P4-05 动能突破共振</td><td>正选</td><td><code>ma5&gt;ma20&gt;ma60</code>；收盘站上「不含当日」20 日高点；<code>主力净买 &gt; 0.024%×流通市值</code>；<code>量 ≥ 0.45×vol_ma5</code>；<code>atr_pct ≤ 6%</code>；<code>bias ≤ 12%</code>；筹码重压拦截</td></tr>
+<tr><td>P4-06 底仓趋势延续</td><td>正选</td><td>P1 底仓分 ≥ 50；<code>ma20 五日斜率 ≥ 0.3</code>；<code>bias20 ≤ 5%</code>；<code>vol_ratio ≤ 2.5</code>；<code>上影 ≤ 2.5%</code></td></tr>
+<tr><td>P4-07 连板缩量整理</td><td>正选</td><td>近 3 日有涨停且距涨停 ≤3 天；整理期 <code>涨幅 ∈ [0.5,3.5]%</code>；<code>vol_ratio &lt; 1.1</code>；站稳 MA5 且 <code>bias5 ≤ 5%</code>；<code>macd 柱 &gt; 0</code>；<code>winner ≥ 78</code>；<code>ma5 &gt; ma10</code></td></tr>
+<tr><td>P4-08 双均线金叉确认</td><td>正选</td><td>MA5/MA20 金叉窗口 ≤2 日；<code>涨幅 ∈ [1,4.5]%</code>；<code>vol_ratio ≥ 1.1</code>；<code>winner ≥ 78</code>；<b>MACD 必须为正</b></td></tr>
+<tr><td>P4-11 长下影破位收回</td><td>正选</td><td>盘中低点有效跌破近 20 日(不含当日)最低价(<code>×0.998</code>)；尾盘收回支撑上方(<code>×0.998</code>)；下影 ≥ 实体×1.5 且 下影/振幅 ≥ 0.5；<code>vol_ratio ≥ 1.2</code>；<code>涨幅 ∈ [−5,3.5]%</code></td></tr>
+<tr><td>P4-12 均线多头放量精选</td><td>正选</td><td><code>ma5&gt;ma10&gt;ma20</code> 且 <code>price ≥ ma5</code>；<code>vol_ratio ∈ [2.0,6.0]</code>；<code>0 &lt; PE ≤ 100</code>；申万 L1 行业指数 <code>MA5 &gt; MA10</code>（行业数据缺失按不通过）；<code>涨幅 ∈ [1,4.5]%</code></td></tr>
+<tr><td>P4-13 倍量过左峰</td><td>正选</td><td>当日量 ≥ 前 5 日均量×倍量阈值；存在「左峰」且距今 ≤ 天数上限；<code>close ≥ 左峰×突破阈值</code>；<code>涨幅 ∈ 区间</code> 且 <code>vol_ratio ≥</code> 下限；<code>离 ma20 乖离 ≤ 上限</code></td></tr>
+<tr><td>P4-14 老鸭头</td><td>正选</td><td><code>ma5 &gt; ma10×mult</code> 且 ma20 向上；近 N 日出现过 MA5 上穿 MA10；金叉后回调低点 ≥ <code>ma20×鼻位容差</code>；<code>price &gt; ma5 &gt; ma10</code> 且涨幅/量比达标；<code>winner ≥ 地板</code></td></tr>
+<tr><td>P4-15 N字反转</td><td>正选</td><td>回溯窗口「低—高—低」三点：<code>B/A−1 ≥ 涨幅下限</code>；回调 <code>(B−C)/B</code> 在区间内；C 之后现价重新上攻并站上 C 上方一定幅度；<code>macd ≥ 0</code>；<code>ma60 向上</code>；<code>vol_ratio ≥ 1.2</code></td></tr>
+<tr><td>P4-16 尾盘放量收高</td><td>验证档</td><td><code>涨幅 ∈ [1.5,5]%</code>；<code>close ≥ high×0.975</code>；<code>vol_ratio ≥ 1.2</code>；<code>macd 柱 &gt; 0</code></td></tr>
+<tr><td>P4-17 缩量回踩十日线</td><td>验证档</td><td><code>ma10 &gt; ma20</code>；<code>涨幅 ∈ [−1.5,2]%</code>；<code>low ≤ ma10×1.01</code>；<code>close ≥ ma10×0.995</code>；<code>vol_ratio ≤ 1.0</code></td></tr>
+<tr><td>P4-09 两点半加速</td><td>观察</td><td><code>涨幅 ∈ [2,6]%</code>；<code>price ≥ high×0.992</code>；<code>较日内低点回升 ≥ 1.5%</code>；<code>上影 ≤ 2%</code>；<code>vol_ratio ≥ 1.5</code>；<code>换手 ≤ 25%</code>；<code>price ≥ open</code></td></tr>
+<tr><td>P4-10 水位突破确认</td><td>观察</td><td>昨 H/L/C 算 R-breaker：<code>P=(H+L+C)/3</code>、<code>R1=2P−L</code>、<code>S1=2P−H</code>；<code>price ≥ R1</code> 且 <code>≥ Pivot</code>；<code>涨幅 ∈ [1.5,6]%</code>；<code>vol_ratio ≥ 1.0</code>；<code>上影 ≤ 2.5%</code></td></tr>
+</table>
+<div class="box note">
+<p>观察档只产生 👁️ 观察信号；验证档（P4-16/17）命中但不独占门禁豁免。</p>
+</div>
+<h4>14.6.3 burst_score（尾盘四因子）</h4>
+<pre>s_vol   = interp(vol_ratio,   [0,0.8,1.2,2.0,4.0], [0,30,60,90,100])
+s_fund  = interp(inflow千分比, [0,0.5,2.0,5.0,10.0], [0,30,65,85,100])
+          inflow千分比 = amount(元)/(circ_mv亿×1e8)×1000
+s_chip  = interp(cyq_concentration, [5,10,15,20,25,30], [100,100,70,40,20,0])
+s_tail  = interp(tail_vol_ratio, [0.5,1.0,1.5,3.0,5.0], [10,50,70,95,100])  # 无 tail_vol_ratio → 0
+
+raw = s_vol×0.25 + s_fund×0.30 + s_chip×0.20 + s_tail×0.25
+若 (vol_ratio&lt;0.6 或 cyq&gt;25) → burst = min(raw, 50)；否则 min(raw, 100)
+
+burst += 板块加成(β≥1.2→+6 / ≥1.1→+3 / &lt;0.9→−3) + 财务质量分(±2) ；clip[0,100]</pre>
+<h4>14.6.4 尾盘五类罚分帽（<code>tail_penalty_cap_*</code>，组内封顶防单一维度吃光）</h4>
+<table class="tbl">
+<tr><th>组</th><th>上限</th><th>说明</th></tr>
+<tr><td>陷阱类 trap</td><td>35.0</td><td>诱多/派发形态</td></tr>
+<tr><td>资金类 flow</td><td>100.0</td><td>资金背离</td></tr>
+<tr><td>板性类 board</td><td>20.0</td><td>板块联动</td></tr>
+<tr><td>流动性 liquidity</td><td>30.0</td><td>量能/流动性</td></tr>
+<tr><td>拉伸类 stretch</td><td>25.0</td><td>极端涨幅/位置</td></tr>
+</table>
+<p><b>Edge Bonus</b>：<code>tail_edge_bonus_max: 10.0</code>，<code>收盘位置强/中 = 0.9/0.75</code>，<code>VWAP 站稳容差 0.001</code>，总加分上限 <code>tail_edge_total_bonus_max: 20.0</code>。</p>
+<h4>14.6.5 仓位阶梯（P4）</h4>
+<pre>基准 0.10 / 上限 0.20 / 下限 0.04
+分数刻度 floor=45，ceiling=85：score≤45 → 系数 0.30；score≥85 → 1.00；其间线性
+进仓最低分 50.0</pre>
+<hr class="sep">
+<h3>14.7 P5 盘后（20:05，实现级）</h3>
+<h4>14.7.1 顺序与池级参数</h4>
+<p>票源 = 当日 P1 底仓（共用 <code>p1_cache</code>，非独立全市场扫描）。</p>
+<pre>winner_floor 80（不足罚 5）；bias_20 区间 [−15, +12]%
+MA 乖离补偿 + VWAP 惩罚开启；burst 刻度 [0,100]
+仓位：基准 0.10 / 上限 0.20 / 下限 0.04，刻度 floor 45 / ceiling 85</pre>
+<h4>14.7.2 二十七战法（动作档：核心 / 辅助 / 追涨 / 低吸 / 观察）</h4>
+<p>见 4.7 表（P5-01~P5-27）及 5.3 编号代际。<b>P5-28~P5-33 为后续新增</b>（龙回头下影承接/首板回踩情绪点/高量柱攻防线/金叉共振回踩/缩量回踩十日线/温和放量新高资金配合），其动作档见 <code>_P5_ACTION_PRIORITY</code> 唯一来源：<b>P5-32/33 为验证档（清单外→保守放行）</b>。</p>
+<p><b>关键参数组（<code>strategies.p5</code> s1~s20 语义映射，配置值）</b>：</p>
+<table class="tbl">
+<tr><th>组</th><th>键:值</th></tr>
+<tr><td>强势追涨</td><td><code>s1_winner_min</code>85 / <code>s1_vr_min</code>1.6 / <code>s1_pct</code>4~5.5 / <code>s1_upper_shadow_ratio_fly_gt</code>0.04</td></tr>
+<tr><td>放量确认</td><td><code>s2_winner_min</code>80 / <code>s2_vol_over_vma5_mult</code>1.8 / <code>s2_cost95_to_close_ratio_fly_lt</code>1.05</td></tr>
+<tr><td>资金强度</td><td><code>s3_net_main_ratio_of_float_mv</code>0.0004</td></tr>
+<tr><td>趋势质量</td><td><code>s4_winner_min</code>88 / <code>s4_ma20_slope_min</code>1.0 / <code>s4_vol_over_vma5_max_mult</code>1.5</td></tr>
+<tr><td>小市值过滤</td><td><code>s5_circ_mv_fly_lt_wan</code>500000（&lt;50 亿剔除）</td></tr>
+<tr><td>缩量回踩</td><td><code>s6_inst_sum3</code>0.00012 / <code>s6_pct</code>−3~0 / <code>s6_vol_under_vma5</code>0.8 / <code>s6_net_main_fly</code>0.00035</td></tr>
+<tr><td>低吸估值</td><td><code>s7_pct</code>−2~2.5 / <code>s7_pe_max</code>30 / <code>s7_circ_mv_min_wan</code>1,200,000</td></tr>
+<tr><td>中票资金</td><td><code>s8_circ_mv</code>120~500 亿 / <code>s8_net_main</code>0.00028 / <code>s8_turnover_f</code>3.6~14</td></tr>
+<tr><td>价值低波</td><td><code>s10_pe_max</code>25 / <code>s10_ps_max</code>5 / <code>s10_atr_pct_max</code>3.5 / <code>s10_winner_fly_lt</code>60</td></tr>
+<tr><td>箱体突破</td><td><code>s12_break_min_pct</code>0.35 / <code>s12_ma20_touch_max_mult</code>1.022 / <code>s12_pct</code>−1.2~4.8 / <code>s12_box_range</code>0.055~0.36 / <code>s12_winner_min</code>74 / <code>s12_vr_min</code>0.9</td></tr>
+<tr><td>均线粘合→发散</td><td><code>s13_cohesion_max_pct</code>2.85 / <code>s13_spread_min_pct</code>2.05 / <code>s13_ma20_slope_min</code>0.45 / <code>s13_pct</code>−0.8~6.2 / <code>s13_winner_min</code>72 / <code>s13_vr_min</code>0.95</td></tr>
+<tr><td>外部移植 15~20</td><td><code>s16_pct</code>0.5~6/<code>s16_vr_min</code>1.0/<code>s16_winner_min</code>74；<code>s17</code>0.5~6/1.0/72；<code>s18_vol_mult</code>1.2/<code>s18_pct_high</code>7.0；<code>s19</code>−1~5.5/70/需站上零轴；<code>s20</code>above_low_min 30%/from_high_max 25%/pct −2~6.5</td></tr>
+</table>
+<h4>14.7.3 burst_score（位置化量能 + 三维共振，非线性叠加命中数）</h4>
+<pre>① 位置化量能映射 s_vol（筹码×乖离分情况，见下表）
+② 三维 dim_score：A资金底座/B结构买点/C趋势量价，各命中 +10
+③ 交叉加成 cross_bonus：A同C +8；A同B +6；B同C +6；三者全 +12
+④ 板块加成 board_bonus：β≥1.2→+6 / ≥1.1→+3 / &lt;0.9→−3（β 裁剪[0.7,1.5]）
+
+raw_base = 48.0 + s_vol×0.18 + dim_score + cross_bonus + board_bonus
+burst    = min(raw_base, 100)
+后处理：MA 动能补偿 → ×(VWAP 乘子，软/硬/尾盘脉冲，见 10.3) → 战略赛道 +2 → 连板次日溢价(±) 
+        → winner 地板软扣 → 财务 ±2 → 大盘温度 ±2.5 → A股特色加权(total_boost×0.2)</pre>
+<p><b>位置化量能 <code>s_vol</code>（<code>_map_vr</code>，分四档）</b>：</p>
+<table class="tbl">
+<tr><th>档</th><th>条件</th><th>量比→分 曲线</th></tr>
+<tr><td>低获利/小乖离</td><td>`winner&lt;60 或</td><td>bias20</td></tr>
+<tr><td>中获利</td><td><code>60≤winner≤85</code></td><td>[0,0.8,1.0,1.5,2.5,3.5,4.5] → [0,18,35,70,88,76,60]</td></tr>
+<tr><td>高获利·缩量</td><td><code>winner&gt;85 且 vr&lt;1.0</code></td><td>[0,0.6,0.8,1.0,1.5,2.5,4.0] → [0,25,55,92,100,96,84]</td></tr>
+<tr><td>高获利·放量</td><td><code>winner&gt;85 且 vr≥1.0</code></td><td>[0,0.8,1.2,2.0,2.5,3.5,4.5] → [0,20,50,78,72,48,28]</td></tr>
+</table>
+<div class="box note">
+<p>这张表是 P5 最核心的「高获利盘 + 高位爆量 = 派发」的数学表达：同样 vr=3.5，高获利缩量票给 96 分、高获利放量票只给 48 分。</p>
+</div>
+<h4>14.7.4 三层防伪（必须实现，否则 P5 会把出货票当强势票）</h4>
+<ol>
+<li><b>均线动能补偿</b>（<code>_apply_p5_ma_kinetic_to_burst</code>）：健康乖离带内不因乖离小扣分；斜率大反向奖励 ×1.25~1.35（插值高位 2.0%）。过热（乖离&gt;16%）按流通市值折扣 ×0.85（≥300 亿）/×0.95（≥120 亿）。</li>
+<li><b>VWAP 惩罚</b>：软偏离 &gt;1.8% 降分；硬偏离 &gt;3.5% 乘数 ×0.55；尾盘最后 15 分钟脉冲 &gt;1.2% 再 ×0.72。</li>
+<li><b>防飞刀</b>：<code>换手 &gt;8% 且 涨幅 &lt;1%</code> → 疑似出货直接拦；<code>sector_beta &lt; 0.9</code> → 逆势票拦。</li>
+</ol>
+<h4>14.7.5 P5 动作档判定（<code>p5_hits_are_actionable</code>）</h4>
+<pre>若 命中清单非空 且 至少一条命中 ∈ {追涨,低吸,核心,辅助} → 可交易（进池）
+若 全部命中 ∈ {观察} → 仅观察，不进池
+清单外战法名 → 保守放行（unknown = 可交易），防「忘登记 → 静默失效」</pre>
+<hr class="sep">
+<h3>14.8 综合分与排序（<code>core/scan/pipeline.py</code>，最关键的合成公式）</h3>
+<div class="box note">
+<b class="t">这是「同一天同一票为什么在 P3 出现、P4 没出现」的最终裁决公式。</b>
+<p>复刻时必须逐项实现。</p>
+</div>
+<pre>raw_score = P1基因分×w_gene + burst×pw×w_burst + surge_eff − penalty + 资金共振分
+
+其中：
+  资金共振分 = capital_resonance_score × crs_w × pw
+              crs_w: p2=0.05 / p3=0.04 / p4=0.035 / p5=0.03
+  含金共振: 命中黄金门禁战法 → 权重改 (0.35, 0.65)
+  假龙重罚: 空板且含金 → adjusted_burst −= 20，并打 💣[假龙重罚]
+
+final_score = raw_score × regime_mult × sector_mult × decay_factor × safety_eff
+              再 × crowd_mult（拥挤度） × p3_guard_mult（P3 防追高，仅 P3）</pre>
+<p><b>各乘子定义</b>：</p>
+<table class="tbl">
+<tr><th>乘子</th><th>取值逻辑</th></tr>
+<tr><td><code>w_gene / w_burst</code>（基底权重）</td><td>退潮市/主跌浪/退潮防守 → (0.60, 0.40)；趋势市/主升浪/趋势主升 → (0.30, 0.70)；其它 → (0.40, 0.60)</td></tr>
+<tr><td><code>regime_mult</code>（市值×环境）</td><td>退潮档：🐎小票 ×0.70 / 🦍🐘大票 ×1.20 / 其它 ×0.85；主升档：🐎 ×1.20 / 🦍🐘 ×0.90 / 其它 ×1.15；其它档 1.0</td></tr>
+<tr><td><code>sector_mult</code></td><td>板块强度乘数（P4 特殊：β≥1.2 → ×min(1.5,β)；β≤0.9 → ×max(0.7,β)）</td></tr>
+<tr><td><code>decay_factor</code></td><td>见 14.8.1</td></tr>
+<tr><td><code>safety_eff</code></td><td>安全因子（高位乖离/短期超买/脱离筹码三项；有 relief 标记则豁免对应项），clip[0.5,1.2]</td></tr>
+<tr><td><code>crowd_mult</code></td><td>拥挤度惩罚乘子（按板块强度分档量比 + 上影 + 换手）</td></tr>
+<tr><td><code>p3_guard_mult</code></td><td>P3 右侧防追高（仅 P3）</td></tr>
+</table>
+<p><b>burst 预调整（在代入综合分之前）</b>：</p>
+<pre>burst_adj = burst_soft_cap(burst)              # soft 94 以下不变，之上对数压向 hard 102
+burst_adj = dampen_burst_by_extremes(burst_adj, p1_gene, vr_r, pct_r, trf_r, main_r)
+   gene_weak = clip((72−p1_gene)/28, 0, 1)
+   liq_hot   = clip((vr_r+trf_r)/2 − 0.78, 0, 1)
+   price_hot = clip(pct_r − 0.82, 0, 1)
+   fund_cold = clip(0.72 − main_r, 0, 1)
+   stress = gene_weak × liq_hot × price_hot × (0.35 + 0.65×fund_cold)
+   mult   = clip(1.0 − 0.42×stress, 0.55, 1.0)     # 一日游妖票温和下调
+surge_eff = compress_surge_bonus(surge_bonus)   # 前10分原值，之后对数压缩渐近于16</pre>
+<h4>14.8.1 decay_factor（量价衰减，<code>_calc_decay_factor_atr</code>）</h4>
+<pre>if 数据 &lt; 5 根 → 1.0
+atr_pct &gt; 4.5 → half_life = 2.0；atr_pct &lt; 2.5 → half_life = 10.0；else half_life = 5.0
+if vol_ratio &gt; 1.2 或 price ≥ 近60日最高 → 1.0
+否则：对近 60 日「放量日(vol&gt;1.2×vol_ma5)」计数 → 按半衰期指数衰减得到 decay（&lt;1）</pre>
+<div class="box note">
+<p>语义：<b>没量又没新高</b>的反弹，按半衰期打折——离上一次放量越久、衰减越深。</p>
+</div>
+<p><b>推送门槛（<code>novice_guard.push_min_score</code>）</b>：P1 60 / P2 50 / P3 50 / P4 55 / P5 70 —— 低于此分<b>入池但不推送</b>。P2–P5 统一底线：综合分 ≥ 30 才允许企微推送。</p>
+<hr class="sep">
+<h3>14.9 门禁与过滤器（实现级）</h3>
+<h4>14.9.1 黄金门禁（<code>strict_golden_burst_ok</code>，按池固定口径）</h4>
+<table class="tbl">
+<tr><th>池</th><th>条件（AND）</th></tr>
+<tr><td><b>P2</b></td><td><code>竞价涨幅 &gt; 1.0%</code> 且 <code>vr ≥ 1.2</code>；筹码有效时追加 <code>winner&gt;85 且 open&gt;cost_50th</code></td></tr>
+<tr><td><b>P3</b></td><td><code>涨幅 &gt; 1.2%</code> 且 <code>vr ≥ 1.2</code>；有量额时须 <code>price &gt; VWAP 且 macd 柱 &gt; 0</code>，无量额时仅须 <code>macd 柱 &gt; 0</code></td></tr>
+<tr><td><b>P4</b></td><td><code>涨幅 ∈ (2.0, 8.0)%</code> 且 <code>vr ≥ 1.1</code>；<code>tail_vol_ratio &gt; 1.5</code>（未写入时不卡）；<code>上影 &lt; 2.8%</code>；<code>主力净额 &gt; 0</code></td></tr>
+<tr><td><b>P5</b></td><td><code>vr ≥ 1.1</code> 且 <code>涨幅 ∈ (2.0, 7.0)%</code>；<code>主力净额 &gt; 0</code>；<code>price &gt; ma20 且 price &gt; ma5</code></td></tr>
+</table>
+<h4>14.9.2 五层信号过滤器（<code>core/signal_filter.py</code>，当前 shadow）</h4>
+<table class="tbl">
+<tr><th>层</th><th>默认阈值</th><th>行为</th></tr>
+<tr><td>L1 基础分</td><td><code>L1_base_score 50.0</code></td><td>综合分 &lt; 50 标风险</td></tr>
+<tr><td>L2 资金真实性</td><td><code>net_main ≥ 200 万</code>；<code>turnover_f ∈ [0.8, 12.0]%</code></td><td>主力净流出/换手过低过高</td></tr>
+<tr><td>L3 异常形态</td><td><code>上影 ≤ 4.5%</code>；<code>bias20 ≤ 12.0%</code>；连阴 ≤ 2 根</td><td>形态异常</td></tr>
+<tr><td>L4 流动性</td><td><code>circ_mv ≥ 50 亿</code>；流动性分 ≥40（市值/换手/成交额三因子加权，上限各 30/30/40）</td><td>流动性不足</td></tr>
+<tr><td>L5 基本面</td><td>PE/PB/ROE 合理性（随信号字段）</td><td>基本面异常</td></tr>
+</table>
+<ul>
+<li><b>短路语义</b>：任一不通过 → 否决；<b>缺数据 → 跳过该层</b>（放行）；抛异常 → pipeline 捕获放行（fail-open）。</li>
+<li><b>模式</b>：<code>disabled</code>=不做；<code>shadow</code>=只标注+统计（当前）；<code>enforce</code>=真拦。</li>
+<li><b>标定依据</b>：122 条真实信号回放，拒绝率 31.1%，通过组 −0.91% vs 拒绝组 −3.40%（差 +2.49%）。</li>
+</ul>
+<h4>14.9.3 三层风险引擎（<code>risk_control_engine.py</code>）</h4>
+<pre>一层硬否决：K 线空 / 价格无效 → 直接淘汰（唯一不可豁免层）
+二层右侧攻击确认：趋势/量价结构确认
+三层标签预警：其余风险转 risk_tags + 软降权
+ui_alert_only=true 时：除一层硬否决外全部转「标签+降权」而非拦杀
+风控罚分并入 penalty：deduct_burst_score=true 时 burst 扣 wind penalty（最低 0）</pre>
+<hr class="sep">
+<h3>14.10 模拟盘买入 / 卖出（实现级状态机，复刻的核心）</h3>
+<h4>14.10.1 买入</h4>
+<pre>票源：P3/P4 正式信号 + P5 次日队列（P1/P2 当日不参与；P5 在 09:26 按竞价价结算）
+排除：观察池、执行层级 C、建议仓位 0%、现价 ≤0、非法 pool
+买入价 = 信号现价 × (1 + 滑点 0.1%)；偏离上一现价 &gt;20% 视为无效报价不动
+单票仓位 = clamp(1.67% × 当日在册净值, 4 万, 6 万)    # U2 净值 clamp
+整手 100 股；成交价夹逼到 [low, high]；一字涨停买不进(SKIP_LIMIT_UP)；跌停卖不出(SKIP_LIMIT_DOWN)</pre>
+<p><b>开仓前的五道闸（全过才建仓）</b>：</p>
+<ol>
+<li><code>max_positions: 60</code>（名义上限；U13 实际有效目标 40±10 只）</li>
+<li>同行业 ≤ <code>max_per_sector: 3</code> 只</li>
+<li>组合热度：Σ在险 / 净值 ≤ <code>portfolio_risk_pct: 6%</code>（在险 = 股数×(入场价−止损价)）</li>
+<li>熔断：单日净值跌 ≤<code>cb_daily_loss_pct −2.5%</code> 或 连亏 <code>cb_consecutive_losses 3</code> 笔 → 冷却 <code>cb_cooldown_days 2</code> 日禁新开</li>
+<li>闸门：<code>regime</code>（冰点/退潮防守禁新开，shadow）、<code>H1 情绪</code>（≤35 全禁 / ≤45 仅禁 P5）、<code>卖出冷却 rebuy_cooldown_days 1</code>、<code>paper_source_unify</code>（只买官方信号，enforce）</li>
+</ol>
+<h4>14.10.2 出场阶梯 v3（<code>exit_mode: atr</code>，纯函数 <code>exit_rules_v3.py</code>）</h4>
+<p><b>开仓定宽度</b>：</p>
+<pre>ATR14（Wilder，只用买入日之前的 bar；不足 atr_min_bars 15 根 → ATR_WIDTH_UNAVAILABLE 跳过）
+atr_pct = ATR_abs / entry
+宽度 W = max(1.2 × atr_pct, 结构位距离)
+        结构位距离 = max(前20根最低low, 前20根收盘MA) 到 entry 的距离；支撑高于 entry → 0
+W = min(W, 4.5%)（封顶 stop_capped=1）；W &lt; 1.0% → 拒绝开仓
+stop_px  = round(entry × (1−W))
+leg1_px  = round(entry × (1+0.8×W))   # +0.8R 卖 1/3
+leg2_px  = round(entry × (1+1.5×W))   # +1.5R 卖 1/3
+breakeven_px = round(entry × (1+0.5%))  # 含费成本
+分批：n≥300 股才分批，first_leg = floor(n/3 到整手)；
+      leg1=leg2=max(third,100)，余量 &lt;1 手时从腿里回补</pre>
+<p><b>每拍卖出判定（返回一个动作；优先级取风险最差）</b>：</p>
+<pre>优先级：硬止损(0) &gt; 当日跌幅(1) &gt; 保本线(2) &gt; 移动止盈(3) &gt; 破MA20(4) &gt; 尾段破MA10(5)
+       &gt; 第二腿+1.5R(6) &gt; 第一腿+0.8R(7) &gt; 当日涨幅(8) &gt; 时间止损(9) &gt; 到期强平(10)
+
+止损线 = max(硬止损, 保本线[若leg1_done], 移动止盈[若leg1&amp;leg2都done])
+         移动止盈 = max(最高价 − 1.5×ATR, 含费成本)          # 只紧不松
+破均线：只有在已保本后(leg1_done)才生效（ma_after_breakeven_only=true）
+时间止损：持有 ≥3 交易日 且 当前R &lt;0.5 且 未创买入后新高(+0.5%) → 清仓
+到期强平：max_hold_days&gt;0 才启用（当前 0 = 关闭）
+
+成交价语义：
+  止盈腿 _fill_take: 采样价≥线 → 采样价；否则若 day_high≥线 → 按线价
+  止损腿 _fill_stop: 采样价≤线 → 采样价（更差，诚实）；否则若 day_low≤线 → 按线价
+第一腿成交后 new_stop = max(旧止损, 含费成本)（此笔从此不可能亏）</pre>
+<p><b>当日双锚线（<code>day_exit_mode: shadow</code>，当前只记录不执行）</b>：<code>现价 ≤ 昨收×0.97</code> 或 <code>≥ 昨收×1.06</code> → 影子记录，切 enforce 才真卖。</p>
+<p><b>T+1</b>：<code>enforce_t_plus_1: true</code>，当日买入当日不可卖。</p>
+<h4>14.10.3 费用口径（<code>paper_trading.fee</code>）</h4>
+<table class="tbl">
+<tr><th>项</th><th>费率</th><th>方向</th></tr>
+<tr><td>佣金</td><td>0.03%，最低 5 元/笔</td><td>双边</td></tr>
+<tr><td>印花税</td><td>0.05%</td><td>仅卖出</td></tr>
+<tr><td>过户费</td><td>0.001%</td><td>双边</td></tr>
+<tr><td>滑点</td><td>0.1%</td><td>买入上浮/卖出下调</td></tr>
+</table>
+<pre>买入现金流出 = 成交额 + 佣金 + 过户费
+卖出现金流入 = 成交额 − 佣金 − 印花税 − 过户费
+净盈亏 = 卖出现金流入 − 买入现金流出</pre>
+<hr class="sep">
+<h3>14.11 风控与治理（实现级阈值）</h3>
+<table class="tbl">
+<tr><th>层</th><th>项</th><th>值</th></tr>
+<tr><td>单笔</td><td>止损宽度</td><td><code>max(1.2×ATR, 结构位)</code>，上限 4.5%，下限 1.0%</td></tr>
+<tr><td>单笔</td><td>单笔风险占净值</td><td><code>risk_pct_per_trade 0.6%</code></td></tr>
+<tr><td>单笔</td><td>单票市值上限占净值</td><td><code>max_position_pct 10%</code></td></tr>
+<tr><td>组合</td><td>同行业上限</td><td>3 只</td></tr>
+<tr><td>组合</td><td>组合热度上限</td><td>6% 净值</td></tr>
+<tr><td>组合</td><td>熔断</td><td>单日 −2.5% 或 连亏 3 笔，冷却 2 日；黄灯 −2.0%（仅告警）；盘中全清 −3.5%</td></tr>
+<tr><td>治理</td><td>学费上限（纸面峰值回撤）</td><td>12% → 归档不重启（由人执行）</td></tr>
+<tr><td>治理</td><td>反证判卷日</td><td>2027-01-25</td></tr>
+<tr><td>治理</td><td>止血阀</td><td>60+70 回合悲观均值 &lt;−0.3%/回合 且 PF&lt;1.0 → 暂停新开</td></tr>
+<tr><td>放行</td><td>样本/独立日</td><td>≥100 笔 / ≥30 日</td></tr>
+<tr><td>放行</td><td>悲观期望/PF/CI</td><td>&gt;0 / ≥1.2 / 95% 下限 &gt;0</td></tr>
+<tr><td>放行</td><td>集中度</td><td>单战法 PnL ≤60%(&lt;400 回合) / ≤40%(≥400 回合)</td></tr>
+<tr><td>放行</td><td>红牌</td><td>不存在样本≥30 且期望≤−1% 的战法仍在推送</td></tr>
+<tr><td>红牌</td><td>判定</td><td>单战法 样本≥20 且 期望≤−1%/笔 → 停用并标注（照常落库，只在交易层拦）</td></tr>
+</table>
+<div class="box note">
+<p>放行门禁 <code>assert_live_allowed()</code> 故意抛 <code>PermissionError</code>；评估异常 / 报告不可用 → <b>fail-closed</b>（一律不放行）。</p>
+</div>
+<hr class="sep">
+<h3>14.12 复刻验收清单（逐条对拍，全过才算行为等价）</h3>
+<p>复刻完成后，用同一份历史数据（同一交易日、同一批候选）跑两套系统，逐条比对：</p>
+<ul>
+<li>[ ] <b>P1</b>：同一票的 <code>final</code> 分与分项明细（11 维 + 附加项）逐项一致（误差 &lt;0.5）；左侧否决与四道形态闸判定一致</li>
+<li>[ ] <b>P1 准入</b>：三档 profile 的 <code>pass_line</code> / <code>min_score</code> 与 effective_pass_line 容错一致；池容量 120 截断顺序一致</li>
+<li>[ ] <b>P2</b>：四战法命中集合一致；<code>burst_score</code> 误差 &lt;0.5；罚分表逐条一致</li>
+<li>[ ] <b>P3</b>：15 战法命中集合与分档（core/aux/obs）一致；<code>burst_score</code> 与结构加成一致；硬闸否决一致</li>
+<li>[ ] <b>P4</b>：17 战法命中集合一致；四因子 <code>burst</code> 与五类罚分帽一致；时段闸（14:35/14:55）一致</li>
+<li>[ ] <b>P5</b>：27+ 战法动作档一致；位置化量能 <code>s_vol</code> 四档映射一致；三层防伪（MA 补偿/VWAP/防飞刀）一致</li>
+<li>[ ] <b>综合分</b>：同票同日 <code>final_score</code> 误差 &lt;0.5；<code>w_gene/w_burst</code> 档位、regime_mult、decay_factor、safety_eff、crowd_mult 逐乘子可复算</li>
+<li>[ ] <b>门禁</b>：黄金门禁四池口径一致；五层过滤器模式与短路语义一致；三层风险引擎否决/降权一致</li>
+<li>[ ] <b>买入</b>：仓位 clamp、五道闸、滑点与费用、夹逼、T+1、冷却一致</li>
+<li>[ ] <b>卖出</b>：ATR 宽度与封顶、三腿价格、优先级顺序、成交价语义、<code>new_stop</code> 上移、时间止损、当日双锚 shadow 一致</li>
+<li>[ ] <b>治理</b>：熔断冷却状态机（落盘防重启绕过）、放行门禁六条、红牌落库打标一致</li>
+<li>[ ] <b>口径</b>：MACD 1× 归一、换手用 <code>turnover_rate_f</code>、120 亿三保险、价格取整一致</li>
+</ul>
+<div class="box note">
+<b class="t">只要有一条对不上，就不算复刻成功</b>
+<p>。前十一章解释「为什么」，本章解释「怎么算」——两者对不上时，<b>以本章与代码为准</b>。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec15" style="--ch:#14b8a6">
+<div class="ch-head" style="border-color:#14b8a6">
+<div class="ch-num" style="background:linear-gradient(135deg,#14b8a6,#7dd7ce)">十五</div>
+<div class="ch-title">附录</div>
+</div>
+<h3>附录 A · 术语表</h3>
+<table class="tbl">
+<tr><th>术语</th><th>含义</th></tr>
+<tr><td>P1/P2/P3/P4/P5</td><td>底仓/竞价/盘中/盘尾/盘后五个时间档位</td></tr>
+<tr><td>物理胸甲</td><td>各池的硬阈值筛选模块</td></tr>
+<tr><td>黄金门禁</td><td><code>strict_golden_burst_ok</code>，通用严格闸门</td></tr>
+<tr><td>winner_rate</td><td>获利盘比例（筹码维度）</td></tr>
+<tr><td>turnover_rate_f</td><td>自由流通换手率（<b>不是</b>普通换手率）</td></tr>
+<tr><td>circ_mv</td><td>流通市值，单位<b>万元</b></td></tr>
+<tr><td>vol_spike_ratio</td><td><code>vol / max(vol_ma5, vol_ma20)</code>，统一放量口径</td></tr>
+<tr><td>RPS</td><td>相对强度排名</td></tr>
+<tr><td>CYQ / 筹码</td><td>成本分布（获利盘、集中度）</td></tr>
+<tr><td>VWAP</td><td>成交量加权均价</td></tr>
+<tr><td>ATR</td><td>真实波幅</td></tr>
+<tr><td>BIAS</td><td>乖离率</td></tr>
+<tr><td>防飞刀 / 防镰刀</td><td>防止被套后反复割肉的设计</td></tr>
+<tr><td>稳健平原</td><td>参数扫描曲线上变化平缓的区间（可实盘）</td></tr>
+<tr><td>过拟合悬崖</td><td>参数曲线上断崖式突变（禁用）</td></tr>
+<tr><td>战略赛道</td><td>电子/计算机/通信/军工/电力设备/汽车整车/医药/机械/基化/有色 10 个行业</td></tr>
+<tr><td>观察池 / 👁️</td><td>不进主池、不占名额、送模拟盘验证的信号</td></tr>
+<tr><td>超额 / α</td><td>策略收益减基准收益</td></tr>
+<tr><td>熔断 / 防空洞</td><td>大盘跌太多时拦住扫描</td></tr>
+<tr><td>QFQ</td><td>前复权价格</td></tr>
+<tr><td>原子战法 ID</td><td>形如 <code>P5-05</code>、<code>P3-12</code> 的可独立统计单位</td></tr>
+<tr><td>ledger</td><td>把一条信号拆成多个原子战法的明细表</td></tr>
+<tr><td>T+N 回填</td><td>信号发出后第 N 个交易日的真实涨跌</td></tr>
+<tr><td>主口径 primary_n_days</td><td>当前实际采用的 N 档（优先级 T+10 &gt; T+5 &gt; T+2 &gt; T+1）</td></tr>
+<tr><td>数据成熟度 maturity</td><td>已成熟/缺失的 N 档、已评估样本、距自动应用门槛</td></tr>
+<tr><td>entry_basis</td><td>入场价来源（推送价 / 补收盘价）</td></tr>
+<tr><td>数据质量标记</td><td>信号入库前的 A 股数据卫生标签</td></tr>
+<tr><td>心跳 / 任务矩阵</td><td>daemon 每 5 分钟一行 / 9 项任务最近成败</td></tr>
+<tr><td>战术止损</td><td>按出场模板分档的减亏纪律</td></tr>
+<tr><td>硬止损</td><td>按 <code>stop_loss_pct</code> 无条件砍仓的铁律</td></tr>
+<tr><td>风控执行卡</td><td>推送里含仓位/止损/止盈/持有周期的卡片</td></tr>
+<tr><td><b>R（R 倍数）</b></td><td><code>收益% / 止损宽度%</code>，跨波动可比的收益口径</td></tr>
+<tr><td><b>MFE / MAE</b></td><td>持有期内最大有利/最大不利偏移</td></tr>
+<tr><td><b>MFE 捕获率</b></td><td>已实现收益 / 最大浮盈（卖点质量）</td></tr>
+<tr><td><b>Trade 级聚合</b></td><td>把分批腿并回一笔交易再统计</td></tr>
+<tr><td><b>rule_version</b></td><td>规则版本戳，归因不跨版本合并</td></tr>
+<tr><td><b>cohort</b></td><td>同一 rule_version 下的一批实验样本</td></tr>
+<tr><td><b>止血阀</b></td><td>滚动 60+70 回合悲观均值/PF 破线 → 暂停新开</td></tr>
+<tr><td><b>学费上限</b></td><td>纸面峰值回撤 12% → 归档不重启</td></tr>
+<tr><td><b>反证判卷日</b></td><td>2027-01-25，按 U18 预注册判据判自己</td></tr>
+<tr><td><b>三把尺子</b></td><td>P1 综合分 / 信号综合分 / 引擎闸门对象</td></tr>
+<tr><td><b>分池批内分位带</b></td><td>池内 20–90 分位通过（U5 临时止血值）</td></tr>
+<tr><td><b>shadow / enforce</b></td><td>只记录 / 真拦（五步法两阶段）</td></tr>
+<tr><td><b>fail-open / fail-closed</b></td><td>读不到数据时放行 / 拦下</td></tr>
+</table>
+<h3>附录 B · <code>config.yaml</code> 顶层节点索引</h3>
+<table class="tbl">
+<tr><th>节点</th><th>作用</th></tr>
+<tr><td><code>tushare</code> / <code>hithink</code></td><td>数据源凭据与限流</td></tr>
+<tr><td><code>download</code></td><td>下载窗口与并发</td></tr>
+<tr><td><code>database</code></td><td>DuckDB 路径</td></tr>
+<tr><td><code>notification</code> / <code>notify</code> / <code>daemon_alert_silence</code></td><td>推送与告警静默</td></tr>
+<tr><td><code>deepseek_analysis</code></td><td>AI 深度分析（可选）</td></tr>
+<tr><td><code>server</code> / <code>scan_async</code></td><td>UI 与异步扫描</td></tr>
+<tr><td><code>p34_union</code></td><td>P3/P4 并扫 P5 名单开关</td></tr>
+<tr><td><code>regime</code></td><td>大盘环境判定阈值</td></tr>
+<tr><td><code>backtest</code></td><td>回测参数</td></tr>
+<tr><td><code>strict_mode</code> / <code>penalty_rules</code> / <code>risk_control</code></td><td>严格模式与惩罚</td></tr>
+<tr><td><code>strategy_scores</code> / <code>strategy_winrate</code></td><td>P1 的 28 个评分因子权重与历史胜率</td></tr>
+<tr><td><code>strategies</code></td><td>五池全部战法阈值（<code>p1</code>/<code>p2</code>/<code>p3</code>/<code>p4</code>/<code>p5</code>/<code>golden_burst</code>）</td></tr>
+<tr><td><code>novice_guard</code></td><td>新手保护 + <code>push_min_score</code></td></tr>
+<tr><td><code>sop_v11</code></td><td>大盘熔断 + 缩量观察池放宽</td></tr>
+<tr><td><b><code>paper_trading</code></b></td><td><b>模拟盘全部参数（含 exit_mode / 风控四闸 / 分数带 / 延迟模式）</b></td></tr>
+<tr><td><b><code>signal_filter</code></b></td><td><b>五层信号过滤器（enabled / mode / thresholds）</b></td></tr>
+<tr><td><b><code>project_governance</code></b></td><td><b>项目停机条件 + 止血阀（U11/U8）</b></td></tr>
+</table>
+<h3>附录 C · 关键文件索引</h3>
+<table class="tbl">
+<tr><th>我想改…</th><th>去哪个文件</th></tr>
+<tr><td>某个池的筛选阈值</td><td><code>config.yaml → strategies.p2/p3/p4/p5</code></td></tr>
+<tr><td>P1 分数权重</td><td><code>config.yaml → strategy_scores</code></td></tr>
+<tr><td>出场/止损/仓位规则</td><td><code>config.yaml → paper_trading</code> + <code>core/paper_trading/config.py</code></td></tr>
+<tr><td>组合风控四闸</td><td><code>core/paper_trading/risk_gate.py</code></td></tr>
+<tr><td>出场阶梯算法</td><td><code>core/paper_trading/exit_rules_v3.py</code>（纯函数）</td></tr>
+<tr><td>模拟盘买卖主逻辑</td><td><code>core/paper_trading/engine.py</code></td></tr>
+<tr><td>诚实报告口径</td><td><code>core/paper_trading/honest_report.py</code></td></tr>
+<tr><td>停机条件</td><td><code>core/paper_trading/governance.py</code></td></tr>
+<tr><td>放行门禁</td><td><code>core/go_live_gate.py</code></td></tr>
+<tr><td>红牌闸</td><td><code>core/red_card_gate.py</code></td></tr>
+<tr><td>情绪硬闸</td><td><code>core/sentiment_shadow.py</code></td></tr>
+<tr><td>战法意图 / 救援</td><td><code>core/strategy_intent.py</code> / <code>core/scan/rescue_lane.py</code></td></tr>
+<tr><td>P1 前端闸解耦</td><td><code>core/p1_front_gate.py</code></td></tr>
+<tr><td>战法编号代际</td><td><code>core/strategy_generations.py</code></td></tr>
+<tr><td>五层信号过滤</td><td><code>core/signal_filter.py</code> + <code>core/signal_filter_adapter.py</code></td></tr>
+<tr><td>成交/费用真值</td><td><code>core/execution_model.py</code></td></tr>
+<tr><td>扫描主中枢</td><td><code>core/scan/pipeline.py</code></td></tr>
+<tr><td>定时任务时刻</td><td><code>auto_sniper_daemon.py → register_schedules()</code></td></tr>
+<tr><td>数据字段</td><td><code>data/fetcher/_client.py → ALL_55_COLS</code></td></tr>
+</table>
+<h3>附录 D · 判断「系统是否在正常工作」的三分钟检查</h3>
+<pre><span class="c"># 1. 启动门禁（daemon 停机窗口跑才有完整结论）</span>
+python verify_system.py
+
+<span class="c"># 2. 运行巡检</span>
+python tools\system_health.py
+
+<span class="c"># 3. 守护进程在不在跑、心跳连不连续</span>
+Get-Content data\runtime\observability\daemon_heartbeat.jsonl -Tail 5
+
+<span class="c"># 4. 各档位今天跑没跑</span>
+Get-Content data\runtime\observability\daemon_task_matrix.json
+
+<span class="c"># 5. 放行结论变了没有</span>
+Get-Content data\runtime\state\go_live_gate.json
+
+<span class="c"># 6. 停机条件有没有触发</span>
+Get-Content data\runtime\state\project_stop.json
+
+<span class="c"># 7. 配置有没有被人改过（hash 对不对）</span>
+python tools\config_snapshot.py --list</pre>
+<p><b>常见症状 → 先查哪里</b>：</p>
+<table class="tbl">
+<tr><th>症状</th><th>先查</th></tr>
+<tr><td>定时任务没跑</td><td>daemon 是否在运行（锁文件判 PID）</td></tr>
+<tr><td>想知道昨晚机器在不在跑</td><td>心跳 jsonl 尾部</td></tr>
+<tr><td>想知道某档位今天跑没跑</td><td><code>data/runtime/observability/daemon_task_matrix.json</code> 对应项</td></tr>
+<tr><td>某个池是空的</td><td>阵亡基因追溯（UI 搜索框）看具体阶段</td></tr>
+<tr><td>数据很旧</td><td>侧边栏 → 数据底座 → 🔍 缺失查询</td></tr>
+<tr><td>推送没收到</td><td><code>sniper.log</code> 推送段 → <code>data/push_history.json</code>（防刷去重）</td></tr>
+<tr><td>网页打不开</td><td>daemon 是否在跑（互斥）+ <code>verify_system.py</code> 输出</td></tr>
+<tr><td>daemon 莫名消失</td><td><code>sniper.log</code> 的 <code>ATEXIT</code> / <code>UNCAUGHT</code> 行 + <code>daemon_crash_trace.log</code></td></tr>
+<tr><td>体检一堆 FAIL</td><td>是否 daemon 正在跑（读库项降级是设计内行为）</td></tr>
+<tr><td>P0-11/P0-12 FAIL 但不缺数据</td><td>停机错过晚间链；<code>start_daemon_24x7.bat --skip-verify</code> 先拉起让晚间链自愈（不影响任何运行期门禁）</td></tr>
+</table>
+<hr class="sep">
+<h3>附录 E · 文档地图</h3>
+<table class="tbl">
+<tr><th>文档</th><th>定位</th><th>读者</th></tr>
+<tr><td><b>本文（WHITEPAPER）</b></td><td>为什么这样设计、当前状态、已知限制</td><td>所有人 / 长期维护者</td></tr>
+<tr><td><b>本文第十四章</b></td><td>复刻规格：逐参数、逐公式、逐判定顺序、验收清单</td><td>重写 / 移植 / 第三方实现者</td></tr>
+<tr><td><a href="小杰选股系统-开发指南.html">DEVELOPER_GUIDE</a></td><td>怎么改、怎么测、怎么加战法、怎么发布</td><td>开发者</td></tr>
+<tr><td><a href="小杰选股系统-开发指南.html">DEVELOPER_GUIDE 第十四章</a></td><td>从零重写 / 移植的施工顺序</td><td>重写者</td></tr>
+<tr><td><a href="USER_MANUAL.md">USER_MANUAL</a></td><td>逐阶段战法清单 + 参数字典 + 故障剧本</td><td>使用者</td></tr>
+<tr><td><a href="SYSTEM_OVERVIEW.md">SYSTEM_OVERVIEW</a></td><td>总纲 + 历史审计记录（V26~V32 演进）</td><td>接手维护者</td></tr>
+<tr><td><a href="PAPER_TRADING_DESIGN.md">PAPER_TRADING_DESIGN</a></td><td>模拟盘业务规则（历史口径，以 config 为准）</td><td>使用者</td></tr>
+<tr><td><a href="PLAN_EXIT_LADDER_V3_20261127.md">PLAN_EXIT_LADDER_V3</a></td><td>出场阶梯 v3 唯一事实源</td><td>开发者</td></tr>
+<tr><td><a href="EXP_U1_FINAL_SCORE_GATE_20261201.md">EXP_U1</a> / <a href="EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md">EXP_U9</a></td><td>冻结实验结论页</td><td>决策者</td></tr>
+<tr><td><a href="VERDICT_TEMPLATE_U18_20261201.md">VERDICT_TEMPLATE_U18</a></td><td>预注册判卷模板</td><td>决策者</td></tr>
+<tr><td><a href="BIWEEKLY_CHECK_U19_20261201.md">BIWEEKLY_CHECK_U19</a></td><td>双周体检节律</td><td>决策者</td></tr>
+<tr><td><a href="TRADER_DAILY_WORKFLOW.md">TRADER_DAILY_WORKFLOW</a></td><td>交易员每日人工清单</td><td>使用者</td></tr>
+<tr><td><a href="../DEPLOY_NEW_MACHINE.md">DEPLOY_NEW_MACHINE</a></td><td>换机部署</td><td>运维</td></tr>
+<tr><td><a href="../CHANGELOG.md">CHANGELOG</a></td><td>版本变更摘要</td><td>所有人</td></tr>
+</table>
+<p><b>排版版产物</b>：本文与开发指南各有一份 HTML 与 PDF（<code>docs/小杰选股系统-白皮书.html/.pdf</code>、<code>docs/小杰选股系统-开发指南.html/.pdf</code>），由 <code>python tools\build_docs.py</code> 从 Markdown 单向生成（PDF 走本机 Chrome/Edge 的 headless 打印）。 <b>这两份排版文件不可手工编辑</b>——改了 Markdown 就重跑构建；<code>python tools\build_docs.py --check</code> 会对「HTML 落后于 Markdown」直接报错。理由很朴素：手工维护两份内容，一定会在某一次改动后静默分叉。</p>
+<hr class="sep">
+<p><i>文档版本 V33.0-WP1（2026-12-01 补：新增第十四章「复刻规格」）｜ 对应系统 V33.0</i> <i>本文档不含任何密钥明文，所有凭据位置均标注为「已配置」</i> <i>本文档为技术说明，<b>不构成投资建议</b></i></p>
+</section>
+</div>
+<footer><div class="wrap"><div>小杰AI选股系统 Pro · 技术白皮书</div><div>输出为程序化统计结果，不构成投资建议 · 本文件由 tools/build_docs.py 从 WHITEPAPER.md 自动生成，请勿手工编辑</div></div></footer>
+</main>
+<script>
+const pbar=document.getElementById('pbar');
+const links=[...document.querySelectorAll('#toc a')];
+const secs=links.map(a=>document.querySelector(a.getAttribute('href'))).filter(Boolean);
+function onScroll(){
+  const h=document.documentElement;
+  pbar.style.width=(h.scrollTop/(h.scrollHeight-h.clientHeight)*100)+'%';
+  let idx=0;
+  for(let i=0;i<secs.length;i++){if(secs[i].getBoundingClientRect().top<120)idx=i;}
+  links.forEach((a,i)=>a.classList.toggle('on',i===idx));
+}
+window.addEventListener('scroll',onScroll);onScroll();
+</script></body></html>

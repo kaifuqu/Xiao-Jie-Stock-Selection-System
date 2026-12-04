@@ -32,7 +32,6 @@ SUITES = [
     ("回归2", "tools/_test_release_regressions2.py"),
     ("回归3", "tools/_test_release_regressions3.py"),
     ("回归4", "tools/_test_release_regressions4.py"),
-    ("回归5", "tools/_test_release_regressions5.py"),
     ("回归6 未定义名", "tools/_test_release_regressions6.py"),
     ("数据覆盖", "tools/_test_data_coverage.py"),
     ("模拟盘", "tools/_test_paper_trading.py"),

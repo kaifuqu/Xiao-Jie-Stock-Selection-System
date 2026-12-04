@@ -859,11 +859,33 @@ def get_deepseek_analysis_config(force_reload: bool = False) -> Dict[str, Any]:
         timeout_seconds = float(cfg.get("timeout_seconds", 8.0))
     except (TypeError, ValueError):
         timeout_seconds = 8.0
-    timeout_seconds = max(1.0, min(timeout_seconds, 30.0))
+    # 【V32.2 2026-12-02】旧实现把 timeout_seconds 夹到 [1, 30]，而 YAML 里写的是 90。
+    # 结果：运维以为给了 90 秒，实际生效 30 秒，V4-Pro 思考模式（reasoning_effort=high）
+    # 经常 30 秒出不来 → 全部超时 → 推送里清一色「暂无法分析，按原策略观察」，
+    # 而没有任何地方提示「你的配置被悄悄改小了」。上限放宽到 240 秒（足够 V4-Pro
+    # 长思考），越界时打 WARN，让「配置没生效」从静默失败变成可见告警。
+    _raw_timeout = timeout_seconds
+    timeout_seconds = max(1.0, min(timeout_seconds, 240.0))
+    if abs(_raw_timeout - timeout_seconds) > 1e-6:
+        logging.warning(
+            "deepseek_analysis.timeout_seconds=%s 超出允许区间 [1, 240]，已收敛为 %s 秒"
+            "（如需更长请改配置或在调用侧拆分，不要依赖静默截断）",
+            _raw_timeout, timeout_seconds,
+        )
     try:
         max_tokens = int(cfg.get("max_tokens", 320))
     except (TypeError, ValueError):
         max_tokens = 320
+    # 【V32.2】同理：旧上限 600 会把 YAML 的 800 静默砍掉。思考模式下 600 tokens
+    # 基本只够 preamble，必然 finish_reason=length（返回截断）。上限提到 1600 并告警。
+    _raw_max_tokens = max_tokens
+    max_tokens = max(80, min(max_tokens, 1600))
+    if _raw_max_tokens != max_tokens:
+        logging.warning(
+            "deepseek_analysis.max_tokens=%s 超出允许区间 [80, 1600]，已收敛为 %s"
+            "（思考模式建议 ≥1024，否则会被 finish_reason=length 截断）",
+            _raw_max_tokens, max_tokens,
+        )
     fallback_enabled = bool(cfg.get("fallback_enabled", True))
     fallback_model = str(cfg.get("fallback_model") or "deepseek-flash").strip()
     if fallback_model == model:
@@ -879,7 +901,7 @@ def get_deepseek_analysis_config(force_reload: bool = False) -> Dict[str, Any]:
         "thinking_enabled": thinking_enabled,
         "reasoning_effort": reasoning_effort,
         "timeout_seconds": timeout_seconds,
-        "max_tokens": max(80, min(max_tokens, 600)),
+        "max_tokens": max_tokens,
         "fallback_enabled": fallback_enabled,
         "fallback_model": fallback_model,
         "prompt_cache_enabled": prompt_cache_enabled,

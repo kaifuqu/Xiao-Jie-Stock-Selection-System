@@ -1,0 +1,1352 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>小杰AI选股系统 Pro · 开发指南</title>
+<style>
+:root{
+  --ink:#1b2437; --ink2:#475069; --line:#e3e8f2; --soft:#f5f7fc;
+  --blue:#2563eb; --amber:#f59e0b; --red:#ef4444; --green:#10b981;
+  --purple:#8b5cf6; --teal:#14b8a6; --slate:#64748b;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{font-family:"Microsoft YaHei","PingFang SC","Segoe UI",system-ui,sans-serif;color:var(--ink);background:var(--soft);line-height:1.78;font-size:15px}
+code,pre,.mono{font-family:"Cascadia Code","Consolas","JetBrains Mono",monospace}
+
+#pbar{position:fixed;top:0;left:0;height:4px;background:linear-gradient(90deg,var(--blue),var(--purple),var(--red));width:0;z-index:999}
+
+#toc{position:fixed;top:0;left:0;bottom:0;width:274px;background:#10182b;color:#cbd5e1;overflow-y:auto;padding:26px 18px 60px;z-index:50}
+#toc h2{font-size:15px;color:#fff;letter-spacing:2px;margin-bottom:4px}
+#toc .sub{font-size:11px;color:#64748b;margin-bottom:18px}
+#toc .grp{font-size:10.5px;color:#475569;letter-spacing:2px;margin:16px 8px 4px}
+#toc a{display:block;color:#94a3b8;text-decoration:none;font-size:13px;padding:6px 10px;border-radius:8px;margin:1px 0;border-left:3px solid transparent;transition:.15s}
+#toc a:hover{background:#1c2740;color:#fff}
+#toc a.on{background:#1c2740;color:#fff;border-left-color:var(--amber)}
+#toc .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:8px;vertical-align:1px}
+#toc a .s{display:block;font-size:10.5px;color:#64748b;letter-spacing:1px;margin-left:16px}
+
+main{margin-left:274px;padding:0 0 100px}
+.wrap{max-width:1024px;margin:0 auto;padding:0 34px}
+
+.hero{background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 45%,#6d28d9 100%);color:#fff;padding:74px 34px 56px;position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;right:-140px;top:-140px;width:420px;height:420px;border-radius:50%;background:radial-gradient(circle,rgba(245,158,11,.25),transparent 65%)}
+.hero::after{content:"";position:absolute;left:-120px;bottom:-180px;width:440px;height:440px;border-radius:50%;background:radial-gradient(circle,rgba(20,184,166,.18),transparent 65%)}
+.hero .inner{max-width:1024px;margin:0 auto;position:relative;z-index:2}
+.hero .kicker{display:inline-block;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);padding:4px 14px;border-radius:99px;font-size:12.5px;letter-spacing:3px;margin-bottom:20px}
+.hero h1{font-size:42px;line-height:1.25;margin-bottom:12px;font-weight:800}
+.hero h1 span{background:linear-gradient(90deg,#fbbf24,#f472b6);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero .lead{font-size:15.5px;color:#c7d2fe;max-width:780px;margin-bottom:24px}
+.hero .meta-row{display:flex;flex-wrap:wrap;gap:10px}
+.hero .meta-chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.22);border-radius:10px;padding:8px 14px;font-size:12.5px;color:#e0e7ff}
+.hero .meta-chip b{color:#fff}
+
+.ch{margin-top:62px}
+.ch-head{display:flex;align-items:center;gap:16px;padding-bottom:14px;border-bottom:3px solid;margin-bottom:24px}
+.ch-num{flex:none;width:52px;height:52px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-size:20px;font-weight:800;color:#fff;box-shadow:0 6px 16px rgba(0,0,0,.14)}
+.ch-title{font-size:26px;font-weight:800;letter-spacing:.5px}
+.ch-title small{display:block;font-size:12.5px;font-weight:500;color:var(--ink2);letter-spacing:2px;margin-top:2px}
+
+h3{font-size:18.5px;margin:34px 0 12px;color:var(--ink);display:flex;align-items:center;gap:10px}
+h3::before{content:"";width:8px;height:22px;border-radius:4px;background:var(--ch,#2563eb);flex:none}
+h4{font-size:15.5px;margin:20px 0 8px;color:var(--ch,#1e3a8a)}
+p{margin:10px 0}
+ul,ol{margin:10px 0 10px 22px}
+li{margin:5px 0}
+a{color:var(--blue)}
+b,strong{color:#0b1220}
+
+.tbl{width:100%;border-collapse:separate;border-spacing:0;margin:16px 0;font-size:13.8px;background:#fff;border:1px solid var(--line);border-radius:12px;overflow:hidden;box-shadow:0 2px 10px rgba(23,37,84,.05)}
+.tbl th{background:var(--ch,#1e3a8a);color:#fff;text-align:left;padding:10px 13px;font-weight:600;font-size:13px;letter-spacing:.5px}
+.tbl td{padding:9px 13px;border-top:1px solid var(--line);vertical-align:top}
+.tbl tr:nth-child(even) td{background:#f8fafd}
+.tbl code{background:#eef2ff;color:#3730a3;padding:1px 6px;border-radius:6px;font-size:12.5px}
+
+.box{border-radius:12px;padding:14px 18px;margin:16px 0;font-size:14px;border:1px solid;position:relative}
+.box b.t{display:block;font-size:13px;letter-spacing:1px;margin-bottom:4px}
+.box.tip{background:#ecfdf5;border-color:#a7f3d0}.box.tip b.t{color:#047857}
+.box.warn{background:#fffbeb;border-color:#fde68a}.box.warn b.t{color:#92400e}
+.box.danger{background:#fef2f2;border-color:#fecaca}.box.danger b.t{color:#b91c1c}
+.box.note{background:#eff6ff;border-color:#bfdbfe}.box.note b.t{color:#1d4ed8}
+.box.info{background:#f5f3ff;border-color:#ddd6fe}.box.info b.t{color:#6d28d9}
+
+pre{background:#0f172a;color:#e2e8f0;padding:16px 18px;border-radius:12px;overflow-x:auto;font-size:13px;line-height:1.7;margin:14px 0;border:1px solid #1e293b}
+pre .c{color:#64748b}pre .g{color:#34d399}pre .y{color:#fbbf24}pre .r{color:#f87171}
+
+hr.sep{border:0;height:1px;background:var(--line);margin:34px 0}
+
+/* ---------- 打印版目录（屏幕上隐藏，PDF 里单独成页） ---------- */
+.print-toc{display:none}
+.print-toc h2{font-size:22px;margin-bottom:6px;letter-spacing:2px}
+.print-toc .pt-sub{color:var(--slate);font-size:12px;margin-bottom:18px}
+.print-toc ol{list-style:none;margin:0;padding:0}
+.print-toc li{display:flex;align-items:baseline;gap:10px;padding:7px 0;border-bottom:1px dashed var(--line);font-size:14.5px}
+.print-toc li .n{flex:none;width:34px;color:#fff;background:var(--c,#2563eb);border-radius:6px;text-align:center;font-size:12px;font-weight:700;padding:2px 0}
+.print-toc li .t{font-weight:700}
+.print-toc li .s{color:var(--slate);font-size:12px}
+.print-toc .foot{margin-top:22px;font-size:12px;color:var(--slate);line-height:1.9}
+.lead-note{margin-top:-6px}
+footer{margin-top:70px;padding:26px 34px;background:#10182b;color:#94a3b8;font-size:12.5px}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
+
+@media(max-width:1100px){#toc{display:none}main{margin-left:0}}
+@media print{
+  *{-webkit-print-color-adjust:exact !important;print-color-adjust:exact !important}
+  @page{margin:13mm 11mm}
+  #toc,#pbar{display:none}
+  main{margin-left:0;padding:0}
+  body{background:#fff;font-size:11.5px}
+  .wrap{max-width:none;padding:0}
+  .hero{padding:38px 20px;page-break-after:always}
+  .hero h1{font-size:31px}
+  .print-toc{display:block;page-break-after:always;padding-top:6px}
+  .ch{page-break-before:always;margin-top:0}
+  .ch-head{page-break-after:avoid}
+  .tbl{box-shadow:none;page-break-inside:auto;font-size:10.6px}
+  .tbl th{font-size:10.4px;padding:7px 9px}
+  .tbl td{padding:6px 9px}
+  .tbl tr{page-break-inside:avoid}
+  .box,.law,.card,.ev{page-break-inside:avoid}
+  h3,h4{page-break-after:avoid}
+  pre{white-space:pre-wrap;word-break:break-all;font-size:10.5px}
+  p,li{orphans:2;widows:2}
+}
+</style>
+</head>
+<body>
+<div id="pbar"></div>
+<nav id="toc">
+<h2>■ 开发指南</h2>
+<div class="sub">V33.0-DG2（2026-12-02）</div>
+<a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
+<a href="#sec00"><span class="dot" style="background:#2563eb"></span>一 · 第一天<span class="s">环境与心法</span></a>
+<a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一·补、状态语义规范（三态 × 三个日期口径）</a>
+<a href="#sec02"><span class="dot" style="background:#8b5cf6"></span>二 · 代码地图与目录纪律</a>
+<a href="#sec03"><span class="dot" style="background:#f59e0b"></span>三 · 开发循环<span class="s">改 → 测 → 看</span></a>
+<a href="#sec04"><span class="dot" style="background:#ec4899"></span>四 · 配置契约（最容易被低估的一层）</a>
+<a href="#sec05"><span class="dot" style="background:#10b981"></span>五 · 加一条新战法（端到端剧本）</a>
+<a href="#sec06"><span class="dot" style="background:#0ea5e9"></span>六 · 改模拟盘 / 出场规则的纪律</a>
+<a href="#sec07"><span class="dot" style="background:#ef4444"></span>七 · 影子发布五步法（必须遵守）</a>
+<a href="#sec08"><span class="dot" style="background:#7c3aed"></span>八 · 测试体系与回归</a>
+<a href="#sec09"><span class="dot" style="background:#db2777"></span>九 · 数据库操作红线</a>
+<a href="#sec10"><span class="dot" style="background:#0369a1"></span>十 · 调试工具箱</a>
+<a href="#sec11"><span class="dot" style="background:#78350f"></span>十一 · 发布流程与版本管理</a>
+<a href="#sec12"><span class="dot" style="background:#dc2626"></span>十二 · 常见坑速查表</a>
+<a href="#sec13"><span class="dot" style="background:#475569"></span>十三 · 提交前自检清单</a>
+<a href="#sec14"><span class="dot" style="background:#2563eb"></span>十四 · 重写 / 移植这套系统（复刻剧本）</a>
+<a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十五 · 附录</a>
+</nav>
+<main>
+<header class="hero" id="cover"><div class="inner">
+<div class="kicker">DEVELOPER GUIDE</div>
+<h1>小杰AI选股系统 Pro<br><span>开发指南</span></h1>
+<p class="lead">怎么改 · 怎么测 · 怎么加战法 · 怎么发布 · 怎么回滚 —— 每个坑都标在前面。</p>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.0-DG2（2026-12-02）</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
+</div></header>
+<div class="wrap">
+<div class="print-toc">
+<h2>目 录</h2>
+<div class="pt-sub">开发指南 ｜ V33.0-DG2（2026-12-02）</div>
+<ol>
+<li><span class="n" style="--c:#2563eb">一</span><span class="t">第一天</span><span class="s">环境与心法</span></li>
+<li><span class="n" style="--c:#14b8a6">1</span><span class="t">一·补、状态语义规范（三态 × 三个日期口径）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#8b5cf6">二</span><span class="t">代码地图与目录纪律</span><span class="s"></span></li>
+<li><span class="n" style="--c:#f59e0b">三</span><span class="t">开发循环</span><span class="s">改 → 测 → 看</span></li>
+<li><span class="n" style="--c:#ec4899">四</span><span class="t">配置契约（最容易被低估的一层）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#10b981">五</span><span class="t">加一条新战法（端到端剧本）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#0ea5e9">六</span><span class="t">改模拟盘 / 出场规则的纪律</span><span class="s"></span></li>
+<li><span class="n" style="--c:#ef4444">七</span><span class="t">影子发布五步法（必须遵守）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#7c3aed">八</span><span class="t">测试体系与回归</span><span class="s"></span></li>
+<li><span class="n" style="--c:#db2777">九</span><span class="t">数据库操作红线</span><span class="s"></span></li>
+<li><span class="n" style="--c:#0369a1">十</span><span class="t">调试工具箱</span><span class="s"></span></li>
+<li><span class="n" style="--c:#78350f">十一</span><span class="t">发布流程与版本管理</span><span class="s"></span></li>
+<li><span class="n" style="--c:#dc2626">十二</span><span class="t">常见坑速查表</span><span class="s"></span></li>
+<li><span class="n" style="--c:#475569">十三</span><span class="t">提交前自检清单</span><span class="s"></span></li>
+<li><span class="n" style="--c:#2563eb">十四</span><span class="t">重写 / 移植这套系统（复刻剧本）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#14b8a6">十五</span><span class="t">附录</span><span class="s"></span></li>
+</ol>
+<div class="foot">共 16 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+</div>
+<section class="ch" id="sec00" style="--ch:#2563eb">
+<div class="ch-head" style="border-color:#2563eb">
+<div class="ch-num" style="background:linear-gradient(135deg,#2563eb,#87a9f4)">一</div>
+<div class="ch-title">第一天<small>环境与心法</small></div>
+</div>
+<h3>1.1 环境</h3>
+<pre><span class="c"># 项目根</span>
+cd D:\xiaojie
+
+<span class="c"># 解释器（永远用这个，不要用系统 python / py）</span>
+.\_pyenv\venv\Scripts\python.exe --version     # 期望 3.11.x
+
+<span class="c"># 依赖（开发环境用下限；生产/换机用 lock）</span>
+.\_pyenv\venv\Scripts\python.exe -m pip install -r requirements.txt
+<span class="c"># 生产： -r requirements.lock</span>
+
+<span class="c"># 冒烟：确认能导入核心模块</span>
+$env:PYTHONPATH = "D:\xiaojie"
+.\_pyenv\venv\Scripts\python.exe -c "import core, data, constants; print(constants.APP_VERSION)"</pre>
+<p><b>为什么必须用项目 venv</b>：本机 <code>py</code> 启动器可能解析到 <code>_pyenv\py312\python.exe</code>（无 site-packages 的裸基础解释器），历史上导致 37 个 <code>ModuleNotFoundError: duckdb</code>。启动脚本的解释器优先级已改为「项目 venv → <code>py</code> → <code>python</code>」。</p>
+<h3>1.2 三条环境变量（开发时非常有用）</h3>
+<table class="tbl">
+<tr><th>变量</th><th>作用</th><th>何时设</th></tr>
+<tr><td><code>PYTHONPATH=D:\xiaojie</code></td><td>让脚本能 <code>import core.*</code></td><td>直接跑 <code>core/xxx.py</code> 自检时</td></tr>
+<tr><td><code>XIAOJIE_DAEMON_MODE=1</code></td><td>屏蔽 Streamlit 策略实验室的会话覆写，只读 YAML</td><td>写测试 / 跑 CLI 时（<code>tests/conftest.py</code> 自动设）</td></tr>
+<tr><td><code>XJ_NO_SIGNAL_PERSIST=1</code> / <code>XJ_NO_PUSH=1</code> / <code>XJ_NO_DEEPSEEK=1</code></td><td>只读演练：不落库、不推送、不调 AI</td><td>跑全量回归（<code>_release_full_run.py</code> 自动设）</td></tr>
+</table>
+<div class="box note">
+<b class="t">纪律</b>
+<p>任何「会写库或发外部请求」的开发动作，先在这三个变量下跑通，再放开。</p>
+</div>
+<h3>1.3 心法：先读白皮书第一章</h3>
+<p>如果你只记得四件事：</p>
+<ol>
+<li><b>口径唯一</b>：同一件事不要在两个地方各写一份。写之前先搜一遍有没有现成的函数（尤其 <code>core/execution_model.py</code>、<code>core/strategies/fund_mv_utils.py</code>、<code>data/db_core</code>）。</li>
+<li><b>交付诚实</b>：算不出来就 <code>NULL</code>，不要 <code>0</code>；样本不够就说「样本不足」，不要硬排名。</li>
+<li><b>可回滚</b>：新规则先 shadow；新配置留旧兜底；脏配置回落默认 + WARN。</li>
+<li><b>状态由事实决定，不由过程决定</b>（V32.2 新增，见「一·补」）：任何「成功 / 降级 / 失败」的判定，都必须落在一个<b>可以被事后重算的事实</b>上（库里的数据、真实交易日历、真实推送记录）。绝不能因为「今天没走下载路径」「早盘用的是昨天的数据」这类<b>过程性事实</b>就判成降级或失败。</li>
+</ol>
+<div class="box note">
+<p>第 4 条是 2026-12-02 那次连续五天 <code>last_p1_ok_bj_date</code> 不推进的根因，也是本系统里复发次数最多的一类缺陷：<b>监控口径与被监控对象的口径不一致</b>。详见「一·补」。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec01" style="--ch:#14b8a6">
+<div class="ch-head" style="border-color:#14b8a6">
+<div class="ch-num" style="background:linear-gradient(135deg,#14b8a6,#7dd7ce)">1</div>
+<div class="ch-title">一·补、状态语义规范（三态 × 三个日期口径）</div>
+</div>
+<div class="box note">
+<b class="t">这一节是新增的强制规范。</b>
+<p>任何「写状态位 / 读状态位 / 判完成 / 打告警」的代码都必须遵守，否则会重演「数据完整却被判降级、daemon 在跑却报停摆」的假告警。</p>
+</div>
+<h3>1.补.1 三态定义（<code>ok</code> / <code>degraded</code> / <code>failed</code>）+ 读取方 <code>unknown</code> 兜底</h3>
+<p>账本状态只有三个：<code>assess_frame_quality()</code>（<code>data/fetcher/_health_record.py</code>）按 <code>QUALITY_GROUPS</code> 六组判定，产出 <code>ok</code> / <code>degraded</code> / <code>failed</code>。<code>unknown</code> <b>不是落盘状态</b>——它是 <code>read_day_quality()</code> 读不到记录时返回 <code>{}</code>、由<b>调用方</b>自行按 <code>unknown</code> 处理。</p>
+<table class="tbl">
+<tr><th>状态</th><th>含义</th><th>谁写</th><th>能不能标 <code>ok</code></th></tr>
+<tr><td><code>ok</code></td><td>当日关键特征组（行情/复权/估值/资金流/筹码/情绪）都有供数</td><td><code>assess_frame_quality</code> / <code>_mark_pool_quality</code></td><td>是</td></tr>
+<tr><td><code>degraded</code></td><td>做过、但某个特征组整组为 NULL（信号维度残缺）</td><td>同上</td><td>否</td></tr>
+<tr><td><code>failed</code></td><td>行情缺失（<code>close</code>/<code>vol</code> 整组空，或行数不足 50%）</td><td>同上</td><td>否</td></tr>
+<tr><td><code>unknown</code></td><td><b>读取方兜底</b>：读不到质量记录（<code>read_day_quality</code> 返回空）<b>默认视为不可标 ok</b></td><td>读取方</td><td>否</td></tr>
+</table>
+<p><b>铁律</b>：<code>unknown</code> 永远不能被当成 <code>ok</code>。如果监控本身读失败了就默认「一切正常」，那监控就是第一个失效的部件（2026-11-13 静默降级的翻版）。</p>
+<h3>1.补.2 三个日期口径（最容易搞混，必须分清）</h3>
+<p>同一句「今天的数据质量」在三个不同场景下指的是三个不同的日期：</p>
+<table class="tbl">
+<tr><th>口径</th><th>变量</th><th>用于</th><th>典型时刻</th></tr>
+<tr><td><b>日历今天</b></td><td><code>today = _now_bj().strftime("%Y%m%d")</code></td><td>状态位键名、幂等键、推送去重</td><td>全天</td></tr>
+<tr><td><b>数据日</b>（judged_day）</td><td>质量记录实际的 <code>trade_date</code></td><td>判 <code>ok/degraded</code></td><td>早盘 = 上一交易日；盘后 = 今天</td></tr>
+<tr><td><b>应到交易日</b></td><td><code>_expected_latest_trade_date()</code>（体检层 <code>verify_system.py</code>；扫描层另有 <code>core/scan/utils._expected_latest_daily_anchor_for_intraday()</code>）</td><td>新鲜度门禁、体检下限</td><td>由交易日历决定</td></tr>
+</table>
+<p><b>规则</b>：</p>
+<ol>
+<li>早盘（08:50 补建、09:00 前）建出来的池子，用的是<b>上一交易日收盘数据</b>。此时判质量必须用 <code>judged_day = 最近已落库交易日</code>（<code>pipeline_state.last_sync_ok_bj_date</code>），<b>不能用日历今天</b>。</li>
+<li>过了 19:45 晚间窗口之后，当日数据「理应」已在库。此时仍缺当日数据 = <b>真实漏更</b>，必须保持 <code>unknown</code>/<code>failed</code>，<b>绝不能回退到上一交易日洗白</b>。</li>
+<li>这条分界的唯一实现入口是 <code>auto_sniper_daemon._read_today_data_quality()</code>；它把结果写进 <code>last_&lt;pool&gt;_quality_judged_day</code>，体检（P0-11）据此区分「真降级」与「早盘正常口径」。</li>
+</ol>
+<h3>1.补.3 <code>degraded</code> 的幂等语义（与调度器的契约）</h3>
+<p><code>last_&lt;pool&gt;_degraded_bj_date == today</code> 的语义是 <b>「今天做过了，但当时数据不全」</b>，<b>不是</b>「今天不用再做了」。</p>
+<p>调度器 <code>_bj_daily_job_completed()</code> 按下列三段式判定「今天是否还要派发」：</p>
+<pre>未过 19:45          → degraded 即完成（防早盘~盘中 catchup 窗口每分钟重派）
+过 19:45 且未复判    → 不算完成，允许再派发一次做「窗口后复判」
+过 19:45 且已复判    → 完成（已尝试过，等数据源恢复，不再刷屏）</pre>
+<p>「已复判」由 <code>_mark_pool_quality</code> 在 <code>_is_past_evening_sync_window()</code> 为真时写入 <code>last_&lt;pool&gt;_degraded_recheck_bj_date</code>。</p>
+<div class="box note">
+<b class="t">历史事故</b>
+<p>旧实现无条件把 <code>degraded == today</code> 当完成 → 19:55 晚间 P1 永远不被派发 → <code>last_p1_ok_bj_date</code> 卡在 11-27 五天不动 → 下游 P2~P5 全部退回旧底仓。</p>
+</div>
+<h3>1.补.4 质量账本的补判（<code>ensure_day_quality_record</code>）</h3>
+<p>质量账本原先只在<b>真的发起下载</b>时写。以下三条路径都不写账本，但都需要读质量：</p>
+<ul>
+<li>19:45 晚间链「库内已最新 → 跳过拉取」</li>
+<li>断点续传「已在库 → 跳过」</li>
+<li>08:50 早盘补位「晚间已同步成功 → 整段跳过」</li>
+</ul>
+<p>于是 <code>read_day_quality()</code> 返回空 → <code>unknown</code> → 必判降级。<b>修法</b>：<code>ensure_day_quality_record(day)</code> 在账本缺记录时，用 <code>daily_data</code> 当日真实数据按同一套 <code>QUALITY_GROUPS</code> 重算并补写账本（<code>source="DB_BACKFILL"</code>）。</p>
+<div class="box note">
+<p>写任何「读质量」的代码前，先问：<b>账本里凭什么一定有这一天？</b> 如果没有，就必须走 <code>ensure_day_quality_record</code>。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec02" style="--ch:#8b5cf6">
+<div class="ch-head" style="border-color:#8b5cf6">
+<div class="ch-num" style="background:linear-gradient(135deg,#8b5cf6,#bfa5fa)">二</div>
+<div class="ch-title">代码地图与目录纪律</div>
+</div>
+<h3>2.1 目录职责</h3>
+<pre>core/
+├── scan/
+│   ├── pipeline.py            # 扫描主中枢（~2000 行，实测 1996）：P1 评分 + P2~P5 战法匹配 + 门禁 + 打分 + 落库
+│   ├── utils.py               # 共享工具（门禁、百分位、合并实时行情、指标预计算）
+│   ├── detectors_market.py    # 安全因子 / 拥挤度 / 仓位 / 防守线 / 执行层级
+│   ├── detectors_pattern.py   # 危险买点（VWAP 鱼线）
+│   ├── intraday_snapshots.py  # 分时槽快照 + 交易语言格式化 + save_signal_log
+│   ├── t1_memory.py           # T+1 记忆 / 漏斗归因 / 行契约
+│   ├── rescue_lane.py         # ★ 反向域救援通道
+│   └── p1_front_gate.py →（实际在 core/p1_front_gate.py）
+├── strategies/
+│   ├── strat_base.py          # 战法公共底座（涨停计算、均线判断、市值地板）
+│   ├── p2_auction_screener.py # P2 4 条 + 全局否决
+│   ├── p3_intraday_screener.py# P3 15 条 + 分档门禁
+│   ├── p3_aux_strategies.py   # P3-10 B1 辅助子策略
+│   ├── p4_tail_screener.py    # P4 17 条 + 观察档
+│   ├── p5_postmarket_screener.py # P5 33 条（向量化）+ _P5_ACTION_PRIORITY
+│   ├── fund_mv_utils.py       # ★ 动态资金门槛 + 换手口径（唯一真值）
+│   ├── score_calibration.py   # P1 多维平滑评分 + 百分位 + 爆发压缩
+│   ├── macd_unified.py        # MACD 口径统一
+│   ├── novice_guard.py        # 新手保护
+│   └── risk_control_engine.py # ★ 三层风险引擎（754 行稳定代码：硬否决→右侧确认→标签预警）
+├── paper_trading/
+│   ├── config.py              # 全部参数 + 范围校验（越界回落 + WARN）
+│   ├── engine.py              # 买入/卖出/结算主逻辑（~3700 行，实测 3702）
+│   ├── exit_rules_v3.py       # ★ ATR 阶梯纯函数（可 golden 测试）
+│   ├── risk_gate.py           # 四道组合闸门（纯判定）
+│   ├── governance.py          # 停机条件 + 止血阀
+│   ├── honest_report.py       # 诚实体检（乐观/悲观/压力三口径）
+│   ├── attribution.py         # Trade 级归因
+│   ├── postmarket_attribution.py
+│   ├── reporting.py           # 只读快照 + 排行榜
+│   ├── schema.py              # 六张表 DDL + 幂等迁移
+│   ├── store.py               # 读写封装（write_transaction / read_query）
+│   ├── twr.py                 # TWR（资金事件账唯一 flow）
+│   ├── reset.py               # 实验重置（confirm=True）
+│   └── daemon_hooks.py        # daemon 挂钩层（异常全吞）
+├── notification/              # 网关 / 卡片模板 / 脱敏 / DeepSeek
+├── pool_manager/              # P1 底仓（single_stock / pool_builder / thresholds / blacklists）
+├── p1_front_gate.py           # ★ P1 底仓 vs P2–P5 准入解耦
+├── strategy_intent.py         # ★ 战法意图登记表
+├── strategy_generations.py    # ★ P5 编号代际（唯一映射）
+├── red_card_gate.py           # 红牌硬闸
+├── sentiment_shadow.py        # H1 情绪影子 + entry_gate
+├── go_live_gate.py            # 实盘放行门禁
+├── signal_filter.py           # 五层信号过滤（+ _adapter）
+├── execution_model.py         # ★ 成交/费用/整手/涨跌停唯一真值
+├── exit_strategy.py           # 四套出场模板（人工执行建议）
+├── stop_loss_utils.py         # A 股止损止盈计算
+├── stop_rule_backtest.py      # 回测（与引擎同源参数）
+├── regime_analyzer.py         # 大盘环境
+├── sop_v11.py                 # 大盘熔断
+├── master_control.py          # 总控开关
+├── config_manager.py          # ★ 配置装配（YAML + 实验室覆写 → dataclass）
+├── log_config.py              # scrub_secrets 脱敏
+└── ...
+
+data/
+├── db_core/                   # 连接 / 备份 / 交易日 / 建表 / 行业（shim 见 SHIM_API.md）
+├── fetcher/                   # _client（ALL_55_COLS 契约，现 57 列）/ _indicators / _mv_gate / _sync_entry
+├── signal_logger.py           # 信号落库 + 账本 + 迁移
+├── signal_backtest.py         # T+N 回填
+├── index_daily_store.py       # 基准指数 + 混合超额
+├── data_quality_flags.py      # 数据质量标记
+├── daemon_observability.py    # 心跳 / 任务矩阵 / 摘要
+├── api_fetcher.py             # 实时行情
+├── hithink_client.py          # HiThink 特色数据（带熔断）
+└── ...</pre>
+<h3>2.2 五条目录纪律</h3>
+<ol>
+<li><b><code>core/strategies/*.py</code> 只做判定</b>：输入 <code>(df, rt, cfg)</code>，输出 <code>(bool, msg)</code> 或 <code>dict</code>。<b>禁止</b>在这里读库、发网络请求、读全局可变状态。违反 = 无法单测 = 无法回滚。</li>
+<li><b><code>ui/*</code> 只渲染</b>：不写库、不做重计算、不启动后台线程。重活放 daemon，落 JSON 快照给 UI 读。</li>
+<li><b><code>data/*</code> 负责 IO</b>：任何 <code>duckdb.connect()</code> 只允许出现在 <code>data/db_core</code>。其它模块一律 <code>from data.db_core import get_read_conn / get_conn / get_write_conn</code>。</li>
+<li><b><code>core/paper_trading/*</code> 是旁路</b>：所有入口必须 <code>try/except</code> 吞异常 + 写日志，<b>绝不允许</b>把异常抛回 pipeline 或 daemon 主循环。</li>
+<li><b>不要新增第二份「真值」</b>：要写一个新的金额门槛判断 → 先看 <code>fund_mv_utils</code>；要算费用 → 看 <code>execution_model</code>；要判涨跌停 → 看 <code>constants.get_limit_up_pct</code> 或 <code>paper_trading/fees.py</code>。</li>
+</ol>
+<hr class="sep">
+</section>
+<section class="ch" id="sec03" style="--ch:#f59e0b">
+<div class="ch-head" style="border-color:#f59e0b">
+<div class="ch-num" style="background:linear-gradient(135deg,#f59e0b,#f9c978)">三</div>
+<div class="ch-title">开发循环<small>改 → 测 → 看</small></div>
+</div>
+<h3>3.1 最小循环（30 秒级）</h3>
+<pre>cd D:\xiaojie
+$env:PYTHONPATH = "D:\xiaojie"
+
+<span class="c"># ① 语法/导入</span>
+.\_pyenv\venv\Scripts\python.exe -m compileall -q core data ui tools verify_system.py
+
+<span class="c"># ② 跑相关单测（快）</span>
+.\_pyenv\venv\Scripts\python.exe -m pytest tests -q
+
+<span class="c"># ③ 跑模块自检（很多模块带 _self_test）</span>
+.\_pyenv\venv\Scripts\python.exe core\paper_trading\risk_gate.py
+.\_pyenv\venv\Scripts\python.exe core\paper_trading\honest_report.py
+.\_pyenv\venv\Scripts\python.exe core\paper_trading\schema.py
+.\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py</pre>
+<div class="box note">
+<b class="t">约定</b>
+<p>核心模块的 <code>__main__</code> 里放 <code>_self_test()</code>。它不连库、不碰网络，只验证纯逻辑边界。这是「改完 10 秒内知道有没有炸」的最快手段。</p>
+</div>
+<h3>3.2 中等循环（分钟级）</h3>
+<pre><span class="c"># 静态编译 + 全量单测 + 体检</span>
+.\_pyenv\venv\Scripts\python.exe -m compileall -q core data ui tools tests verify_system.py
+.\_pyenv\venv\Scripts\python.exe -m pytest tests -q
+.\_pyenv\venv\Scripts\python.exe verify_system.py</pre>
+<p>⚠️ <b><code>verify_system.py</code> 在 daemon 运行时读库项会 FAIL</b>（DuckDB 单写锁）——这是设计内行为。要看完整结论：停 daemon → 跑 <code>full_health_check.bat</code> → 重启。</p>
+<h3>3.3 大循环（发版前）</h3>
+<pre><span class="c"># 一键全量回归（注册 23 套，只读演练：自动设 XJ_NO_* 三变量；缺文件的套件自动 SKIP）</span>
+.\_pyenv\venv\Scripts\python.exe tools\_release_full_run.py
+<span class="c"># 产物：_qa_logs/release_full_&lt;ts&gt;.log / .json（PASS / FAIL / SKIP 逐套汇总）</span></pre>
+<h3>3.4 「看」——验证改动的真实效果</h3>
+<p><b>永远不要只看单测通过就认为改对了。</b> 单测证明「代码符合我的假设」，不证明「假设符合数据」。至少做一次真实数据验证：</p>
+<table class="tbl">
+<tr><th>想验证</th><th>命令</th></tr>
+<tr><td>某条战法在真实数据上命中几只</td><td><code>tools/_test_release_regressions*.py</code> 里挑对应的，或写一次性脚本读 <code>daily_data</code></td></tr>
+<tr><td>某参数改动的影响面</td><td>策略实验室：<code>streamlit run run_lab.py</code> → 选池 → 改滑块 → 🚀 立即测试 / 🧬 全景扫描</td></tr>
+<tr><td>信号过滤器是否误杀</td><td><code>tools/replay_signal_filter.py --full</code></td></tr>
+<tr><td>出场规则改动</td><td><code>tools/run_stop_rule_backtest.py</code> + <code>tools/_test_exit_ladder_v3.py</code></td></tr>
+<tr><td>配置是否生效</td><td><code>python -c "from core.config_manager import get_p3_intraday_screener_config as g; print(g())"</code></td></tr>
+</table>
+<p><b>策略实验室的正确用法</b>：找「入池数 / 最高分变化平缓的连续区间（稳健平原）」，<b>不是</b>找最优点。最优值往往是个孤立尖峰（过拟合），稳健区间才是能实盘用的。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec04" style="--ch:#ec4899">
+<div class="ch-head" style="border-color:#ec4899">
+<div class="ch-num" style="background:linear-gradient(135deg,#ec4899,#f49ac6)">四</div>
+<div class="ch-title">配置契约（最容易被低估的一层）</div>
+</div>
+<h3>4.1 装配链路</h3>
+<pre>config.yaml（唯一事实源）
+    │ core/config_manager._load_yaml_raw()（按 mtime 缓存）
+    ├─ Streamlit 实验室会话覆写（仅 UI 进程；daemon 用 XIAOJIE_DAEMON_MODE=1 屏蔽）
+    ▼
+get_p*_screener_config()  →  P*ScreenerConfig dataclass
+    │ dataclass_from_merged()：缺失/NULL → 默认值；int 取整；float 强转；bool 从数字兜底
+    ▼
+战法函数 (df, rt, cfg)</pre>
+<h3>4.2 铁律：先加字段，再改 YAML</h3>
+<p><b>顺序不能反。</b></p>
+<pre><span class="g"># ✅ 正确顺序</span>
+<span class="c"># 步骤 1：在 dataclass 加字段（带安全默认）</span>
+@dataclass
+class P4TailScreenerConfig:
+    s18_new_gate_pct: float = 3.5
+
+<span class="c"># 步骤 2：在 config.yaml 的 strategies.p4 下加同名键</span>
+<span class="c"># s18_new_gate_pct: 3.5</span>
+
+<span class="c"># 步骤 3：在战法里读 cfg.s18_new_gate_pct</span></pre>
+<p>如果先改 YAML 再加字段，<code>test_no_new_dead_keys</code> 会变红（死键棘轮）。这是<b>故意设计的</b>——历史事故正是「YAML 键打错 → dataclass 拿不到 → 静默用默认值 → 策略悄悄变严/变松」。</p>
+<h3>4.3 死键棘轮（<code>tests/test_config_contract.py</code>）</h3>
+<table class="tbl">
+<tr><th>组</th><th>断言</th></tr>
+<tr><td>A 结构契约</td><td><code>config.yaml</code> 该有的顶层段 / <code>strategies</code> 子段必须存在</td></tr>
+<tr><td>B 装配契约</td><td><code>get_p*_config()</code> 返回值必须与 YAML 值一致（抽样核对）</td></tr>
+<tr><td>C 类型契约</td><td>int/float/bool/NULL 转换规则</td></tr>
+<tr><td>D 死键棘轮</td><td>YAML 里存在但 dataclass 不认识的键<b>登记在册、只减不增</b></td></tr>
+<tr><td>E 区间自洽</td><td>所有 <code>(low, high)</code> 对必须 <code>low &lt;= high</code>（防 <code>s6_pct_low=2.5 &gt; s6_pct_high=0.0</code> 这类恒假死策略）</td></tr>
+</table>
+<p><b>新增配置项的标准流程</b>：</p>
+<ol>
+<li>dataclass 加字段（<b>必须有安全默认值</b>）</li>
+<li><code>config.yaml</code> 加同名键</li>
+<li>如确实产生了死键（有意保留的历史键），加到 <code>DEAD_KEY_BASELINE</code></li>
+<li><code>pytest tests/test_config_contract.py -q</code></li>
+</ol>
+<h3>4.4 枚举/危险参数的校验纪律</h3>
+<p><b>凡是「改了就改变交易行为」的参数，必须做白名单 + 回落。</b></p>
+<p>参考 <code>core/paper_trading/config.py</code>：</p>
+<pre><span class="c"># 枚举只接受白名单值，非法值回落安全默认 + WARN</span>
+_raw_exit_mode = str(merged.get("exit_mode", "legacy") or "").strip().lower()
+safe_exit_mode = _raw_exit_mode if _raw_exit_mode in ("legacy", "atr") else "legacy"
+if _raw_exit_mode not in ("legacy", "atr"):
+    _log.warning("exit_mode=%r 非法（应为 legacy|atr），回落 legacy", merged.get("exit_mode"))</pre>
+<pre>def _safe_pos(v, default, lo, hi):
+    """把配置值收进 [lo, hi]；非法/缺失回落 default（越界即视为写错，不静默生效）。"""</pre>
+<p><b>为什么要这样</b>：<code>atr_k_stop = -1</code> 会让止损宽度变成负数 —— 等于<b>关掉止损却看不出来</b>。这类错误必须崩在配置层，不能流到交易层。</p>
+<h3>4.5 数值改动的「标定」要求</h3>
+<p>改阈值不是「觉得 45 太高就改成 40」。必须：</p>
+<ol>
+<li>写探针脚本（参考 <code>tools/probe_macd_bar_kill_scale.py</code>、<code>tools/probe_turnover_kill_continuous.py</code>）；</li>
+<li>在历史样本上量化影响（淘汰率差、逐票差集、翻转分布）；</li>
+<li>证明「构造上等价」或「改进有证据」；</li>
+<li>把结论写进 docstring / CHANGELOG。</li>
+</ol>
+<p><b>反例（真实踩过）</b>：MACD 柱斩杀线用绝对值（元），对 5 元股是 −2.6%、对 100 元股是 −0.13% —— 低价股被得冠、高价股被放过。改成相对股价百分比时，标定要求是「总体淘汰率差 0.00 pp（构造等价）+ 逐日淘汰率差 ≤5pp」。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec05" style="--ch:#10b981">
+<div class="ch-head" style="border-color:#10b981">
+<div class="ch-num" style="background:linear-gradient(135deg,#10b981,#7bd8b9)">五</div>
+<div class="ch-title">加一条新战法（端到端剧本）</div>
+</div>
+<p>这是本系统最常见的开发任务。<b>按顺序做全套，不要跳步。</b></p>
+<h3>步骤 0 · 先判断它该不该加</h3>
+<p>问四个问题：</p>
+<ol>
+<li><b>前提和 P1 一致吗？</b> 如果战法要求「在跌」（如 RSI ≤ 30）而 P1 要求「站上 MA60」，两者数学互斥 → 它必须走救援通道（观察档），否则<b>永远 0 命中</b>。</li>
+<li><b>是独立战法还是现有战法的子标签？</b> 如果只是同一形态的不同严格度，不要新增原子 ID（会让样本被稀释）。</li>
+<li><b>它的形态前提会不会被某个全局惩罚误伤？</b> 高位乖离 / 拥挤度 / 长上影 / 深海防线 / 深回撤 / MACD 翻红 / 收跌 / 近 MA20 / 换手呆滞 —— 命中哪一条，就要登记对应 relief。</li>
+<li><b>它能在日线数据上算出来吗？</b> 需要分时/逐笔/L2 盘口的形态（十种分时形态、五大盘口语言、盘口数字密码），<b>不要伪实现</b>（历史已明确记录这些「数据栈不支持」而未移植）。</li>
+</ol>
+<h3>步骤 1 · 写战法函数（纯函数）</h3>
+<p>位置：对应的 <code>*_screener.py</code>。</p>
+<pre>def _strategy_xxx(
+    df: pd.DataFrame, rt: Dict[str, Any], y: pd.Series, cfg: P4TailScreenerConfig,
+    close_live: float, pct: float,
+) -&gt; Tuple[bool, str]:
+    """P4-18 ★示例战法。
+
+    条件（全部 AND）：
+      1. ...
+      2. ...
+
+    为什么这样定：&lt;一句人话，写给下一个维护者&gt;
+    """
+    try:
+<span class="c">        # ① 数据可用性检查（不足就 return False，不要抛异常）</span>
+        if df is None or len(df) &lt; 25:
+            return False, "历史不足25根"
+        vol_ma5 = _safe_float(y.get("vol_ma5"), 0.0)
+        if vol_ma5 &lt;= 0:
+            return False, "vol_ma5缺失"
+
+<span class="c">        # ② 硬条件（每条都要有可读的失败原因，会显示在「阵亡原因」里）</span>
+        if pct &lt; cfg.s18_pct_low or pct &gt; cfg.s18_pct_high:
+            return False, f"涨幅{pct:.2f}%不在[{cfg.s18_pct_low},{cfg.s18_pct_high}]"
+
+<span class="c">        # ③ 注意：突破类条件必须用「不含当日」的高点</span>
+        high_20_prev = _high_20_prev(df)   # ← 不要用 y['high_20']
+
+        return True, f"命中: 涨{pct:.2f}% 量比{...}"
+    except Exception as ex:      # 单票异常必须被隔离
+        return False, f"异常:{ex}"</pre>
+<p><b>五条硬要求</b>：</p>
+<table class="tbl">
+<tr><th>#</th><th>要求</th><th>原因</th></tr>
+<tr><td>1</td><td>每个 <code>return False</code> 都带<b>人话原因</b></td><td>阵亡基因追溯与漏斗诊断直接显示它</td></tr>
+<tr><td>2</td><td>顶层 <code>try/except</code> 返回 <code>(False, "异常:...")</code></td><td>单票异常不能拖垮整轮扫描</td></tr>
+<tr><td>3</td><td>通过 <code>y.get(...)</code> 取字段 + <code>_safe_float</code> 兜底</td><td>缺列/NaN 不能崩</td></tr>
+<tr><td>4</td><td>突破类用 <code>_high_20_prev()</code> / <code>iloc[:-1].tail(N)</code></td><td><code>rolling(20).max()</code> 含当日 → 恒假</td></tr>
+<tr><td>5</td><td>阈值全部从 <code>cfg</code> 读，不写数字</td><td>否则策略实验室调不到 = 调参调了个寂寞</td></tr>
+</table>
+<h3>步骤 2 · 注册（三个地方，缺一个就静默失效）</h3>
+<h4>2.1 加进 screener 的注册表</h4>
+<pre><span class="c"># P4 正选注册表（命中即打标签并享受金门禁豁免）</span>
+strats = [
+    ...
+    ("P4-18·★示例战法", lambda: _strategy_xxx(df, rt, y, cfg, close_live, pct)),
+]
+
+<span class="c"># 或者观察档（单发只出 👁️ 观察信号，不进池）</span>
+obs_strats = [
+    ...
+    ("P4-19·★示例观察档", lambda: _strategy_yyy(...)),
+]</pre>
+<h4>2.2 加进动作清单（P5 特有）</h4>
+<pre>_P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
+    ...
+    ("P5-34·★示例战法", "低吸"),   # 或 追涨 / 核心 / 辅助 / 观察
+)</pre>
+<div class="box note">
+<b class="t">P5 的清单是唯一来源</b>
+<p>，<code>p5_hits_are_actionable()</code> 与 <code>_derive_p5_action_summary()</code> 都从这里取，禁止另抄一份。</p>
+<p>清单外的名字 → <b>保守放行</b>（unknown = 可交易）。这是刻意的：宁可多放一个未知策略进池，也不让新策略因为「忘了登记清单」而静默失效。</p>
+</div>
+<h4>2.3 三处同步（很容易忘）</h4>
+<table class="tbl">
+<tr><th>位置</th><th>内容</th></tr>
+<tr><td><code>docs/WHITEPAPER.md</code> 第五章</td><td>战法注册表总表（数字 + 编号范围）</td></tr>
+<tr><td><code>docs/WHITEPAPER.md</code> 对应池的小节</td><td>新战法的条件行</td></tr>
+<tr><td><code>CHANGELOG.md</code></td><td>新增条目</td></tr>
+</table>
+<div class="box note">
+<b class="t">「说明书与注册表脱节，是这套系统里最容易『看着有、其实没跑』的坑。」</b>
+<p>—— 这句话已经写在系统说明书里了。</p>
+</div>
+<h3>步骤 3 · 配置项（dataclass + YAML + 测试）</h3>
+<pre><span class="c"># core/strategies/p4_tail_screener.py</span>
+@dataclass
+class P4TailScreenerConfig:
+    s18_pct_low: float = 2.0
+    s18_pct_high: float = 6.0
+    s18_vr_min: float = 1.5</pre>
+<pre><span class="c"># config.yaml → strategies.p4</span>
+s18_pct_low: 2.0
+s18_pct_high: 6.0
+s18_vr_min: 1.5</pre>
+<p>然后跑 <code>pytest tests/test_config_contract.py -q</code>：E 组会自动检查 <code>(s18_pct_low, s18_pct_high)</code> 没倒挂。</p>
+<h3>步骤 4 · 意图登记（<code>core/strategy_intent.py</code>）</h3>
+<p><b>这一步不做，测试会红。</b></p>
+<pre>REGISTRY = {it.sid: it for it in (
+    ...
+    _i("P4-18", DOMAIN_TREND, (), "趋势延续型，与 P1 同向，无需减免"),
+    _i("P4-19", DOMAIN_COUNTER_TREND, (R_DEEP_SEA, R_DRAWDOWN),
+       "要求盘中破 20 日支撑，与 P1 深海防线冲突 → 必须走救援通道"),
+)}</pre>
+<table class="tbl">
+<tr><th>domain</th><th>什么时候用</th></tr>
+<tr><td><code>trend</code></td><td>前提与 P1 一致（中期多头、站上 MA60）</td></tr>
+<tr><td><code>counter_trend</code></td><td>前提与 P1 <b>数学互斥</b>（要求跌 / 要求破位 / 要求小市值）→ 必须有 rescue lane</td></tr>
+<tr><td><code>mixed</code></td><td>不互斥，但某个全局惩罚会显著压低得分 → 只登记 relief</td></tr>
+</table>
+<p><b>relief 标记</b>（九选，可多选）：<code>high_bias</code> / <code>crowding</code> / <code>upper_shadow</code> / <code>deep_sea</code> / <code>drawdown</code> / <code>macd_flip</code> / <code>negative_pct</code> / <code>near_ma20</code> / <code>turnover</code>。</p>
+<p><b>棘轮机制</b>：<code>test_every_registered_strategy_is_accounted_for</code> 会扫描四个 screener 的注册表，检查每条战法都「已登记」或在 <code>KNOWN_UNREGISTERED</code> 白名单里。白名单<b>只减不增</b>。</p>
+<div class="box note">
+<p><code>relief</code> 是「减免」不是「放宽阈值」：它只作用于<b>全局打分惩罚</b>，战法自身的硬条件一个字都不动。且必须「接线到真实的打分点」—— <code>test_strategy_intent.py</code> 有端到端断言，防「登记了但没人读」的死标记。</p>
+</div>
+<h3>步骤 5 · 写测试（必须）</h3>
+<pre><span class="c"># tests/test_p4_tail_screener.py（放同一个文件里，跟现有风格一致）</span>
+def test_p4_18_hits_on_healthy_snapshot():
+    df, rt = _make_df(...)        # 用文件里已有的 fixture 工厂
+    ok, msg = _strategy_xxx(df, rt, df.iloc[-1], P4TailScreenerConfig(), 10.5, 3.2)
+    assert ok is True
+
+def test_p4_18_rejects_when_volume_thin():
+    ...
+    assert ok is False and "量比" in msg
+
+def test_p4_18_registered_in_screener():
+    """注册表完整性：新增战法必须出现在注册表里。"""
+    ...
+
+def test_p4_18_excludes_current_bar_for_breakout():
+    """突破类条件必须用不含当日的高点（防恒假）。"""
+    ...</pre>
+<p><b>最低要求</b>：① 正例；② 至少一个反例；③ 注册表断言；④ 若涉及「突破/前 N 日」→ 必测「不含当日」。</p>
+<h3>步骤 6 · 真实数据验证（最后一步，不能省）</h3>
+<pre>$env:PYTHONPATH = "D:\xiaojie"
+<span class="c"># 在最近 N 个交易日的真实数据上跑，确认「命中数 &gt; 0」</span>
+<span class="c"># 如果命中 0，先排除恒假，再考虑阈值是否太严</span></pre>
+<p><b>这一步是最重要的</b>。历史上有战法「代码跑得好好的、测试全过、注册表里有」，但<b>生产上永远 0 命中</b>——因为它挂在了一套反向前提的准入闸后面。如果命中 0，按这个顺序排查：</p>
+<ol>
+<li>有没有用 <code>rolling(N).max()</code> 做突破判定（含当日 → 恒假）？</li>
+<li>有没有读上游根本不产出的字段（如 <code>rt['vwap']</code>）？</li>
+<li>前提是否与 P1 互斥（需要 rescue lane）？</li>
+<li>阈值对是否倒挂（<code>low &gt; high</code>）？</li>
+<li>是不是被全局惩罚压到及格线以下（需要 relief）？</li>
+</ol>
+<h3>步骤 7 · 定档决策</h3>
+<table class="tbl">
+<tr><th>档</th><th>语义</th><th>什么时候用</th></tr>
+<tr><td>正选（P4 <code>strats</code>）</td><td>命中即进池，享受金门禁豁免</td><td>有充分把握的形态</td></tr>
+<tr><td>验证档（P4-16/17 风格）</td><td>在正选表里但<b>不独占</b>门禁豁免</td><td>新移植、需样本积累</td></tr>
+<tr><td>观察档（<code>obs_strats</code>）</td><td>单发只出 👁️ 观察信号，送模拟盘验证</td><td>前提存疑、或需先验证胜率</td></tr>
+<tr><td>救援档（rescue lane）</td><td>强制观察信号，不写正式 <code>signal_log</code></td><td><code>counter_trend</code> 战法</td></tr>
+</table>
+<p><b>用户口径（2026-11-19）</b>：新战法可以直接定「买入档」参与进池，由既有 100 天模拟盘检验，表现不达标按机制下线——<b>不强制走「观察档 → 转正」两步</b>。但 <code>counter_trend</code> 战法例外（硬约束：必须观察）。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec06" style="--ch:#0ea5e9">
+<div class="ch-head" style="border-color:#0ea5e9">
+<div class="ch-num" style="background:linear-gradient(135deg,#0ea5e9,#7acdf2)">六</div>
+<div class="ch-title">改模拟盘 / 出场规则的纪律</div>
+</div>
+<p>模拟盘是<b>真实资金路径</b>（不是纸面统计），改动的风险等级最高。规则如下。</p>
+<h3>6.1 三条前置纪律</h3>
+<ol>
+<li><b>任何改变交易行为的改动必须 bump <code>rule_version</code></b>。 shadow 观察类改动不改版本（因为不改变行为）。</li>
+<li><b>归因报表按 <code>rule_version</code> 分桶，不跨版本合并</b>。 版本切换日即新 cohort 起点。</li>
+<li><b>新老口径不能混账</b>：卖出分支用<b>持仓行自己的</b> <code>exit_mode</code>，不是当前配置。</li>
+</ol>
+<h3>6.2 版本戳沿革</h3>
+<table class="tbl">
+<tr><th>版本</th><th>内容</th></tr>
+<tr><td><code>v2026-11-19A</code></td><td>双锚点修复、当日涨跌线切 shadow</td></tr>
+<tr><td><code>v2026-11-30A</code></td><td><code>exit_mode</code> legacy→atr、红牌 + H1 情绪硬闸、卖出冷却</td></tr>
+<tr><td><code>v2026-12-01A</code></td><td>Cohort C：U2 预算 clamp / U5 分数带 / U8 止血阀 / P0-1 票源统一 enforce</td></tr>
+</table>
+<h3>6.3 新增一个出场规则的标准动作</h3>
+<pre><span class="c"># ① 纯函数层：core/paper_trading/exit_rules_v3.py 加判定（不读配置、不写库）</span>
+def decide_exit(...) -&gt; Dict[str, Any]:
+    ...
+<span class="c">    # 新规则在这里参与「止损位取最大值」的合并</span>
+    eff_stop = max(hard_stop, breakeven, trail)
+
+<span class="c"># ② schema：如需落库新字段，ADD COLUMN IF NOT EXISTS（幂等）</span>
+("ALTER TABLE paper_position ADD COLUMN IF NOT EXISTS new_field DOUBLE",)
+
+<span class="c"># ③ 引擎：_atr_exit_decision / _atr_execute_exit 接入</span>
+
+<span class="c"># ④ 回测：stop_rule_backtest 同步（否则「测的和跑的不是同一套」）</span>
+
+<span class="c"># ⑤ 测试：tools/_test_exit_ladder_v3.py 加用例（L1–L17 风格）</span>
+
+<span class="c"># ⑥ bump rule_version + CHANGELOG</span></pre>
+<h3>6.4 三条最容易写错的地方</h3>
+<table class="tbl">
+<tr><th>坑</th><th>正确做法</th></tr>
+<tr><td><b>止损位独立判定</b></td><td>三条线必须合并成 <code>max(...)</code> 再判定。独立判定会按<b>更松</b>那条成交 + 记错原因</td></tr>
+<tr><td><b>分批成本不按比例释放</b></td><td><code>cost_released = 剩余 net_cost × (卖出股数 / 卖出前股数)</code>。恒等式 <code>Σ(各腿 pnl) == 整笔净盈亏</code></td></tr>
+<tr><td><b>引擎/回测口径不同源</b></td><td>一律通过 <code>exit_cfg_kwargs_from_paper()</code> 取参数。曾经引擎跑 ATR、悲观回测按 legacy 算 → 放行门禁拿的是另一套规则的钱</td></tr>
+</table>
+<h3>6.5 每一次改动都要问的四个问题</h3>
+<ol>
+<li><b>旧仓位怎么办？</b> 存量仓位的 <code>exit_mode</code> 是进场时的口径，卖出必须按它自己的口径走。</li>
+<li><b>回测同步了吗？</b> <code>stop_rule_backtest</code> 与引擎必须共用同一份参数。</li>
+<li><b>悲观口径还好吗？</b> <code>honest_report</code> 的悲观口径要能算出来（漏传参数会静默退化）。</li>
+<li><b>能一行回滚吗？</b> config 里改成 <code>legacy</code> / <code>shadow</code> / <code>off</code> 是否恢复旧行为？</li>
+</ol>
+<hr class="sep">
+</section>
+<section class="ch" id="sec07" style="--ch:#ef4444">
+<div class="ch-head" style="border-color:#ef4444">
+<div class="ch-num" style="background:linear-gradient(135deg,#ef4444,#f69898)">七</div>
+<div class="ch-title">影子发布五步法（必须遵守）</div>
+</div>
+<p>白皮书的铁律 3。任何会改变 <b>选股结果</b> 或 <b>交易行为</b> 的开关，都必须走这条路：</p>
+<h3>步骤 ① 写纯判定函数</h3>
+<pre>def my_new_gate(...) -&gt; Dict[str, Any]:
+    """返回 {"allowed": bool, "reason": str, ...}。不写库、不读全局状态。"""</pre>
+<p>要求：可单测、无副作用、失败方向明确（fail-open 还是 fail-closed 必须能说清理由）。</p>
+<h3>步骤 ② 接入但 <code>mode = shadow</code></h3>
+<pre>_mode = str(cfg.get("my_gate_mode", "shadow")).strip().lower()
+if _mode in ("shadow", "enforce"):
+    decision = my_new_gate(...)
+    if not decision["allowed"]:
+        _record_shadow({          # 只写 JSONL，不改变行为
+            "gate": "my_gate", "code": code,
+            "reason": decision["reason"], "mode": _mode,
+        })
+        if _mode == "enforce":
+            skipped += 1
+            continue</pre>
+<p>影子账本统一放 <code>data/runtime/observability/*.jsonl</code>，超 5MB 轮转。</p>
+<h3>步骤 ③ 攒真实数据</h3>
+<table class="tbl">
+<tr><th>类型</th><th>周期</th></tr>
+<tr><td>组合闸门 / 交易层开关</td><td>3–5 个交易日</td></tr>
+<tr><td>评分/情绪类</td><td>2 周（≥20 个交易日）</td></tr>
+<tr><td>P1 斩杀线类</td><td>2 周 + 人工抽查翻转样本</td></tr>
+</table>
+<h3>步骤 ④ 差集对比——证明「拦掉的确实更差」</h3>
+<p>这是<b>唯一</b>能切 enforce 的依据。不是「看起来合理」。</p>
+<p>参考已签署的三个样本：</p>
+<table class="tbl">
+<tr><th>开关</th><th>证据</th></tr>
+<tr><td><code>signal_filter</code></td><td>122 条历史信号回放：通过组 −0.91% vs 拒绝组 −3.40%（差 +2.49%）；reject 率 31.1%</td></tr>
+<tr><td><code>temp_score_band</code>（U5）</td><td>U1 实验：45 线两侧同为负、final_score 倒 U、P1 分反向单调</td></tr>
+<tr><td><code>paper_source_unify</code>（P0-1）</td><td>票源不一致导致模拟盘买了 signal_log 里没有的票</td></tr>
+</table>
+<p><b>反面样本（U9）</b>：本来要「止损轮询提速到 10 秒」，归因后发现 LAG（轮询滞后）p90 只有 +0.24% —— <b>不是流血来源，所以不提速</b>。跳空才是主导项（GAP p90 +3.75%），对策是建模进悲观口径。</p>
+<h3>步骤 ⑤ 切 enforce，保留一行回滚</h3>
+<pre>my_gate_mode: enforce      # 回滚：改成 shadow 即恢复旧行为，无需改代码</pre>
+<p><b>切 enforce 的检查清单</b>：</p>
+<ul>
+<li>[ ] 影子账本记录了足够样本（不是测试夹具！）</li>
+<li>[ ] 差集对比有数字（写进 CHANGELOG）</li>
+<li>[ ] <code>tests/</code> 里有 shadow/enforce 双模式行为契约测试</li>
+<li>[ ] config 改回 shadow 一行即恢复（不需要改代码）</li>
+<li>[ ] 若涉及交易行为 → 已 bump <code>rule_version</code></li>
+</ul>
+<hr class="sep">
+</section>
+<section class="ch" id="sec08" style="--ch:#7c3aed">
+<div class="ch-head" style="border-color:#7c3aed">
+<div class="ch-num" style="background:linear-gradient(135deg,#7c3aed,#b692f5)">八</div>
+<div class="ch-title">测试体系与回归</div>
+</div>
+<h3>8.1 四层测试</h3>
+<table class="tbl">
+<tr><th>层</th><th>位置</th><th>特点</th><th>何时跑</th></tr>
+<tr><td>模块自检</td><td>各模块 <code>_self_test()</code> + <code>if __name__ == "__main__"</code></td><td>纯逻辑、零 IO、秒级</td><td>每次改动</td></tr>
+<tr><td>pytest 单测</td><td><code>tests/</code>（<b>12 个 <code>test_*.py</code> + <code>conftest.py</code></b>）</td><td>契约级（配置/评分/意图/闸门/战法/状态语义）</td><td>每次改动</td></tr>
+<tr><td>冒烟/回归脚本</td><td><code>tools/_test_*.py</code>、<code>tools/_smoke_*.py</code></td><td>可能连库（多用隔离临时库）</td><td>每天 / 发版</td></tr>
+<tr><td>全量回归</td><td><code>tools/_release_full_run.py</code>（23 套注册表，缺文件的自动 SKIP）</td><td>只读演练，stdout 落 <code>_qa_logs/</code></td><td>发版前</td></tr>
+</table>
+<h3>8.2 <code>tests/</code> 里的文件职责</h3>
+<table class="tbl">
+<tr><th>文件</th><th>测什么</th></tr>
+<tr><td><code>test_config_contract.py</code></td><td>配置结构 / 装配 / 类型 / <b>死键棘轮</b> / <b>区间自洽</b></td></tr>
+<tr><td><code>test_score_contract.py</code></td><td>评分数学契约（<code>finite01</code> / 对数饱和 / 百分位 / 爆发压缩 / P1 输出契约）</td></tr>
+<tr><td><code>test_strategy_intent.py</code></td><td>意图登记表自洽 + <b>注册战法全覆盖棘轮</b> + <b>relief 真的接线</b>（端到端）</td></tr>
+<tr><td><code>test_red_card_gate.py</code></td><td>脏串抽取 / 代际折算 / 废别名丢弃 / 闸门双向 / fail-open</td></tr>
+<tr><td><code>test_p1_front_gate.py</code></td><td>脏配置回落 / 地板解耦 / 基因分补偿 / pipeline 接线静态断言</td></tr>
+<tr><td><code>test_regime_gate_mode.py</code></td><td>shadow/enforce 行为差异 / enforce 不误拦 / <b>包含匹配</b>语义</td></tr>
+<tr><td><code>test_batch23_cb_ci.py</code></td><td>熔断冷却状态机 / CI 用真实逐笔 / 门禁口径</td></tr>
+<tr><td><code>test_batch23_min_score_gate.py</code></td><td>分数下限 shadow/enforce/关闭三态</td></tr>
+<tr><td><code>test_batch23_upgrade_ab.py</code></td><td>出场参数同源 / 悲观口径带 exit_mode / 配置契约</td></tr>
+<tr><td><code>test_p4_tail_screener.py</code></td><td>P4 纯函数（<code>_high_20_prev</code> 不含当日 / 否决隔离 / 注册表 / 输出契约）</td></tr>
+<tr><td><code>test_p5_postmarket_screener.py</code></td><td>P5 masks 完整性 / VWAP 非战法 / 动作档语义 / 面板不 mutate</td></tr>
+<tr><td><code>test_v322_state_semantics.py</code></td><td>V32.2 状态语义：质量账本补判（<code>ensure_day_quality_record</code>）/ <code>judged_day</code> 回退边界（过 19:45 不洗白）/ <code>degraded</code> 三段式幂等 / 模拟盘跳过漏斗按 reason 分桶（纯函数 + 内存 DuckDB，零 IO）</td></tr>
+<tr><td><code>conftest.py</code></td><td><code>sys.path</code> 注入 + daemon 模式</td></tr>
+</table>
+<h3>8.3 写测试的三条纪律</h3>
+<ol>
+<li><b>不碰生产库</b>。用 <code>tmp_path</code> + 内存 DuckDB，或用 <code>tools/make_qa_db.py</code> 生成隔离库。</li>
+<li><b>不依赖外部服务</b>。Tushare / HiThink / 企微 / DeepSeek 一律 mock。</li>
+<li><b>断言「为什么」而不是「是什么」</b>。<code>assert ok is False and "量比" in msg</code> 比 <code>assert ok is False</code> 有价值得多——后者在阈值改动后仍绿，但不保证拦的是同一个原因。</li>
+</ol>
+<h3>8.4 回归脚本（<code>tools/</code>）</h3>
+<table class="tbl">
+<tr><th>脚本</th><th>覆盖</th></tr>
+<tr><td><code>_release_full_run.py</code></td><td>总跑器（注册 23 套，顺序执行，落日志；文件不存在自动 SKIP）</td></tr>
+<tr><td><code>_test_release_regressions{,2,3,4,6}.py</code></td><td>核心/配置/闸门、选股契约/ST/模拟盘、派生列/幂等/覆盖率、NULL 语义/新鲜度、未定义名（P5/relay/AST）；原「回归5·hk_vol」已随 hk_vol 退役移出注册表（2026-12-02）</td></tr>
+<tr><td><code>_test_paper_trading.py</code></td><td>模拟盘端到端（隔离临时 DuckDB，多工况断言）</td></tr>
+<tr><td><code>_test_exit_ladder_v3.py</code></td><td>出场阶梯 v3（L1–L17）</td></tr>
+<tr><td><code>_test_schema_migration_v3.py</code></td><td>旧库 → 新 schema 幂等迁移</td></tr>
+<tr><td><code>tests/test_p1_front_gate.py</code></td><td>P1 前端闸（tools 下无同名独立脚本，统一走 pytest）</td></tr>
+<tr><td><code>_test_data_coverage.py</code></td><td>数据覆盖</td></tr>
+<tr><td><code>_test_shadow_mode.py</code> / <code>_test_pipeline_block.py</code> / <code>_test_field_extract.py</code></td><td>信号过滤器 shadow 语义 / 接入块 / 字段提取</td></tr>
+<tr><td><code>_test_no_side_effects.py</code> / <code>_test_no_signal_persist.py</code></td><td>QA 副作用隔离（前后快照 0 变化）</td></tr>
+</table>
+<h3>8.5 隔离 QA 库（重要）</h3>
+<pre><span class="c"># 生成隔离库（不碰生产库）</span>
+.\_pyenv\venv\Scripts\python.exe tools\make_qa_db.py
+
+<span class="c"># 让测试指向隔离库（看具体脚本的环境变量约定）</span></pre>
+<p><b>纪律</b>：任何会 <code>INSERT/UPDATE/DELETE</code> 的测试脚本，必须在隔离库上跑，并在跑前跑后各做一次只读快照比对（<code>tools/_test_no_side_effects.py</code> 就是干这个的）。</p>
+<hr class="sep">
+</section>
+<section class="ch" id="sec09" style="--ch:#db2777">
+<div class="ch-head" style="border-color:#db2777">
+<div class="ch-num" style="background:linear-gradient(135deg,#db2777,#eb88b4)">九</div>
+<div class="ch-title">数据库操作红线</div>
+</div>
+<h3>9.1 四条红线</h3>
+<table class="tbl">
+<tr><th>#</th><th>红线</th><th>违反后果</th></tr>
+<tr><td>1</td><td>只允许 <code>data/db_core</code> 打开连接</td><td>单写锁冲突，直接崩</td></tr>
+<tr><td>2</td><td><code>get_write_conn()</code> 是 <code>@contextmanager</code>，必须 <code>with</code></td><td><code>'_GeneratorContextManager' object has no attribute 'execute'</code></td></tr>
+<tr><td>3</td><td>不要把 <code>data/db_core</code> 改成统一 <code>read_only=True</code></td><td>同进程内 DuckDB 配置冲突 → <code>signal_log</code> 落库失败</td></tr>
+<tr><td>4</td><td>改 schema 只加列，用 <code>ADD COLUMN IF NOT EXISTS</code></td><td>旧库迁移失败 / 丢数据</td></tr>
+</table>
+<h3>9.2 三种连接的正确用法</h3>
+<pre><span class="c"># 短查询（用完即弃）</span>
+from data.db_core import get_read_conn
+with get_read_conn(read_only=True) as con:
+    rows = con.execute("SELECT ...").fetchall()
+
+<span class="c"># 单例（UI 高频读）</span>
+from data.db_core import get_read_conn_singleton
+con = get_read_conn_singleton(max_wait_sec=3.0)
+
+<span class="c"># 写（仅 daemon）</span>
+from data.db_core import get_write_conn
+with get_write_conn() as con:       # ← 必须 with
+    con.execute("INSERT ...")
+
+<span class="c"># daemon 主链路：优先复用进程内单例，避免反复开关文件</span>
+from data.db_core import get_conn
+con = get_conn()</pre>
+<h3>9.3 日期比较（静默归零的头号来源）</h3>
+<pre><span class="r"># ❌ 错：'20260605' 与 DATE / '2026-06-05' 永不相等 → 静默返回 0 行</span>
+"WHERE log_date &gt;= '20260605'"
+
+<span class="g"># ✅ 对：用统一归一函数</span>
+from data.db_core import sql_date_norm, to_sql_date_param
+f"WHERE {sql_date_norm('log_date')} &gt;= CAST(? AS DATE)"</pre>
+<p><b>零点守卫</b>：如果「窗口内明明有记录但查询返回 0 行」，打 WARN。工具：<code>tools/audit_date_compare.py</code>（静态扫描 + 双参数动态对照）。</p>
+<h3>9.4 维护（VACUUM）必须走维护模式</h3>
+<pre>1. master_control.json → maintenance_mode = true
+2. daemon 检测到维护锁 → 跳过所有写库任务
+3. 释放当前进程的读连接
+4. duckdb_vacuum_silent()
+5. 关维护锁
+6. 重启 daemon</pre>
+<p>界面对应按钮：「🛠 停Daemon→压缩→重启」（推荐）/「🧹 仅压缩」/「🚨 一键强制数据库维护」。</p>
+<h3>9.5 备份纪律</h3>
+<ul>
+<li>上线前必做物理备份：<code>data/quant_data.duckdb.bak_&lt;版本&gt;_&lt;时间戳&gt;</code>（daemon 必须先停）。</li>
+<li>迁移/改 schema 前先用<b>副本</b>演练（参考 <code>tools/v30_migrate_and_verify.py</code> 的幂等 + 备份模式）。</li>
+<li><code>_snapshots/</code> 是唯一源码快照备份（项目 git 历史较新），不要随便删。</li>
+</ul>
+<hr class="sep">
+</section>
+<section class="ch" id="sec10" style="--ch:#0369a1">
+<div class="ch-head" style="border-color:#0369a1">
+<div class="ch-num" style="background:linear-gradient(135deg,#0369a1,#74accb)">十</div>
+<div class="ch-title">调试工具箱</div>
+</div>
+<h3>10.1 症状 → 工具</h3>
+<table class="tbl">
+<tr><th>症状</th><th>工具 / 命令</th></tr>
+<tr><td>某个池是空的</td><td>UI「🔍 阵亡基因追溯」输入代码 → 看具体哪道门没过</td></tr>
+<tr><td>想知道漏斗在哪一层掉得最多</td><td>UI「🧪 扫描漏斗」</td></tr>
+<tr><td>想知道战法命中但没进池</td><td>看 <code>strategy_checks</code>（每条战法的失败原因）</td></tr>
+<tr><td>战法命中数恒 0</td><td>按第五章「步骤 6」的五条排查</td></tr>
+<tr><td>定时任务没跑</td><td><code>data/runtime/observability/daemon_task_matrix.json</code> + 锁文件</td></tr>
+<tr><td>想知道昨晚机器在不在跑</td><td><code>data/runtime/observability/daemon_heartbeat.jsonl</code> 尾部</td></tr>
+<tr><td>推送没收到</td><td><code>sniper.log</code> 推送段 → <code>data/push_history.json</code>（防刷）</td></tr>
+<tr><td>数据很旧</td><td>侧边栏 → 数据底座 → 🔍 缺失查询</td></tr>
+<tr><td>接口不通</td><td>侧边栏 → 🧪 接口探针</td></tr>
+<tr><td>体检一堆 FAIL</td><td>是否 daemon 在跑（读库项降级是设计内行为）</td></tr>
+<tr><td>daemon 莫名消失</td><td><code>sniper.log</code> 的 <code>ATEXIT</code> / <code>UNCAUGHT</code> 行 + <code>daemon_crash_trace.log</code></td></tr>
+<tr><td>配置没生效</td><td><code>python -c "from core.config_manager import get_p3_intraday_screener_config as g; print(g())"</code></td></tr>
+<tr><td>配置被人改过</td><td><code>python tools\config_snapshot.py --list</code></td></tr>
+<tr><td>想知道某个战法胜率</td><td><code>python -m core.cli_view_recommendation</code></td></tr>
+<tr><td>怀疑样本被脏数据污染</td><td><code>signal_log.data_quality_flags</code></td></tr>
+<tr><td>regime 闸能不能切 enforce</td><td><code>python tools\regime_gate_switch_readiness.py</code>（0=READY / 1=NOT_READY / 2=exit_mode 不是 atr）</td></tr>
+</table>
+<h3>10.2 一次性的调试脚本模板</h3>
+<p><b>不要在 <code>tools/</code> 里留调试脚本</b>（历史上清理过 14 个一次性探针）。</p>
+<pre><span class="c"># 放在项目根的 _tmp_probe.py（用完删）</span>
+<span class="c"># -*- coding: utf-8 -*-</span>
+"""一次性探针：&lt;说明这次要看什么&gt;。用完即删。"""
+import os, sys
+sys.path.insert(0, r"D:\xiaojie")
+
+from data.db_core import get_read_conn
+
+with get_read_conn(read_only=True) as con:
+    rows = con.execute("""
+        SELECT ...
+    """).fetchall()
+print(len(rows))
+for r in rows[:20]:
+    print(r)</pre>
+<h3>10.3 日志的正确读法</h3>
+<pre><span class="c"># 最近的 ERROR / WARNING</span>
+Select-String -Path data\runtime\sniper.log -Pattern "ERROR|CRITICAL" | Select-Object -Last 30
+
+<span class="c"># 某个任务今晚跑了没</span>
+Select-String -Path data\runtime\sniper.log -Pattern "晚间P1|晚间P5|增量同步" | Select-Object -Last 20
+
+<span class="c"># 信号过滤器 shadow 统计</span>
+Select-String -Path data\runtime\sniper.log -Pattern "signal_filter\[shadow\]" | Select-Object -Last 5</pre>
+<p><b><code>ATEXIT</code> 行缺失 = 进程被强杀或段错误</b>，不是正常退出。这是排查「daemon 莫名不见了」的关键证据。</p>
+<h3>10.4 UI 里的调试面板</h3>
+<table class="tbl">
+<tr><th>面板</th><th>用途</th></tr>
+<tr><td>🔍 阵亡基因追溯</td><td>输入代码，看它为什么没进底仓（具体到哪道门）</td></tr>
+<tr><td>🧪 扫描漏斗</td><td>战法命中 → 黄金门禁 → 及格分 → 入池 的逐层转化</td></tr>
+<tr><td>📡 大盘指数熔断</td><td>实时看熔断状态</td></tr>
+<tr><td>📊 阵亡原因大数据透视</td><td>全市场死因分布（五层分级）</td></tr>
+<tr><td>📊 战法胜率与权重反馈</td><td>面板（默认折叠）：成熟度 / 明细 / 散点 / 趋势</td></tr>
+</table>
+<hr class="sep">
+</section>
+<section class="ch" id="sec11" style="--ch:#78350f">
+<div class="ch-head" style="border-color:#78350f">
+<div class="ch-num" style="background:linear-gradient(135deg,#78350f,#b48f7b)">十一</div>
+<div class="ch-title">发布流程与版本管理</div>
+</div>
+<h3>11.1 版本号</h3>
+<p><code>constants.py :: APP_VERSION</code> 是版本号的唯一源头（当前实值 <b><code>"V32.0"</code></b>）。改版本号必须同一批完成：</p>
+<ul>
+<li><code>constants.py</code> 的 <code>APP_VERSION</code>（源头）</li>
+<li><code>verify_system.py</code> 的 P0-3 期望值（<b>硬编码同一字符串，漏改会让体检 FAIL</b>）</li>
+<li><code>README.md</code> 顶部</li>
+<li><code>CHANGELOG.md</code>（新增段落）</li>
+<li>白皮书 / 说明书版本行</li>
+</ul>
+<div class="box note">
+<p>⚠️ <b>当前状态（2026-12-02）</b>：文档已按 V33.0 口径重写，但 <code>APP_VERSION</code> 仍为 <code>V32.0</code>（P0-3 也校验 <code>V32.0</code>）。这是<b>有意为之</b>——版本号 bump 与文档口径升级分开落地，避免「文档说 V33、代码说 V32」的静默脱节被误当成体检故障。正式发布 V33 时，按上面五项一次性同步。</p>
+</div>
+<h3>11.2 发布检查清单（按顺序）</h3>
+<pre>□ 1. git status 干净（或明确知道每个改动是什么）
+□ 2. 静态编译 0 错误
+      python -m compileall -q core data ui tools tests scripts verify_system.py
+□ 3. 全量单测通过
+      python -m pytest tests -q
+□ 4. 全量回归通过
+      python tools\_release_full_run.py         （结果看 _qa_logs/）
+□ 5. 停 daemon → 全量体检
+      full_health_check.bat                     （目标 verify 0 FAIL / health 0 FAIL）
+□ 6. 配置快照
+      python tools\config_snapshot.py
+□ 7. 数据库备份
+      data/quant_data.duckdb.bak_&lt;版本&gt;_&lt;时间戳&gt;
+□ 8. 文档同步（README / CHANGELOG / 白皮书注册表 / 说明书）
+□ 9. bump 版本号（如适用）
+□ 10. 重启 daemon 并观察当晚三条晚间链（19:45 / 19:55 / 20:05）
+□ 11. 次日盘前复核 verify_system.py</pre>
+<h3>11.3 git 约定</h3>
+<pre>feat(scan): ...        新战法 / 扫描链路
+fix(paper): ...        模拟盘缺陷修复
+fix(scheduler+verify): 调度与体检
+docs: ...              文档
+chore: ...             清理 / 依赖
+perf/refactor: ...</pre>
+<p><b>commit body 要写「为什么」</b>，不是「改了什么」。参考现有提交：</p>
+<pre>feat(paper): Cohort C 一次性切换 v2026-12-01A — 分数闸按实验重定、预算/熔断/止血阀/停时链路改造
+
+U1 双刻度实验否掉了 min_signal_score=45 绝对地板（三把尺子不同源、45 线两侧同为负、
+final_score 呈倒 U），改分池批内分位 20-90 带内通过（临时止血值，expires_on=P0-2）；
+U2 单票预算改 clamp(1.67% x 当日在册净值, 4万, 6万)，消除固定 5 万在回撤中压穿现金底线；
+...</pre>
+<h3>11.4 配置变更的特殊要求</h3>
+<p><b>每次改 <code>config.yaml</code> 的闸门/轮询/参数/rule_version 后，跑一次快照：</b></p>
+<pre>python tools\config_snapshot.py              # 打快照：hash + git 指针 + LKG
+python tools\config_snapshot.py --list       # 查看历史
+python tools\config_snapshot.py --rollback &lt;hash8&gt;   # 从历史恢复（重启 daemon 生效）</pre>
+<p>产物：<code>data/runtime/config_versions/&lt;ts&gt;_&lt;hash8&gt;/config.yaml</code> + <code>state/config_version.json</code>。</p>
+<p><b>为什么</b>：8 周 A/B 判卷（U18）要求能<b>逐字重建</b>当时的运行配置。没有 hash 快照，「上个月跑的是什么配置」这个问题永远答不上来。</p>
+<div class="box note">
+<p>本工具<b>不执行</b> <code>git commit</code> / <code>git tag</code> —— 打 tag 需人工审核后执行。</p>
+</div>
+<h3>11.5 回滚决策树</h3>
+<pre>线上出问题
+├─ 是配置问题？
+│   ├─ 是 → config.yaml 改回旧值 / config_snapshot --rollback → 重启 daemon
+│   └─ 否 ↓
+├─ 是单个开关（shadow/enforce/off）？
+│   ├─ 是 → 改回 shadow / off（一行，无需改代码）
+│   └─ 否 ↓
+├─ 是代码逻辑？
+│   ├─ 有 git tag → git checkout &lt;tag&gt; 或 git revert &lt;commit&gt;
+│   └─ 无 → _snapshots/src_*.zip 恢复
+└─ 是数据问题？
+    └─ data/quant_data.duckdb.bak_* 恢复（必须先停 daemon）</pre>
+<h3>11.6 文档产物（HTML / PDF）同步</h3>
+<p><code>docs/</code> 里同名 HTML / PDF 是<b>排版版</b>，供人阅读与打印；它们由 Markdown <b>单向生成</b>，不要手工改（改了下次构建就被覆盖）。</p>
+<pre><span class="c"># 改了 WHITEPAPER.md / DEVELOPER_GUIDE.md 之后</span>
+.\_pyenv\venv\Scripts\python.exe tools\build_docs.py            # 重建 HTML + PDF
+.\_pyenv\venv\Scripts\python.exe tools\build_docs.py --only wp  # 只重建白皮书
+.\_pyenv\venv\Scripts\python.exe tools\build_docs.py --no-pdf   # 只出 HTML（CI / 无浏览器）
+.\_pyenv\venv\Scripts\python.exe tools\build_docs.py --check    # 只校验：HTML 是否跟上 Markdown</pre>
+<table class="tbl">
+<tr><th>项</th><th>说明</th></tr>
+<tr><td>渲染目标</td><td><code>docs/小杰选股系统-白皮书.{html,pdf}</code> / <code>docs/小杰选股系统-开发指南.{html,pdf}</code></td></tr>
+<tr><td>PDF 引擎</td><td>本机 Chrome / Edge 的 headless 打印（找不到浏览器时只出 HTML 并打印提示）</td></tr>
+<tr><td>章节来源</td><td>Markdown 的二级标题 = 一章；三级标题 = 小节；表格 / 代码块 / 引用块全部保留</td></tr>
+<tr><td>打印优化</td><td>封面单独成页、目录单独成页、每章分页、表格与提示框不跨页拆分</td></tr>
+<tr><td>校验开关</td><td><code>--check</code> 比对 Markdown 三级标题集合与 HTML 的 <code>&lt;h3&gt;</code> 集合，缺一个就报错</td></tr>
+</table>
+<div class="box note">
+<b class="t">为什么要有这一步</b>
+<p>docs 下的 HTML/PDF 早先靠手工维护，很快就出现「Markdown 有 82 个小节、HTML 只剩 63 个」这种静默脱节——读者看到的和代码里的对不上。现在链条固定为 <code>Markdown → HTML → PDF</code>，<code>--check</code> 让脱节变成可见的失败，而不是悄悄发生。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec12" style="--ch:#dc2626">
+<div class="ch-head" style="border-color:#dc2626">
+<div class="ch-num" style="background:linear-gradient(135deg,#dc2626,#eb8787)">十二</div>
+<div class="ch-title">常见坑速查表</div>
+</div>
+<div class="box note">
+<p>这张表里每一条都是<b>真实踩过</b>的坑，不是假设。</p>
+</div>
+<h3>12.1 数据层</h3>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td><code>rolling(20).max()</code> 含当日</td><td>突破条件恒假，战法 0 命中</td><td><code>shift(1).rolling(20).max()</code> 或 <code>iloc[:-1].tail(20)</code></td></tr>
+<tr><td>读上游不产出的字段</td><td><code>rt['vwap']</code> 恒 0 → 阈值永不可达</td><td>先从 <code>amount/vol</code> 现算，或用 <code>_p1_daily_vwap_series()</code></td></tr>
+<tr><td><code>merge_daily_with_realtime</code> 污染末行</td><td>「近 N 日」统计把当日未收盘行算成历史</td><td>统计历史前先剥离末行</td></tr>
+<tr><td>日期字符串比较</td><td>查询静默返回 0 行（不报错）</td><td><code>sql_date_norm()</code> / <code>to_sql_date_param()</code> / <code>REPLACE(trade_date,'-','')</code></td></tr>
+<tr><td><code>amount</code> 量纲</td><td>日线千元 vs 快照元 → 「额萎缩」误判</td><td>不确定就不强行否决（P2 就是这么做的）</td></tr>
+<tr><td><code>circ_mv</code> 单位</td><td>万元（120 亿 = 1,200,000）</td><td>用常量，不要手写数字</td></tr>
+<tr><td>指标陈旧化</td><td>增量同步后末行指标沿用旧常量</td><td><code>_needs_recompute()</code> 加「末行 NULL」判据</td></tr>
+<tr><td><code>hk_vol</code> 恒 0</td><td>依赖北向的门槛 = 死条件</td><td>已全线移除，不要新写</td></tr>
+</table>
+<h3>12.2 配置层</h3>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td>先改 YAML 后加字段</td><td>死键，调参调了个寂寞</td><td>先加 dataclass 字段</td></tr>
+<tr><td><code>(low, high)</code> 倒挂</td><td>策略恒假</td><td>E 组测试兜住；写之前自检</td></tr>
+<tr><td>枚举拼错</td><td>静默跑成另一套规则</td><td>白名单 + 回落 + WARN</td></tr>
+<tr><td>实验室覆写没屏蔽</td><td>测试结果随 UI 会话变化</td><td><code>XIAOJIE_DAEMON_MODE=1</code></td></tr>
+<tr><td>配置缓存不刷新</td><td>改了 YAML 不生效</td><td><code>invalidate_config_cache()</code> 或按 mtime 自动重载</td></tr>
+</table>
+<h3>12.3 策略层</h3>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td>战法前提与 P1 互斥</td><td>永远 0 命中，日志看不出原因</td><td>登记 <code>counter_trend</code> + rescue lane</td></tr>
+<tr><td>观察项绕过门禁</td><td>弱信号直接进池</td><td><code>core &gt; 0 或 aux &gt;= 2</code>（不是 <code>len(hits) &gt; 0</code>）</td></tr>
+<tr><td>清单外战法被当观察档</td><td>新策略静默失效</td><td>P5 <code>p5_hits_are_actionable</code> unknown = 放行</td></tr>
+<tr><td>战法异常未隔离</td><td>单票异常拖垮整轮扫描</td><td>每个战法 <code>try/except</code> 返回 <code>(False, "异常:...")</code></td></tr>
+<tr><td>失败原因不可读</td><td>阵亡追溯看不出问题</td><td>每条 <code>return False</code> 带人话原因</td></tr>
+</table>
+<h3>12.4 模拟盘 / 出场</h3>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td><code>get_write_conn()</code> 当普通函数调</td><td><code>'_GeneratorContextManager' has no attribute 'execute'</code></td><td><code>with get_write_conn() as con:</code></td></tr>
+<tr><td>止损位独立判定</td><td>按更松那条成交 + 记错原因</td><td>合并成 <code>max(...)</code> 再判</td></tr>
+<tr><td>分批不按比例释放成本</td><td>最后一腿凭空多出利润</td><td><code>cost_released = 剩余 net_cost × 卖出股数 / 卖出前股数</code></td></tr>
+<tr><td>悲观回测漏传 <code>exit_mode</code></td><td>门禁拿的是另一套规则的钱</td><td><code>exit_cfg_kwargs_from_paper()</code></td></tr>
+<tr><td>半路换规则管旧仓</td><td>配对差分作废</td><td>卖出按持仓行自己的 <code>exit_mode</code></td></tr>
+<tr><td>熔断冷却只在内存</td><td>重启即绕过熔断</td><td>落 <code>cb_state.json</code></td></tr>
+<tr><td>监控挂主循环</td><td><code>LOOP_GAP 125.5s</code> → 止损漏检</td><td>独立线程</td></tr>
+<tr><td>P5 用收盘价成交</td><td>前视偏差</td><td>待执行队列 + 次日竞价价</td></tr>
+</table>
+<h3>12.5 统计层</h3>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td>红牌表碎片字符串分桶</td><td>同一战法拆成 3~4 个桶</td><td><code>strategy_generations.canonicalize_many()</code></td></tr>
+<tr><td>裸号跨代际混账</td><td>同一编号两个含义，方向相反</td><td>按 <code>signal_date</code> 判期次后折算</td></tr>
+<tr><td>分腿当独立交易</td><td>样本放大 3 倍、胜率全错</td><td><code>position_key</code> Trade 级聚合</td></tr>
+<tr><td>T+1/T+2 重复计数</td><td>样本虚高、胜率稀释</td><td>按 <code>log_id</code> 去重 + 只用最新成熟档位</td></tr>
+<tr><td>按战法均值重复 n 次算 CI</td><td>组内方差被抹掉 → CI 偏窄 → 门禁偏松</td><td>用<b>真实逐笔</b> <code>trade_pcts</code></td></tr>
+<tr><td>注资算成收益</td><td>11-18 伪 +207.9%</td><td><code>paper_capital_event</code> 唯一 flow + TWR</td></tr>
+<tr><td>一年前的报告拿来比</td><td>口径已变</td><td>按 <code>rule_version</code> 分桶，不跨版本合并</td></tr>
+</table>
+<h3>12.6 运维层</h3>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td>用系统 python</td><td>37 个 <code>duckdb</code> ModuleNotFoundError</td><td>用 <code>_pyenv\venv\Scripts\python.exe</code></td></tr>
+<tr><td>daemon 在跑时跑体检</td><td>一堆读库 FAIL</td><td>设计内行为；停机窗口跑</td></tr>
+<tr><td>UI 与 daemon 同时起</td><td>抢 DuckDB 写锁</td><td>互斥检查 / 先停一个</td></tr>
+<tr><td>关机后没人拉起</td><td>停 3 天（2026-11-10~13 事故）</td><td>自启计划任务 + 看门狗</td></tr>
+<tr><td>进程活着但卡死</td><td>心跳停但进程在</td><td><code>heartbeat_watchdog.ps1</code> 查 DB mtime</td></tr>
+<tr><td>陈旧的 <code>TZ</code> 环境变量</td><td>Windows 上 <code>datetime.now()</code> 早 8 小时</td><td>只在 Unix 写 <code>TZ</code>，Windows 清掉；<b>调度一律 <code>ZoneInfo("Asia/Shanghai")</code></b></td></tr>
+<tr><td>定时维护从未真正触发</td><td>日志只有「调度器已启动」，从无「触发定时维护」</td><td>见 §12.7：用 <code>_now_bj()</code>，不要 <code>datetime.now()</code></td></tr>
+</table>
+<h3>12.7 状态语义层（V32.2 新增，复发次数最多的一类）</h3>
+<div class="box note">
+<p>完整规范见 §一·补。这里只列「见到这个现象该往哪查」。</p>
+</div>
+<table class="tbl">
+<tr><th>坑</th><th>现象</th><th>正解</th></tr>
+<tr><td>用「过程」判状态</td><td>断点续传/库内已最新 → 单日被判失败；P1 连续多日不推进 <code>last_p1_ok</code></td><td>改判「库里到底有没有这一天」（<code>ensure_day_quality_record</code>）</td></tr>
+<tr><td>用日历今天判早盘质量</td><td>08:50 补建的池子曾 100% 判 <code>degraded</code>（当日行情还没出）</td><td>早盘用 <code>judged_day = 最近已落库交易日</code>；19:45 后才严格要求当天</td></tr>
+<tr><td><code>degraded</code> 当「已完成」</td><td>晚间重建被调度器永久跳过（<code>last_p1_ok</code> 卡住不动）</td><td>三段式判定：窗口前完成 / 窗口后允许复判一次 / 复判后完成</td></tr>
+<tr><td>转 <code>ok</code> 不清 <code>degraded</code></td><td>体检永远显示「最近一次为降级执行」</td><td><code>_mark_pool_quality</code> 转 ok 时同时清 <code>degraded</code> 与 <code>recheck</code> 键</td></tr>
+<tr><td>账本凭什么一定有这一天</td><td>只在真下载时写账本；三条跳过路径都不写</td><td>读质量前先 <code>ensure_day_quality_record</code></td></tr>
+<tr><td>用 <code>p1_cache_*.json</code> 文件名当数据日</td><td>08:59 建池用的是昨收，差一天</td><td>用 <code>pipeline_state.last_sync_ok_bj_date</code></td></tr>
+<tr><td>缺口用工作日历算</td><td>长假后必产假 gaps，真缺口被淹没</td><td><code>dim_trade_calendar</code> 开市日；不可用时显式标注 <code>business_day_fallback</code></td></tr>
+<tr><td>配置被静默收紧</td><td><code>timeout=90</code> 实例生效 30、<code>max_tokens=800</code> 实例生效 600</td><td>放宽上限 + 越界打 WARN，不做静默截断</td></tr>
+<tr><td>空回复记成成功</td><td>AI 全挂时指标全绿、日志 success=True</td><td>空内容/兜底文案一律按截断处理，并区分「返回空」与「返回截断」</td></tr>
+<tr><td>只看总数看不出被谁拦</td><td>「候选 16 / 买入 0」无法定位</td><td><code>_record_skip</code> 收口处按 reason 前缀分桶，批次尾部打漏斗行</td></tr>
+</table>
+<hr class="sep">
+</section>
+<section class="ch" id="sec13" style="--ch:#475569">
+<div class="ch-head" style="border-color:#475569">
+<div class="ch-num" style="background:linear-gradient(135deg,#475569,#99a1ac)">十三</div>
+<div class="ch-title">提交前自检清单</div>
+</div>
+<p><b>复制这份清单，每次提交前走一遍。</b></p>
+<h3>13.1 代码</h3>
+<ul>
+<li>[ ] 没有在 <code>core/strategies/*</code> 里读库/发请求</li>
+<li>[ ] 没有新增 <code>duckdb.connect()</code></li>
+<li>[ ] 所有 <code>get_write_conn()</code> 都用 <code>with</code></li>
+<li>[ ] 新增的 <code>return False</code> 都带人话原因</li>
+<li>[ ] 突破类条件用了不含当日的窗口</li>
+<li>[ ] 阈值从 <code>cfg</code> 读，没有裸数字</li>
+<li>[ ] 新配置项：先加 dataclass 字段，再改 YAML</li>
+<li>[ ] 危险参数（枚举/负值/区间）有白名单 + 回落 + WARN</li>
+<li>[ ] 新战法：注册表 + 动作清单 + 意图登记 + 文档三处同步</li>
+<li>[ ] 涉及交易行为：已 bump <code>rule_version</code></li>
+<li>[ ] 涉及回测口径：<code>stop_rule_backtest</code> 已同步</li>
+<li>[ ] <b>涉及状态位/告警/调度：已按 §一·补 核对三态语义与三个日期口径</b>（<code>unknown</code> 不得当 <code>ok</code>；早盘用 <code>judged_day</code>；转 <code>ok</code> 清 <code>degraded</code>）</li>
+<li>[ ] <b>新增「读质量」的调用点：前面有 <code>ensure_day_quality_record</code></b>（账本不保证有这一天）</li>
+<li>[ ] <b>新增「判完成」的分支：<code>degraded</code> 不是「不用再做」</b>（窗口后要能复判一次）</li>
+</ul>
+<h3>13.2 测试</h3>
+<ul>
+<li>[ ] <code>python -m compileall -q core data ui tools tests verify_system.py</code> 通过</li>
+<li>[ ] <code>pytest tests -q</code> 全绿</li>
+<li>[ ] 新增/改动的核心模块 <code>_self_test()</code> 通过</li>
+<li>[ ] 新战法有正例 + 反例 + 注册表断言（+ 突破类「不含当日」断言）</li>
+<li>[ ] 涉及开关的改动有 shadow/enforce 双模式测试</li>
+<li>[ ] 真实数据上验证过（不是只跑单测）</li>
+</ul>
+<h3>13.3 文档</h3>
+<ul>
+<li>[ ] <code>CHANGELOG.md</code> 有新条目（含「为什么」）</li>
+<li>[ ] 白皮书第五章战法注册表数字已更新（如适用）</li>
+<li>[ ] 说明书 / 参数字典已同步（如适用）</li>
+<li>[ ] <b>改了白皮书 / 开发指南的 <code>.md</code> → 跑过 <code>python tools\build_docs.py</code>，HTML 与 PDF 已刷新</b></li>
+<li>[ ] <b>跑过 <code>python tools\build_docs.py --check</code>，输出 <code>[同步]</code></b></li>
+<li>[ ] 新增的一次性脚本已删除</li>
+<li>[ ] 没有把凭据写进代码 / 文档 / commit message</li>
+</ul>
+<h3>13.4 发布（仅发版时）</h3>
+<ul>
+<li>[ ] <code>tools/_release_full_run.py</code> 全绿</li>
+<li>[ ] 停机窗口 <code>full_health_check.bat</code> 0 FAIL</li>
+<li>[ ] <code>tools/config_snapshot.py</code> 已打快照</li>
+<li>[ ] 数据库已备份</li>
+<li>[ ] 版本号已 bump 并三处同步</li>
+<li>[ ] 重启 daemon 并观察当晚三条晚间链</li>
+</ul>
+<hr class="sep">
+</section>
+<section class="ch" id="sec14" style="--ch:#2563eb">
+<div class="ch-head" style="border-color:#2563eb">
+<div class="ch-num" style="background:linear-gradient(135deg,#2563eb,#87a9f4)">十四</div>
+<div class="ch-title">重写 / 移植这套系统（复刻剧本）</div>
+</div>
+<div class="box note">
+<b class="t">适用场景</b>
+<p>换语言重写、换框架重搭、或第三方只拿文档不给源码时照着实现一套等价系统。</p>
+<p><b>唯一事实源</b>：白皮书 <a href="小杰选股系统-白皮书.html#十四复刻规格实现级--不给源码也能重写">第十四章 复刻规格</a>。本章只讲「怎么落地」，不重复参数。</p>
+<p><b>原则</b>：先复刻<b>行为</b>，再谈<b>优化</b>。在 14.12 验收清单全过之前，任何「我觉得这样更好」的改动都是引入未知偏差。</p>
+</div>
+<h3>14.1 复刻的五个阶段（按依赖顺序，不能跳）</h3>
+<pre>阶段 0 · 数据底座    →  阶段 1 · 指标与打分  →  阶段 2 · 五池战法
+   → 阶段 3 · 综合分与门禁  →  阶段 4 · 模拟盘与风控  →  阶段 5 · 调度与对拍</pre>
+<p><b>阶段 0 · 数据底座（最容易被轻视，但错了后面全错）</b></p>
+<ul>
+<li>建表至少要有：日线 OHLCV + 复权因子、<code>circ_mv</code>（万元）、<code>turnover_rate_f</code>、<code>vol_ratio</code>、<code>winner_rate</code>、<code>cost_5th/50th/95th</code>、<code>cyq_concentration</code>、<code>net_main_amount</code>、<code>inst_net_buy</code>、<code>high_20</code>、<code>low_60</code>、<code>atr_pct</code>、<code>ma5/10/20/60</code>、<code>ma20_slope_5</code>、<code>bias_20</code>、<code>pct_chg_5d/20d</code>、<code>max_60d_pct</code>、<code>sector_beta</code>。</li>
+<li><b>必须自建派生字段的算法</b>（不能假设数据源给的值口径一致）：<code>ma20_slope_5</code>、<code>vol_spike_ratio</code>、<code>effective_turnover_rate_f</code> 反算、MACD 1× 归一、ATR（Wilder）。</li>
+<li>三条硬门禁先写死：120 亿市值（万元）、价格&gt;0、K 线非空。</li>
+<li><b>验收</b>：任取 5 个交易日，派生字段与数据源字段逐票对齐（误差容忍见 14.12）。</li>
+</ul>
+<p><b>阶段 1 · 指标与打分</b></p>
+<ul>
+<li>先把白皮书 14.1 的指标字典<b>全部实现成纯函数</b>（输入 DataFrame/字典，输出标量，不读库、不发请求）。</li>
+<li>再实现 P1 评分 <code>compute_p1_multi_dim_smooth_score</code>（14.3 全节）。<b>这是复刻最难的一块</b>，因为它是多维插值（源列常量 <code>P1_ELEVEN_DIM_SOURCE_COLUMNS</code> 现 15 列）+ 互斥乘数链 + 凸组合。建议先做单票快照对拍，再做全市场对拍。</li>
+<li><b>验收</b>：单票 P1 分项明细逐项一致；左侧否决/四道形态闸逐条一致。</li>
+</ul>
+<p><b>阶段 2 · 五池战法</b></p>
+<ul>
+<li>顺序建议：P2（4 条，最简单）→ P4（17 条）→ P3（15 条，含分档）→ P5（33 条，向量化 + 防伪）。</li>
+<li>每条战法写成「返回 (bool, 原因字符串)」的纯函数，原因字符串用于复盘——<b>复刻时也要保留原因</b>，否则对拍时无法定位是哪一步不一致。</li>
+<li>分档（core/aux/obs）和动作档（追涨/低吸/核心/辅助/观察）必须按白皮书 5.2 / 14.5.2 / 14.7.5 实现；<b>「unknown=放行」这条保守默认不能省</b>。</li>
+</ul>
+<p><b>阶段 3 · 综合分与门禁</b></p>
+<ul>
+<li>综合分公式（14.8）是「同票为什么这池有、那池没有」的裁决器；<code>w_gene/w_burst</code> 档位、regime_mult、decay_factor、safety_eff、crowd_mult、p3_guard_mult 六个乘子缺一个，排序就不同。</li>
+<li>黄金门禁四池口径（14.9.1）必须按 <code>pool_key</code> 固定，不能按「当前时钟」自动分阶段——旧实现就是这么错的。</li>
+</ul>
+<p><b>阶段 4 · 模拟盘与风控</b></p>
+<ul>
+<li>出场状态机（14.10.2）必须<b>先合并止损线再判定</b>，且一次只做一腿。分开判定会让更松的线先命中、记错原因、按更差的价成交。</li>
+<li>分批成本按股数比例释放：<code>cost_released = 剩余 net_cost × (卖出股数/卖出前股数)</code>，并锁定恒等式 <code>Σ各腿 pnl == 整笔净盈亏</code>。</li>
+<li>熔断冷却状态必须<b>落盘</b>（重启不能清零），否则重启即绕过熔断。</li>
+</ul>
+<p><b>阶段 5 · 调度与对拍</b></p>
+<ul>
+<li>定时：08:40 模拟盘初始化 → 09:26 P2 + P5 队列结算 → 交易时段 P3 每 150 秒 → 14:31/36/41/46/51 P4 → 15:05 结算 → 18:30 T+N 回填 → 19:45 同步 → 19:55 P1 → 20:05 P5 → 03:00 VACUUM。</li>
+<li>对拍：跑白皮书 14.12 全清单，<b>全过才算行为等价</b>。</li>
+</ul>
+<h3>14.2 复刻时最容易写错的 12 个点（每一条都对应一个真实 bug）</h3>
+<table class="tbl">
+<tr><th>#</th><th>易错点</th><th>正确做法</th></tr>
+<tr><td>1</td><td>用含当日的 bar 算突破/均线</td><td>突破/<code>high_20</code>/<code>high_10d</code>/结构位一律<b>不含当日</b></td></tr>
+<tr><td>2</td><td>MACD 1× 与 2× 混用</td><td>读入时统一折算 1×（<code>(diff−dea)×2</code> 除以 2）</td></tr>
+<tr><td>3</td><td>用普通换手率代替 <code>turnover_rate_f</code></td><td>缺失就反算，<b>绝不降级</b></td></tr>
+<tr><td>4</td><td>vr 缺失时按 0 处理</td><td>0 会误杀全池；应取 max(昨 vr,0.05) 兜底</td></tr>
+<tr><td>5</td><td>止损三条线各自独立判定</td><td>合并成 <code>max(硬止损, 保本, 移动)</code> 一条再判定</td></tr>
+<tr><td>6</td><td>分批后不复核成本</td><td>按股数比例释放，锁 <code>Σ腿=整笔</code> 恒等式</td></tr>
+<tr><td>7</td><td>止损宽度用百分数当比例（4.5 vs 0.045）</td><td>全线用小数比例，封顶参数传错要显式抛错</td></tr>
+<tr><td>8</td><td>熔断冷却状态只放内存</td><td>落盘 <code>cb_state.json</code>，重启不清零</td></tr>
+<tr><td>9</td><td>放行门禁返回 False 让人「忘了判断」</td><td>做成抛 <code>PermissionError</code> 的 <code>assert_live_allowed()</code></td></tr>
+<tr><td>10</td><td>P5 把「高获利 + 高位爆量」当强势</td><td>位置化量能四档表（14.7.3）必须按获利盘分情况</td></tr>
+<tr><td>11</td><td>观察档信号绕过门禁进池</td><td>分档门禁 <code>core≥1 或 aux≥2</code>；obs 只出观察信号</td></tr>
+<tr><td>12</td><td>历史信号按 SELL 行统计</td><td>Trade 级聚合（<code>position_key</code> = 代码+买入日），否则样本放大 3 倍</td></tr>
+</table>
+<h3>14.3 对拍脚本的最小设计（自己写一个，别靠肉眼）</h3>
+<pre><span class="c"># 伪代码：同一交易日、同一批候选，两套系统逐票对拍</span>
+for code in candidates:
+    a = ours.score(code, day)      # 你的复刻
+    b = ref.score(code, day)       # 参照实现（或白皮书手算）
+    assert abs(a.final - b.final) &lt; 0.5
+    for dim in PI_DIMS:            # 11 个分项
+        assert abs(a.details[dim] - b.details[dim]) &lt; 0.5
+    assert a.hits == b.hits        # 战法命中集合
+    assert a.veto == b.veto        # 否决原因</pre>
+<ul>
+<li><b>先对单票，再对全池</b>；单票对不上时，用 14.3 的分项明细定位到具体维度。</li>
+<li><b>先固定随机性</b>：任何 <code>rank(pct=True)</code>、<code>np.interp</code> 的样本集都必须同一批，否则截面分位不同、结果必然不同。</li>
+</ul>
+<h3>14.4 复刻不需要、也不应该做的事</h3>
+<table class="tbl">
+<tr><th>不要做</th><th>原因</th></tr>
+<tr><td>一上来就「优化」阈值</td><td>先等价，再优化；否则对拍永远对不上</td></tr>
+<tr><td>省略「原因字符串」</td><td>复盘和对拍全靠它定位</td></tr>
+<tr><td>省略 shadow/enforce 双模式</td><td>复刻的闸门直接 enforce，会因历史脏数据误杀</td></tr>
+<tr><td>用真实资金验证</td><td>先模拟盘跑满 100 日 + 放行门禁六条全过</td></tr>
+</table>
+<div class="box note">
+<p>完整的参数、公式、判定顺序、验收清单都在白皮书第十四章。本章是「怎么按顺序落地」的施工图，两者配合使用。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec15" style="--ch:#14b8a6">
+<div class="ch-head" style="border-color:#14b8a6">
+<div class="ch-num" style="background:linear-gradient(135deg,#14b8a6,#7dd7ce)">十五</div>
+<div class="ch-title">附录</div>
+</div>
+<h3>附录 A · 常用命令速查</h3>
+<pre>cd D:\xiaojie
+$env:PYTHONPATH = "D:\xiaojie"
+$PY = ".\_pyenv\venv\Scripts\python.exe"
+
+<span class="c"># ---------- 开发 ----------</span>
+&amp; $PY -m compileall -q core data ui tools tests verify_system.py
+&amp; $PY -m pytest tests -q
+&amp; $PY core\paper_trading\risk_gate.py               # 模块自检
+&amp; $PY -m core.cli_view_recommendation               # 战法胜率建议
+
+<span class="c"># ---------- 体检 ----------</span>
+&amp; $PY verify_system.py                               # 16 项 P0（停机窗口跑才完整）
+&amp; $PY tools\system_health.py                         # 运行中巡检
+full_health_check.bat                                # 停机窗口全量
+
+<span class="c"># ---------- 回归 ----------</span>
+&amp; $PY tools\_release_full_run.py
+&amp; $PY tools\_test_exit_ladder_v3.py
+&amp; $PY tools\_test_paper_trading.py
+&amp; $PY tools\replay_signal_filter.py --full
+&amp; $PY tools\make_qa_db.py                            # 隔离 QA 库
+
+<span class="c"># ---------- 治理 ----------</span>
+&amp; $PY tools\config_snapshot.py                       # 打快照
+&amp; $PY tools\config_snapshot.py --list
+&amp; $PY tools\config_snapshot.py --rollback &lt;hash8&gt;
+&amp; $PY tools\build_docs.py                            # 文档 Markdown → HTML → PDF
+&amp; $PY tools\build_docs.py --check                    # 校验 HTML 是否落后于 Markdown
+&amp; $PY tools\regime_gate_switch_readiness.py          # 0=READY
+&amp; $PY tools\heartbeat_watchdog.ps1 -DryRun           # （PowerShell）
+
+<span class="c"># ---------- 运维 ----------</span>
+start_server.bat                                     # UI（与 daemon 互斥）
+start_daemon_24x7.bat                                # 守护（先体检后看门狗）
+start_daemon_24x7.bat --skip-verify                  # 停机数据滞后期受控绕过
+start_manual.bat                                     # 手动模式（Ctrl+C 即停不重启）
+
+<span class="c"># ---------- 实验 ----------</span>
+streamlit run run_lab.py                             # 策略实验室</pre>
+<h3>附录 B · 模块自检清单（哪些模块有 <code>_self_test</code>）</h3>
+<pre><span class="c"># 一键全跑（无副作用的那些）</span>
+$mods = @(
+  "core\paper_trading\fees.py", "core\paper_trading\schema.py",
+  "core\paper_trading\store.py", "core\paper_trading\engine.py",
+  "core\paper_trading\reporting.py", "core\paper_trading\daemon_hooks.py",
+  "core\paper_trading\risk_gate.py", "core\paper_trading\honest_report.py",
+  "core\paper_trading\attribution.py", "core\paper_trading\governance.py",
+  "core\strategy_intent.py", "core\red_card_gate.py",
+  "core\strategy_generations.py", "core\p1_front_gate.py"
+)
+foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; &amp; $PY $m }</pre>
+<div class="box note">
+<p>注意：<code>store.py</code> / <code>engine.py</code> 的自检用内存或隔离库；如果某个模块自检需要生产库，<b>先停 daemon</b>。</p>
+</div>
+<h3>附录 C · 新建文件放哪里</h3>
+<table class="tbl">
+<tr><th>要做的事</th><th>放哪里</th><th>命名</th></tr>
+<tr><td>新战法</td><td><code>core/strategies/&lt;池&gt;_screener.py</code> 内新增函数</td><td><code>_strategy_&lt;形态名&gt;</code></td></tr>
+<tr><td>新组合闸门</td><td><code>core/paper_trading/risk_gate.py</code></td><td><code>&lt;name&gt;_gate</code></td></tr>
+<tr><td>新出场规则</td><td><code>core/paper_trading/exit_rules_v3.py</code>（纯函数）</td><td><code>decide_*</code></td></tr>
+<tr><td>新数据同步</td><td><code>data/fetcher/</code></td><td><code>_&lt;name&gt;_sync.py</code></td></tr>
+<tr><td>新运维工具</td><td><code>tools/</code></td><td><code>&lt;用途&gt;.py</code>（<b>不要</b> <code>_tmp_</code> 开头留在仓库）</td></tr>
+<tr><td>新的一次性探针</td><td>项目根 <code>_tmp_probe.py</code></td><td>用完即删</td></tr>
+<tr><td>新测试</td><td><code>tests/test_&lt;模块&gt;.py</code></td><td><code>test_&lt;行为&gt;</code></td></tr>
+<tr><td>新文档</td><td><code>docs/</code></td><td>大写 + 日期（如 <code>EXP_U9_..._20261201.md</code>）；若要出 HTML/PDF，跑 <code>tools/build_docs.py</code></td></tr>
+</table>
+<h3>附录 D · 本文档与其他文档的分工</h3>
+<table class="tbl">
+<tr><th>你想知道</th><th>看</th></tr>
+<tr><td>为什么这样设计 / 当前状态 / 已知限制</td><td><a href="小杰选股系统-白皮书.html">WHITEPAPER</a></td></tr>
+<tr><td><b>复刻规格（不给源码也能重写）</b></td><td><a href="小杰选股系统-白皮书.html">WHITEPAPER</a> 第十四章</td></tr>
+<tr><td><b>怎么改代码 / 怎么测 / 怎么发布</b></td><td><b>本文</b></td></tr>
+<tr><td><b>怎么从零重写 / 移植一套等价系统</b></td><td><b>本文第十四章</b></td></tr>
+<tr><td>每一条战法的具体参数</td><td><a href="USER_MANUAL.md">USER_MANUAL</a> 第六~十章</td></tr>
+<tr><td>参数中文名与默认值</td><td><a href="USER_MANUAL.md">USER_MANUAL</a> 附录 + <code>ui/strategy_lab_labels.py</code></td></tr>
+<tr><td>数据库字段</td><td><a href="../core/FIELD_CONTRACT.md">FIELD_CONTRACT</a></td></tr>
+<tr><td>模块拆分前后的公开符号</td><td><a href="../SHIM_API.md">SHIM_API</a></td></tr>
+<tr><td>换机部署</td><td><a href="../DEPLOY_NEW_MACHINE.md">DEPLOY_NEW_MACHINE</a></td></tr>
+<tr><td>出场阶梯 v3 的唯一事实源</td><td><a href="PLAN_EXIT_LADDER_V3_20261127.md">PLAN_EXIT_LADDER_V3</a></td></tr>
+<tr><td>判卷（第 8 周）</td><td><a href="VERDICT_TEMPLATE_U18_20261201.md">VERDICT_TEMPLATE_U18</a></td></tr>
+<tr><td>双周体检</td><td><a href="BIWEEKLY_CHECK_U19_20261201.md">BIWEEKLY_CHECK_U19</a></td></tr>
+</table>
+<h3>附录 E · 给「三个月后的自己」的五句话</h3>
+<ol>
+<li><b>如果你想把某个战法删掉</b>：先看 <code>strategy_intent.REGISTRY</code>，再查 <code>signal_log</code> 里它的样本量，最后看 <code>go_live_gate.json</code> 里它是不是红牌。<b>不要凭感觉删。</b></li>
+<li><b>如果你想把某个阈值放松</b>：先画分层表。U1 的教训是「45 分以下更差」这个直觉是错的。</li>
+<li><b>如果你想提速某个轮询</b>：先做归因。U9 的教训是「止损流血」的 95% 来自跳空，不是轮询滞后。</li>
+<li><b>如果你觉得「样本差不多了」</b>：数独立信号日，不要数笔数。349 笔落在 22 天里 = 22 个样本。</li>
+<li><b>如果你想把系统推上真钱</b>：<code>assert_live_allowed()</code> 会拦你。它不是障碍，它是<b>唯一在你不冷静时还保持冷静的东西</b>。</li>
+</ol>
+<hr class="sep">
+<p><i>文档版本 V33.0-DG2（2026-12-02：版本号一节改为「源头+五处同步」并注明 APP_VERSION 实值仍为 V32.0）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
+</section>
+</div>
+<footer><div class="wrap"><div>小杰AI选股系统 Pro · 开发指南</div><div>输出为程序化统计结果，不构成投资建议 · 本文件由 tools/build_docs.py 从 DEVELOPER_GUIDE.md 自动生成，请勿手工编辑</div></div></footer>
+</main>
+<script>
+const pbar=document.getElementById('pbar');
+const links=[...document.querySelectorAll('#toc a')];
+const secs=links.map(a=>document.querySelector(a.getAttribute('href'))).filter(Boolean);
+function onScroll(){
+  const h=document.documentElement;
+  pbar.style.width=(h.scrollTop/(h.scrollHeight-h.clientHeight)*100)+'%';
+  let idx=0;
+  for(let i=0;i<secs.length;i++){if(secs[i].getBoundingClientRect().top<120)idx=i;}
+  links.forEach((a,i)=>a.classList.toggle('on',i===idx));
+}
+window.addEventListener('scroll',onScroll);onScroll();
+</script></body></html>
