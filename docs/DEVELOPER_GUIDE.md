@@ -216,9 +216,11 @@ data/
 
 1. **`core/strategies/*.py` 只做判定**：输入 `(df, rt, cfg)`，输出 `(bool, msg)` 或 `dict`。**禁止**在这里读库、发网络请求、读全局可变状态。违反 = 无法单测 = 无法回滚。
 2. **`ui/*` 只渲染**：不写库、不做重计算、不启动后台线程。重活放 daemon，落 JSON 快照给 UI 读。
-3. **`data/*` 负责 IO**：任何 `duckdb.connect()` 只允许出现在 `data/db_core`。其它模块一律 `from data.db_core import get_read_conn / get_conn / get_write_conn`。
+3. **`data/*` 负责 IO**：任何 `duckdb.connect()` 只允许出现在 `data/db_core`。其它模块一律 `from data.db_core import get_read_conn / get_conn / get_write_conn`。 **（2026-12-09 并发铁律）DuckDB 连接对象不可跨线程共享**：`with get_read_conn(read_only=True)` 每次进入返回共享单例的 `cursor()` 子连接（线程安全、出口自动关闭）；严禁把连接存起来跨线程使用；直接调 `get_read_conn_singleton()` 的自管路径（RPS/行情轮询/DB 巡检）不得外借。
 4. **`core/paper_trading/*` 是旁路**：所有入口必须 `try/except` 吞异常 + 写日志，**绝不允许**把异常抛回 pipeline 或 daemon 主循环。
 5. **不要新增第二份「真值」**：要写一个新的金额门槛判断 → 先看 `fund_mv_utils`；要算费用 → 看 `execution_model`；要判涨跌停 → 看 `constants.get_limit_up_pct` 或 `paper_trading/fees.py`。
+
+> **2026-12-09 增补**：外盘行情唯一入口是 `data/global_market_quotes.py`（Yahoo `NQ=F/^IXIC/^N225/^KS11/GC=F` 主源、腾讯 `hf_*`/`usIXIC` 备源、东财现货兜底；**美股口径只留纳指**：期货 23h 实时 + 综合现货；勿在新代码里另接行情源）。归因显示规则在 `core/paper_trading/attribution.py`（旧口径桶 `LEGACY::<版本>`、环境「未记录」标签、二维小节行内带战法中文名）。**需要重启才生效的变更（引擎/守护/归因/verify 等）统一用 `restart_daemon_clean.bat` 激活**：写人停标记 → 停 supervisor/daemon → 删标记 → 启动 → 50s 自检输出，避免手动 taskkill 时 supervisor 抢拉产生双栈。
 
 ---
 
@@ -254,7 +256,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 .\_pyenv\venv\Scripts\python.exe verify_system.py
 ```
 
-⚠️ **`verify_system.py` 在 daemon 运行时读库项会 FAIL**（DuckDB 单写锁）——这是设计内行为。要看完整结论：停 daemon → 跑 `full_health_check.bat` → 重启。
+⚠️ **`verify_system.py` 在 daemon 运行时读库项会 FAIL**（DuckDB 单写锁）——这是设计内行为。要看完整结论：停 daemon → 跑 `full_health_check.bat` → 重启。**重启一律走 `restart_daemon_clean.bat`（内置人停标记 + 停栈 + 50s 自检），不要手动 kill 后用 supervisor 抢拉。**
 
 ### 3.3 大循环（发版前）
 
@@ -618,6 +620,48 @@ def decide_exit(...) -> Dict[str, Any]:
 2. **回测同步了吗？** `stop_rule_backtest` 与引擎必须共用同一份参数。
 3. **悲观口径还好吗？** `honest_report` 的悲观口径要能算出来（漏传参数会静默退化）。
 4. **能一行回滚吗？** config 里改成 `legacy` / `shadow` / `off` 是否恢复旧行为？
+
+### 6.6 改模拟盘页面的纪律（`ui/pages/1_模拟盘.py` + `ui/paper_trading_panel.py`）
+
+页面是**只读展示层**，但它是用户每天看模拟盘的唯一窗口——写错文案比写错代码更误导人。
+
+**三条硬约束**：
+
+1. **页面不做任何业务判断**。不写库、不下单、不触发回填；唯一数据源是
+   `core.paper_trading.reporting.build_snapshot()`。要加一个新字段 → 先改 `reporting._build()`，
+   不要在页面里另查库（会绕过只读连接与空态处理，还会在 daemon 运行时抢连接）。
+2. **任何新页面异常都必须被栏目级 `try/except` 吞掉**。`render_paper_trading_panel()` 每段
+   独立渲染：一段异常只降级那一段，**绝不**能让模拟盘页面挂掉连带影响五池扫描。
+3. **展示文案必须与执行口径同源**。改了 `config.yaml` 的止损/止盈/出场规则，
+   必须同步改页面 caption 与 `_EXIT_CN` 映射表。**历史事故**：页面写「×1.15 止盈 / +8%」，
+   引擎早已是 +6%，用户按页面理解去复盘，结论全错。
+
+**数据契约速查（改页面时对照）**：
+
+| 你要渲染什么 | 从 snapshot 取 | 注意 |
+| --- | --- | --- |
+| 账户卡 | `account{...}` + `fee_summary` + `progress` | `total_pnl` 是「已实现 + 浮动」，不是账户净值 |
+| 持仓明细 | `positions[]` | `buy_price` 不含滑点；`take_profit_price` 在 ATR 仓只是第一腿镜像 |
+| 平仓流水 | `trades[]` | 一笔 ATR 仓位 = 多条 SELL（按腿）；数笔数要按代码+买入日聚合 |
+| 战法榜 | `leaderboard[]` | 页面按 SELL 行聚合，精度低于 `attribution.py`（按仓位聚合 + Wilson CI）；页面必须标注「以归因报告为准」 |
+| 净值 | `equity[]` | `daily_pnl_pct` / `cum_return` 是 TWR 口径；`drawdown_pct` 是历史峰值回撤 |
+| 出场原因 | `trades[].exit_reason` | 映射表 `_EXIT_CN`；新增腿标签（`LEG1`/`TRAIL`/`BREAKER_EXIT`…）必须同步补进去 |
+
+**刷新缓存的两个坑（都真实踩过）**：
+
+- `@st.cache_data` 装饰的函数**必须定义在模块级**。定义在渲染函数体内 → 每次 rerun 生成新函数对象
+  → 缓存 key 变 → `ttl=10` 形同虚设，刷新按钮调用的 `.clear()` 作用在临时对象上，实际无效。
+- 强制刷新用**递增 `cache_salt` 绕过旧 key**，旧条目交给 ttl 淘汰；不要指望 `.clear()` 走全局。
+
+**改完必做的两步**：
+
+```powershell
+# ① 单跑页面（daemon 必须先停，否则页面会被 DAEMON_LOCK_FILE 拦住）
+streamlit run ui/pages/1_模拟盘.py
+# ② 空态回归：停 daemon / 把账户表清空，确认页面走「未初始化」提示而不是红色报错
+```
+
+> 页面段位与 §9.10 白皮书「八个栏目 × 数据契约 × 判读口径」严格对应；改页面先读那一节。
 
 ---
 

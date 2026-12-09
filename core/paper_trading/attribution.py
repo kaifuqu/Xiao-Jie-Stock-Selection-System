@@ -323,6 +323,14 @@ def _aggregate(
         ids = _split(t.get("strategy_ids"))
         names = _split(t.get("strategy_names"))
         name_map = dict(zip(ids, names))
+        if not ids:
+            # 【2026-12-09】旧口径仓的卖出流水可能缺战法快照（引擎旧路径/迁移数据）。
+            # 不能让这些交易凭空消失，也不能孤零零显示「未知」：按规则版本归并成
+            # 一个显式的「旧口径混合仓」桶，报表里一眼可知是历史样本。
+            _ver = str(t.get("rule_version") or PRE_VERSION)
+            _cid = f"LEGACY::{_ver}"
+            ids = [_cid]
+            name_map = {_cid: f"旧口径混合仓（{_ver}·建仓期未记录战法）"}
         pnl = _f(t.get("pnl"), 0.0)
         pct = _f(t.get("pnl_pct"), 0.0)
         days = int(t.get("holding_days") or 0)
@@ -351,9 +359,11 @@ def _aggregate(
             if _cap is not None:
                 b["captures"].append(_f(_cap, 0.0))
             # 战法 × 环境 二维分桶（回答「这战法是不是只在主升浪里赚钱」）
+            # 环境快照在建仓时记录（V33 起）；旧口径仓建设时未记录 → 显式标注
+            # 「未记录」而不是两列都是「未知」，读者一眼能分清"没数据"和"数据坏了"。
             env = (
-                f"{str(t.get('regime_primary') or '未知')}"
-                f" / {str(t.get('regime_sentiment') or '未知')}"
+                f"{str(t.get('regime_primary') or '未记录')}"
+                f" / {str(t.get('regime_sentiment') or '未记录')}"
             )
             e = b["by_env"].setdefault(env, {"n": 0, "win": 0, "pnl": 0.0, "pcts": []})
             e["n"] += 1
@@ -654,7 +664,14 @@ def _format_version_block(
                 f"{k}: {int(v.get('n') or 0)}笔 {float(v.get('expectancy_pct') or 0.0):+.2f}%"
                 for k, v in envs
             )
-            lines.append(f"　· {r.get('strategy_id')} → {_txt}")
+            _cid = str(r.get("strategy_id") or "")
+            _lab = _label(_cid)
+            if not _lab or _lab.strip() == _cid.strip():
+                _lab = str(r.get("strategy_names") or "")
+                if _lab.strip() == _cid.strip():
+                    _lab = ""
+            _name = f" {_lab}" if _lab else ""
+            lines.append(f"　· {_cid}{_name} → {_txt}")
         lines.append(
             "　→ 只在单一环境下有样本/正期望的战法，不能当成通用战法（换环境就失效）。"
         )

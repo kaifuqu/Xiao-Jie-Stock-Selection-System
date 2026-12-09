@@ -1350,8 +1350,10 @@ def _load_lot_meta_map() -> Dict[str, str]:
     try:
         from data.db_core import get_read_conn
 
-        con = get_read_conn()
-        cur = con.execute("SELECT ts_code, list_date FROM stock_basic").fetchall()
+        with get_read_conn(read_only=True) as con:
+            if con is None:
+                raise RuntimeError("只读连接不可用（单例/直连均失败）")
+            cur = con.execute("SELECT ts_code, list_date FROM stock_basic").fetchall()
         for r in cur or []:
             c = str(r[0] or "").strip()
             ld = str(r[1] or "").strip().replace("-", "")[:8]

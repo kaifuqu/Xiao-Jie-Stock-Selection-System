@@ -31,8 +31,15 @@ _POOL_CN = {"p3": "P3 盘中", "p4": "P4 尾盘", "p5": "P5 盘后"}
 #   系统止盈口径已调整为 +6%（与回测、推送、止损 -3% 同源），
 #   此处显示文案必须与执行口径一致，否则会误导看模拟盘面板的用户。
 _EXIT_CN = {
-    "STOP_LOSS": "止损 -3%",
+    "STOP_LOSS": "止损（ATR宽度/legacy -3%）",
     "TAKE_PROFIT": "止盈 +6%",
+    # ---- ATR 阶梯 v3 的腿级出场码（engine decision.reason_code 原样落库）----
+    "TAKE_PROFIT_LEG1": "第一腿 +0.8R",
+    "TAKE_PROFIT_LEG2": "第二腿 +1.5R",
+    "BREAKEVEN_STOP": "保本出场（含费成本线）",
+    "TRAIL_STOP": "ATR 移动止盈",
+    "TIME_STOP": "时间止损 T+3",
+    "BREAKER_EXIT": "盘中熔断全清",
     "DAY_DROP": "当日跌幅 -3%",
     "DAY_RISE": "当日涨幅 +6%",
     "MA20_BREAK": "破20日线",
@@ -208,6 +215,14 @@ def render_positions_table(snap: Dict[str, Any]) -> None:
             for r in rows
         ]
     )
+    # ATR 阶梯仓位没有「固定止盈价」：take_profit_price 只镜像第一腿价（+0.8R），
+    # 真正的分批价在 leg1_price / leg2_price。混在两列里必须说明，否则读者会
+    # 把「止盈价」当成 legacy 的 +6% 单点止盈，误判出场计划。
+    st.caption(
+        "ATR 阶梯仓位：止损价 = 入场价 − max(1.2×ATR14, 结构位)（宽度上限 4.5%）；"
+        "「止盈价」仅镜像第一腿 +0.8R 价，实际分批为 +0.8R 卖 1/3 → +1.5R 再卖 1/3 → 余仓 ATR 移动止盈。"
+        "legacy 仓位为 −3% 止损 / +6% 止盈。"
+    )
     st.dataframe(
         df,
         hide_index=True,
@@ -234,7 +249,10 @@ def render_trades_table(snap: Dict[str, Any]) -> None:
     rows: List[Dict[str, Any]] = snap.get("trades") or []
     st.markdown("#### 🧾 已平仓记录")
     if not rows:
-        st.caption("尚无平仓记录。持仓触发 -3% 止损 / +8% 止盈 / 当日跌 3% 离场后自动记录。")
+        st.caption(
+            "尚无平仓记录。持仓触发 ATR 阶梯（硬止损 / 分批止盈 / 移动止盈 / 时间止损 / 破均线）"
+            "或 legacy −3%止损 / +6%止盈 / 当日涨跌线离场后自动记录。"
+        )
         return
     df = pd.DataFrame(
         [
@@ -277,7 +295,9 @@ def render_leaderboard(snap: Dict[str, Any]) -> None:
     st.caption(
         "口径：收益率为**净收益**（已扣佣金 / 印花税 / 过户费）；胜率 = 净收益 > 0 的平仓占比。"
         "一个信号可能同时命中多个原子战法，因此**各战法样本相互重叠，累计盈亏不可相加**。"
-        "样本 < 10 笔标记「样本不足」，不作可信排名。"
+        "样本 < 20 笔标记「样本不足」（≥60 笔才标「样本充足」），不作可信排名。"
+        "注：本表按 SELL 流水行统计，ATR 分批仓位的一条腿会单独成行（精确的「按仓位聚合」"
+        "与 Wilson 置信区间见每日企微推送的「战法归因报告」，以那份为准）。"
     )
     if not rows:
         st.caption("尚无已平仓样本，排行榜暂无数据。")

@@ -355,7 +355,7 @@ p1_cache（当日 P1 底仓）  ←── core/pool_manager（洗盘 + 多维平
 <h3>3.2 连接管理（三种连接，用错必炸）</h3>
 <table class="tbl">
 <tr><th>函数</th><th>用途</th><th>约束</th></tr>
-<tr><td><code>get_read_conn()</code></td><td>每次新建只读连接</td><td>最安全，用完即弃</td></tr>
+<tr><td><code>get_read_conn()</code></td><td>只读连接上下文：<b>每次进入 <code>with</code> 都从共享单例开一个 <code>cursor()</code> 子连接</b>（2026-12-09 起）</td><td>线程安全、用完即弃；子连接共享同一 DB 实例，开销极小</td></tr>
 <tr><td><code>get_read_conn_singleton()</code></td><td>单例只读连接</td><td>更快，UI 专用</td></tr>
 <tr><td><code>get_write_conn()</code></td><td>独占写连接</td><td><b>是 <code>@contextmanager</code>，必须 <code>with</code> 使用</b>（历史 bug：当普通函数调用 → <code>'_GeneratorContextManager' object has no attribute 'execute'</code>）</td></tr>
 <tr><td><code>get_conn()</code></td><td>进程内单例（读写）</td><td>daemon 主链路优先用它，避免反复开关文件</td></tr>
@@ -363,6 +363,10 @@ p1_cache（当日 P1 底仓）  ←── core/pool_manager（洗盘 + 多维平
 <div class="box note">
 <b class="t">硬约束（不可改）</b>
 <p>不要把 <code>data/db_core</code> 的连接改成统一的 <code>read_only=True</code>。DuckDB 在同进程内不允许同一文件出现「读写配置 + 只读配置」两种连接，会导致 <code>signal_log</code> 落库失败。健康检查需要只读时，降级到原生 <code>duckdb.connect(path, read_only=True)</code> 另行打开。</p>
+</div>
+<div class="box note">
+<b class="t">并发铁律（2026-12-09 收口）</b>
+<p>DuckDB 的连接对象<b>不是线程安全的</b>——多个线程同时 <code>execute</code> 同一个 <code>DuckDBPyConnection</code> 会抛 <code>Resource In Use: connection is busy with another call</code>（当日实测单日 71 条 ERROR：P1 重建逐票取 K 线、盘中环境阀门 4 连败、模拟盘均线检查瞬时失明均源于此）。修复：<code>get_read_conn(read_only=True)</code> 每次 <code>with</code> 进入都返回共享单例的 <code>cursor()</code> 子连接（同一 DB 实例、独立事务），出口自动关闭。并发对照实验（3 线程 × 300 次查询）：共享连接 19 次冲突 → cursor 子连接 <b>0 次</b>。<b>纪律：禁止跨线程共享任何连接对象；并发只读一律 <code>with get_read_conn(...)</code>。</b> 直接调 <code>get_read_conn_singleton()</code> 的少数专用线程（RPS 预计算、行情轮询、DB 巡检）自用自管，不得外借。</p>
 </div>
 <h3>3.3 表族一览</h3>
 <table class="tbl">
@@ -1140,6 +1144,116 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <tr><td>3</td><td>模拟盘实盘化</td><td><code>paper_order</code></td><td>真金白银口径的净胜率 / 止损率 / 止盈率 / 平均持仓天数</td><td><code>ui/pages/1_模拟盘.py</code></td></tr>
 </table>
 <p><b>三条链路的样本会重叠，胜率不可直接相加或做差。</b> 实践建议：<b>先看链路 2</b>（口径最诚实，悲观口径直接决定能否上真钱）→ 再看链路 3（离真金白银最近，整手/T+1/涨跌停/费用全算了）→ 链路 1 适合做大样本、跨池、跨时段的横向对比。</p>
+<h3>9.10 模拟盘页面：八个栏目 × 数据契约 × 判读口径</h3>
+<p>页面入口 <code>ui/pages/1_模拟盘.py</code>（multipage），渲染逻辑全部在 <code>ui/paper_trading_panel.py</code>。<b>页面本身零业务判断</b>：不写库、不下单、不触发回填，唯一数据源是 <code>core.paper_trading.reporting.build_snapshot()</code>（只读 DuckDB）。打开时先检查 <code>DAEMON_LOCK_FILE</code>，daemon 在跑则整页 <code>st.stop()</code>（DuckDB 单写者保护）。</p>
+<p>自上而下八个栏目，每个栏目回答一个问题：</p>
+<table class="tbl">
+<tr><th>#</th><th>栏目</th><th>回答的问题</th><th>数据契约（snapshot 键 → 字段）</th></tr>
+<tr><td>0</td><td>♻️ 刷新实时报价</td><td>「盘中我想看最新浮盈」</td><td>按钮翻转 <code>paper_force_quotes</code>，本次 rerun 即用 <code>_fetch_quotes_for_positions()</code> 覆盖持仓现价；缓存由模块级 <code>@st.cache_data(ttl=10)</code> + <code>cache_salt</code> 控制（<b>不能</b>把缓存函数定义在渲染函数体内——那样每次 rerun 都是新 key，缓存永不命中，刷新按钮形同虚设）</td></tr>
+<tr><td>1</td><td>状态横幅</td><td>「模拟盘开着吗？实验走到第几天？」</td><td><code>enabled</code> / <code>account</code> / <code>progress{day_index, cohort_days, closed}</code>；关闭态、未建账户、运行中、已封板四种文案分支</td></tr>
+<tr><td>2</td><td>账户总览（7 卡）</td><td>「现在整体赚亏多少？离满 100 日还有多远？」</td><td><code>account{total_asset, cash, market_value, unrealized_pnl, total_pnl, day_pnl, position_count}</code> + <code>fee_summary.total</code> + <code>progress{pct}</code></td></tr>
+<tr><td>3</td><td>当前持仓表</td><td>「每只票离止损/止盈还有多远？该不该手动干预？」</td><td><code>positions[]</code>：19 列（含 <code>dist_to_stop_pct</code> / <code>dist_to_take_pct</code> / <code>weight_pct</code> / <code>holding_days</code>）</td></tr>
+<tr><td>4</td><td>已平仓记录</td><td>「每笔交易按什么规则结束的？赚还是亏？」</td><td><code>trades[]</code>：12 列，<code>exit_reason</code> 经 <code>_EXIT_CN</code> 映射成中文腿名</td></tr>
+<tr><td>5</td><td>战法排行榜</td><td>「哪个战法当前最赚钱？」</td><td><code>leaderboard[]</code>：17 列，含止损率 / 止盈率 / 当日涨跌幅离场率 / 样本可信度</td></tr>
+<tr><td>6</td><td>日净值表 + 曲线</td><td>「净值曲线走得稳吗？什么时候回撤过？」</td><td><code>equity[]</code>：12 列（每日 TWR 口径收益、回撤、成交笔数、当日费用）+ 总资产折线</td></tr>
+<tr><td>7</td><td>费用汇总（4 卡）</td><td>「交易摩擦吃掉多少？」</td><td><code>fee_summary{commission, stamp_tax, transfer_fee, total}</code></td></tr>
+</table>
+<h4>逐列口径（表中每一列怎么算出来的）</h4>
+<p><b>② 账户总览卡</b></p>
+<table class="tbl">
+<tr><th>卡</th><th>口径</th><th>颜色规则</th></tr>
+<tr><td>总资产</td><td><code>cash + Σ(last_price × shares)</code>；持仓价缺失回退买入价</td><td>恒深色</td></tr>
+<tr><td>可用现金</td><td><code>paper_account.cash</code></td><td>—</td></tr>
+<tr><td>持仓市值</td><td><code>Σ(last_price × shares)</code></td><td>—</td></tr>
+<tr><td>持仓盈亏</td><td><code>Σ(市值 − net_cost)</code>，<b>net_cost 含买入全部费用</b></td><td>&lt;0 红 / ≥0 绿</td></tr>
+<tr><td>今日盈亏</td><td>优先 <code>total_asset − 上一交易日净值</code>；无前值时为 <code>未实现盈亏 + 当日费用</code></td><td>&lt;0 红 / ≥0 绿</td></tr>
+<tr><td>累计费用</td><td>全部 BUY/SELL 的 <code>commission + stamp_tax + transfer_fee</code></td><td>琥珀色</td></tr>
+<tr><td>实验进度</td><td><code>trading_day_index / cohort_days</code>，副行显示百分比与持仓只数</td><td>青绿</td></tr>
+</table>
+<p><b>③ 持仓表关键列</b></p>
+<table class="tbl">
+<tr><th>列</th><th>口径</th><th>注意</th></tr>
+<tr><td>买入价</td><td><code>buy_price_raw</code>（信号现价，<b>不含滑点</b>）</td><td>与实际成交价 <code>buy_price_exec</code>（含滑点）可能差 0.1%</td></tr>
+<tr><td>现价</td><td>优先实时报价，缺失回退 <code>last_price</code></td><td>点「刷新实时报价」才一定是最新</td></tr>
+<tr><td>净成本</td><td>买入成交额 + 佣金 + 过户费</td><td>浮动盈亏的分母</td></tr>
+<tr><td>浮动收益率</td><td><code>(市值 − net_cost) / net_cost</code></td><td>已含买入费用，仍<b>未</b>扣卖出费用（卖出费在平仓时才发生）</td></tr>
+<tr><td>止损价</td><td><b>仓位自己的 <code>stop_loss_price</code> 落库值</b></td><td>ATR 仓 = <code>入场价 − max(1.2×ATR14, 结构位)</code>（宽度封顶 4.5%）；legacy 仓 = <code>买入价 × 0.97</code></td></tr>
+<tr><td>止盈价</td><td>落库的 <code>take_profit_price</code></td><td><b>ATR 仓里它只是第一腿 +0.8R 价的镜像</b>，不是单点止盈；真正分批在 <code>leg1_price/leg2_price</code>。legacy 仓才是 <code>买入价 × 1.06</code></td></tr>
+<tr><td>距止损</td><td><code>(止损价 − 现价) / 现价</code>，正=尚有余量</td><td>趋近 0 说明快触线</td></tr>
+<tr><td>距止盈</td><td><code>(止盈价 − 现价) / 现价</code></td><td>ATR 仓含义为「距第一腿」</td></tr>
+<tr><td>仓位占比</td><td><code>市值 / 总资产</code></td><td>单票上限由 U2 clamp 决定（約 1.67%×净值，夹在 4–6 万）</td></tr>
+<tr><td>持有天数</td><td>自然日差（UI 展示用）</td><td>排行榜与归因里的「持有天数」是<b>交易日</b>口径，两者不可混读</td></tr>
+</table>
+<p><b>④ 已平仓记录的出场原因（<code>exit_reason</code> → 中文）</b></p>
+<p>ATR 阶梯仓位按<b>腿</b>落库（<code>exit_leg</code> / <code>reason_code</code>），legacy 仓位按规则代码落库。页面映射如下：</p>
+<table class="tbl">
+<tr><th>代码</th><th>显示</th><th>出处</th></tr>
+<tr><td><code>STOP_LOSS</code></td><td>止损（ATR宽度/legacy −3%）</td><td>ATR 硬止损腿 / legacy 固定止损</td></tr>
+<tr><td><code>TAKE_PROFIT</code></td><td>止盈 +6%</td><td>legacy 单点止盈</td></tr>
+<tr><td><code>TAKE_PROFIT_LEG1</code></td><td>第一腿 +0.8R</td><td>ATR 分批第一腿</td></tr>
+<tr><td><code>TAKE_PROFIT_LEG2</code></td><td>第二腿 +1.5R</td><td>ATR 分批第二腿</td></tr>
+<tr><td><code>BREAKEVEN_STOP</code></td><td>保本出场（含费成本线）</td><td>第一腿后止损上移到 <code>entry×1.005</code> 被打掉</td></tr>
+<tr><td><code>TRAIL_STOP</code></td><td>ATR 移动止盈</td><td>余仓 <code>最高价 − 1.5×ATR</code> 被打掉</td></tr>
+<tr><td><code>TIME_STOP</code></td><td>时间止损 T+3</td><td>持有 ≥3 交易日仍未达 0.5R 且无新高</td></tr>
+<tr><td><code>BREAKER_EXIT</code></td><td>盘中熔断全清</td><td>盘中 NAV 代理 ≤ −3.5%</td></tr>
+<tr><td><code>DAY_DROP</code> / <code>DAY_RISE</code></td><td>当日跌幅 −3% / 当日涨幅 +6%</td><td><b>仅 <code>day_exit_mode=enforce</code> 才会真实出现</b>；shadow 模式下这两条只写影子账本、不产生平仓</td></tr>
+<tr><td><code>MA20_BREAK</code> / <code>MA10_LATE_BREAK</code></td><td>破20日线 / 破10日线(14:55未收回)</td><td>仅已保本后生效（<code>ma_after_breakeven_only</code>）</td></tr>
+</table>
+<div class="box note">
+<b class="t">判读陷阱</b>
+<p>一笔 ATR 仓位会产出多条 SELL 记录（每条腿一行），所以「已平仓记录」的行数 ≠ 交易笔数。<b>按仓位看胜负要按代码+买入日期聚合</b>——这正是每日归因报告做的事（<code>position_key</code> 聚合），页面上这张表只是流水明细。</p>
+</div>
+<p><b>⑤ 战法排行榜的已知局限（页面必须自曝）</b></p>
+<p>这张表按 <b>SELL 流水行</b>聚合：ATR 仓位的一条腿自成一个样本。于是：</p>
+<ul>
+<li>「已平仓」计数会把 1 笔分批交易算成 2–3 个样本 → 胜率分母偏大、把「+0.8R 卖 1/3」当成完整赢单；</li>
+<li>因此页面明确标注「以每日企微推送的战法归因报告（按仓位聚合 + Wilson 置信区间）为准」。</li>
+</ul>
+<p>排名规则：<code>样本够(≥20) 优先 → 胜率 → 累计盈亏</code> 降序；<code>样本充足(≥60) / 样本中等(≥20) / 样本不足</code> 三档标签。<b>样本不足的排名不可作为选策依据。</b></p>
+<div class="box note">
+<b class="t">归因报告的显示口径（2026-12-09 修订）</b>
+<p>① 卖出流水缺战法快照的历史交易不再显示「未知」，归并为一个显式桶「旧口径混合仓（vX·建仓期未记录战法）」——旧样本是对照组，不删、也不伪装成已知战法；② 「战法 × 市场环境」小节的环境列，在旧仓（V33 之前未记录 regime）上显示「未记录 / 未记录」，与"数据异常"严格区分；③ 该小节每行在战法编号后附带中文名（如 <code>P3-02 ★均线回踩低吸 → …</code>）。判读规则不变：只在单一环境下有样本/正期望的战法，不能当成通用战法。</p>
+</div>
+<p><b>⑥ 日净值口径（TWR，不是简单盈亏比）</b></p>
+<table class="tbl">
+<tr><th>列</th><th>口径</th></tr>
+<tr><td>当日收益率</td><td><code>(NAV_t − flow_t) / NAV_{t−1} − 1</code>——<b>注资/撤资不是收益</b>；11-18 追加 200 万若按简单口径会记成 +207.9% 伪收益，TWR 修正为 ≈0</td></tr>
+<tr><td>累计收益率</td><td><code>Π(1+r_t) − 1</code> 链式复利，链起点 = 净值序列首行（cum=0）</td></tr>
+<tr><td>回撤</td><td><code>(NAV_t − 历史峰值) / 历史峰值</code></td></tr>
+<tr><td>当日费用</td><td>该交易日全部 BUY/SELL 的 <code>total_fee</code> 之和</td></tr>
+</table>
+<p>断档日（daemon 停机、净值靠回填补齐）：<code>r_t = 0</code> 且标 stale，不进指数、不插值。</p>
+<p><b>⑦ 费用卡</b>：佣金 = <code>max(成交额 × 0.03%, 5元)</code> 买卖双边；印花税 = <code>成交额 × 0.05%</code> 仅卖出；过户费 = <code>成交额 × 0.001%</code> 双边。参数在 <code>config.yaml → paper_trading.fee</code>。</p>
+<h4>页面背后的完整流程（一眼看清「点开页面时，数字是从哪来的」）</h4>
+<pre>[daemon 唯一写者]                          [只读页面进程]
+08:40  paper_init_job      建表+账户+缺口回填
+P2    结算昨日P5队列 + 买P2
+P3    按信号价买入（delay-not-drop）
+P4    按信号价买入
+P5    仅入 paper_pending_signal 队列
+30s×N paper_tick_job       四条阈值+破均线+熔断全清 → paper_order(SELL)
+15:05 paper_settle_job     补缺口→写 paper_equity_daily→治理检查
+   │
+   ▼ 全部落进 6 张表
+paper_account / paper_position / paper_order / paper_equity_daily
+paper_pending_signal / paper_capital_event
+   │
+   ▼ build_snapshot()（只读连接，表缺失→空态而非报错）
+snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summary, progress }
+   │
+   ▼ render_paper_trading_panel() 八个栏目逐段渲染（每段 try/except 隔离）</pre>
+<p><b>空态与异常分支</b>（页面不报红、给可读提示）：</p>
+<table class="tbl">
+<tr><th>现象</th><th>页面行为</th><th>根因</th></tr>
+<tr><td>daemon 在跑</td><td>整页红色 <code>st.stop()</code></td><td>DuckDB 单写者，避免顶掉 daemon 写锁</td></tr>
+<tr><td><code>enabled=false</code></td><td>蓝色提示「如何开启」</td><td>config <code>paper_trading.enabled</code> 未开</td></tr>
+<tr><td>已开启但无账户</td><td>蓝色提示「08:40 初始化未跑 / 首个信号未出现」</td><td>账户表未建，属正常空态</td></tr>
+<tr><td><code>snapshot.available=false</code></td><td>黄色警告 + 错误摘要</td><td>只读连接/表结构异常</td></tr>
+<tr><td>任一栏目渲染异常</td><td>黄色「已自动降级」，其余栏目照常</td><td>每栏目独立 <code>try/except</code>，<b>绝不影响五池扫描</b></td></tr>
+</table>
+<div class="box note">
+<b class="t">§9.2 与 §14.10 讲「规则怎么算」，本节讲「页面怎么展示、哪些列该信、哪些该去归因报告看」。三者口径必须一致——页面文案与执行口径打架，是这套系统最容易误导人的一类 bug（历史上页面曾写 +8% 止盈 / ×1.15 止盈，而引擎早已是 +6%，已修复）。</b>
+</div>
 <hr class="sep">
 </section>
 <section class="ch" id="sec10" style="--ch:#0369a1">
@@ -1314,7 +1428,7 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <table class="tbl">
 <tr><th>#</th><th>区块</th><th>内容</th><th>数据来源</th></tr>
 <tr><td>1</td><td>双轨 Regime 雷达</td><td>主 Regime（战略方向 + 纪律防线建议）/ 副 Regime（情绪前瞻 + 前线观察）两张卡 + 策略指南</td><td><code>regime_analyzer</code>（扫盘时实时判定）</td></tr>
-<tr><td>2</td><td>顶部仪表盘</td><td>上证 / 创业板 / 沪深 300 现价涨跌 + 「底仓锁定数量 (P1)」4 张卡</td><td>实时行情拉取失败回退 DuckDB 日线；P1 走旧日缓存时徽标标注「↩︎ 日期 缓存」</td></tr>
+<tr><td>2</td><td>顶部仪表盘</td><td><b>六卡</b>：上证指数 / 创业板指 / <b>纳指</b>（纳指期货 NQ 23h 实时 + 纳指综合现货）/ <b>日韩</b>（日经225·KOSPI）/ <b>黄金</b>（COMEX 金·沪金9999）/「底仓锁定数量 (P1)」；外盘卡带市场状态徽标（● 交易中 / ○ 休市·昨收），其下为「隔夜→今日 A 股情绪联动条」（纳指期货 ±1.5% 阈值，仅提示、不参与选股与风控）</td><td>A 股实时行情失败回退 DuckDB 日线；外盘走 <code>data/global_market_quotes.py</code>——<b>Yahoo 主源</b>（NQ=F / ^IXIC，实测 259–322ms）→ 腾讯 <code>usIXIC</code> 备源 → 东方财富现货兜底逐源降级，60s session 缓存，全挂时显示「行情不可达」不阻塞页面；美股口径 2026-12-08 定版<b>只留纳指</b>（全球摸排：Yahoo/腾讯/CNBC 可用，Nasdaq 官方 API 403、Stooq 404 不可用）；P1 走旧日缓存时徽标标注「↩︎ 日期 缓存」</td></tr>
 <tr><td>3</td><td>数据健康徽章</td><td>🟢 数据可信 / 🟡 需关注 / 🔴 数据不可信 + 最新交易日(T-N) / 跟踪域覆盖 / daemon 日志时延 / 信号样本</td><td><code>ui/data_health_badge.py</code>（10 分钟缓存；异常降级成一句黄条，不阻塞任何流程）</td></tr>
 <tr><td>4</td><td>扫描按钮区</td><td>两行六钮：<code>P1底仓池</code>（红色主钮）· <code>♻️ 刷新大盘</code> · <code>2档竞价池</code>；<code>3档盘中池</code> · <code>4档盘尾池</code> · <code>5档·盘后池</code></td><td>每个按钮在 UI 进程内<b>同步执行</b>对应池扫描，互斥锁防并发重入，带进度条与日志流</td></tr>
 <tr><td>5</td><td>扫描漏斗卡</td><td>14 列双轮对比：左 7 列本轮（最近一次按钮扫描）、右 7 列上轮；列 = 战区 / 候选 / 战法核对 / 门禁通过 / 命中战法 / 入池 / 入池率</td><td>扫描返回的 <code>funnel</code> + session 上轮快照（刷新页面即清空）；附 SOP 大盘熔断提醒条</td></tr>
@@ -1344,7 +1458,7 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <p><b>三个一级子页</b>（<code>ui/pages/</code>）：</p>
 <table class="tbl">
 <tr><th>页面</th><th>布局与口径</th></tr>
-<tr><td>1_模拟盘</td><td>daemon 在跑则整页 <code>st.stop()</code>（DuckDB 单写者保护）。自上而下：账户总览卡（总资产/现金/市值/盈亏/费用/实验进度）→ 📦 当前持仓（距止损/止盈%、持有天数）→ 🧾 已平仓记录 → 🏆 战法排行榜（按净收益率）→ 📈 日净值表 + 净值曲线 → 💰 费用汇总（A 股实际口径）。全部走 <code>reporting.build_snapshot()</code>，不写库、不下单</td></tr>
+<tr><td>1_模拟盘</td><td>daemon 在跑则整页 <code>st.stop()</code>（DuckDB 单写者保护）。自上而下 <b>8 栏</b>：♻️刷新实时报价 → 状态横幅 → 账户总览卡（总资产/现金/市值/持仓盈亏/今日盈亏/累计费用/实验进度）→ 📦 当前持仓（含距止损/止盈%、仓位占比、持有天数）→ 🧾 已平仓记录（按腿显示，ATR 仓一笔多行）→ 🏆 战法排行榜（按净收益率；按 SELL 行聚合，精确口径见归因报告）→ 📈 日净值表 + 净值曲线（TWR 口径）→ 💰 费用汇总（A 股实际口径）。全部走 <code>reporting.build_snapshot()</code>，不写库、不下单；逐栏目数据契约见 §9.10</td></tr>
 <tr><td>2_题材热度</td><td>数据源 <code>fact_limit_theme</code>（KPL 涨停原因归类），只读、不参与选股。自上而下：统计窗口滑条（5/10/15/20/30 交易日，默认 10）→ 四指标卡（数据截至 / 当日涨停家数 / 昨日→今日晋级率 / 窗口长度）→ 每日涨停家数柱状图 → 题材排行表（当日家数 / 窗口累计 / 活跃天数 / 最近上榜 / 今日代表个股）→ 累计热度 Top 10 柱状图 → 口径说明 expander；缓存 10 分钟；daemon 在跑则整页中止</td></tr>
 <tr><td>3_情绪温度计</td><td>H1 Shadow 只读看板：门槛滑条（10/20/30 交易日，默认 20）→ 情绪状态时间线（分数走势）→ 分状态信号质量（信号数 / 胜率 / 均收益 / 均超额）→ 吻合度三口径（Pearson / 多空质量差 / 命中率）；样本不足时明确标注「仅预览，不作为接线依据」；daemon 在跑时信号质量侧自动降级、情绪时间线照常。只记录、不拦截，接不接线由人拍板</td></tr>
 </table>
@@ -1529,6 +1643,18 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <p><b>决策</b>：<code>governance.py</code> 里写死学费上限 12%、反证判卷日 2027-01-25，并落 <code>project_stop.json</code>。</p>
 <p><b>理由</b>：文档里的「不行就停」会在情绪好的时候被忘掉。写进代码后，它每天自动计算，触发时主动推企微，且<b>系统不会自动清仓、不改任何参数</b>（决策权留给人，但提醒义务交给机器）。</p>
 <hr class="sep">
+<h3>ADR-13 · 为什么只读连接上下文改为 cursor 子连接（2026-12-09）</h3>
+<p><b>决策</b>：<code>get_read_conn(read_only=True)</code> 不再直接交出共享单例，而是每次 <code>with</code> 进入时 <code>con.cursor()</code> 开子连接、出口自动关闭。</p>
+<p><b>理由</b>：DuckDB 单连接对象非线程安全，跨线程共用触发 <code>Resource In Use</code>——单日 71 条 ERROR、盘中环境阀门退化、破均线规则瞬时失明，全部源于此。</p>
+<p><b>边界</b>：子连接不改变「单进程单文件」模型；直接调 <code>get_read_conn_singleton()</code> 的专用线程路径仍需自管、不得外借。</p>
+<h3>ADR-14 · 为什么净值补录必须回滚「已清仓」仓位（2026-12-07）</h3>
+<p><b>决策</b>：<code>tools/backfill_equity_manual.py</code> 逆推缺口日持仓时，对「缺口日之后被全部卖出」的票，必须从 SELL 流水恢复股数 + 买入价，不得因其 position 行已删除而漏算。</p>
+<p><b>理由</b>：12-04 净值行曾因此漏算伊利/苏泊尔两只当天仍持有、后来才清仓的票的市值（当日被误记 −3.55%，修正后 −0.14%）。补录数字必须与现金流水对账闭环。</p>
+<p><b>纪律</b>：补录一律 dry-run 先看数；<code>--force</code> 覆盖须人工确认；当日行补算可用 <code>--use-last-price</code>（15:00 快照价）替代日线库收盘价。</p>
+<h3>ADR-15 · 为什么归因桶要显式化「旧口径」而不是丢进垃圾桶（2026-12-09）</h3>
+<p><b>决策</b>：缺战法/环境快照的历史卖出交易 → 归并显式桶 + 「未记录」标签；环境二维小节行内补战法中文名。</p>
+<p><b>理由</b>：旧样本不能删（对照价值），也不能伪装成已知战法；「未知/未知」无法区分"快照没拍"与"数据坏了"，会误导判读。</p>
+<p><b>代价</b>：报表可能同时出现「旧口径混合仓」行与常规战法行，二者属不同规则版本块，不合并、不对比。</p>
 </section>
 <section class="ch" id="sec13" style="--ch:#475569">
 <div class="ch-head" style="border-color:#475569">
@@ -2294,6 +2420,9 @@ breakeven_px = round(entry × (1+0.5%))  # 含费成本
 <tr><td>扫描主中枢</td><td><code>core/scan/pipeline.py</code></td></tr>
 <tr><td>定时任务时刻</td><td><code>auto_sniper_daemon.py → register_schedules()</code></td></tr>
 <tr><td>数据字段</td><td><code>data/fetcher/_client.py → ALL_55_COLS</code></td></tr>
+<tr><td>外盘行情（纳指/日韩/黄金）</td><td><code>data/global_market_quotes.py</code>（Yahoo 主源 + 腾讯/东财降级；纳指 = 期货 23h 实时 + 综合现货，2026-12-08 定版只留纳指）</td></tr>
+<tr><td>净值缺口补录</td><td><code>tools/backfill_equity_manual.py</code>（dry-run → <code>--apply</code>；已清仓仓位回滚 2026-12-07 修复）</td></tr>
+<tr><td>daemon 安全重启（应用需重启生效的变更）</td><td><code>restart_daemon_clean.bat</code> → <code>tools/restart_daemon_clean.ps1</code>（写人停标记→停栈→删标记→启动→50s 自检）</td></tr>
 </table>
 <h3>附录 D · 判断「系统是否在正常工作」的三分钟检查</h3>
 <pre><span class="c"># 1. 启动门禁（daemon 停机窗口跑才有完整结论）</span>

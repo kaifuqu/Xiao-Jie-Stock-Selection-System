@@ -347,10 +347,14 @@ data/
 <ol>
 <li><b><code>core/strategies/*.py</code> 只做判定</b>：输入 <code>(df, rt, cfg)</code>，输出 <code>(bool, msg)</code> 或 <code>dict</code>。<b>禁止</b>在这里读库、发网络请求、读全局可变状态。违反 = 无法单测 = 无法回滚。</li>
 <li><b><code>ui/*</code> 只渲染</b>：不写库、不做重计算、不启动后台线程。重活放 daemon，落 JSON 快照给 UI 读。</li>
-<li><b><code>data/*</code> 负责 IO</b>：任何 <code>duckdb.connect()</code> 只允许出现在 <code>data/db_core</code>。其它模块一律 <code>from data.db_core import get_read_conn / get_conn / get_write_conn</code>。</li>
+<li><b><code>data/*</code> 负责 IO</b>：任何 <code>duckdb.connect()</code> 只允许出现在 <code>data/db_core</code>。其它模块一律 <code>from data.db_core import get_read_conn / get_conn / get_write_conn</code>。 <b>（2026-12-09 并发铁律）DuckDB 连接对象不可跨线程共享</b>：<code>with get_read_conn(read_only=True)</code> 每次进入返回共享单例的 <code>cursor()</code> 子连接（线程安全、出口自动关闭）；严禁把连接存起来跨线程使用；直接调 <code>get_read_conn_singleton()</code> 的自管路径（RPS/行情轮询/DB 巡检）不得外借。</li>
 <li><b><code>core/paper_trading/*</code> 是旁路</b>：所有入口必须 <code>try/except</code> 吞异常 + 写日志，<b>绝不允许</b>把异常抛回 pipeline 或 daemon 主循环。</li>
 <li><b>不要新增第二份「真值」</b>：要写一个新的金额门槛判断 → 先看 <code>fund_mv_utils</code>；要算费用 → 看 <code>execution_model</code>；要判涨跌停 → 看 <code>constants.get_limit_up_pct</code> 或 <code>paper_trading/fees.py</code>。</li>
 </ol>
+<div class="box note">
+<b class="t">2026-12-09 增补</b>
+<p>外盘行情唯一入口是 <code>data/global_market_quotes.py</code>（Yahoo <code>NQ=F/^IXIC/^N225/^KS11/GC=F</code> 主源、腾讯 <code>hf_*</code>/<code>usIXIC</code> 备源、东财现货兜底；<b>美股口径只留纳指</b>：期货 23h 实时 + 综合现货；勿在新代码里另接行情源）。归因显示规则在 <code>core/paper_trading/attribution.py</code>（旧口径桶 <code>LEGACY::&lt;版本&gt;</code>、环境「未记录」标签、二维小节行内带战法中文名）。<b>需要重启才生效的变更（引擎/守护/归因/verify 等）统一用 <code>restart_daemon_clean.bat</code> 激活</b>：写人停标记 → 停 supervisor/daemon → 删标记 → 启动 → 50s 自检输出，避免手动 taskkill 时 supervisor 抢拉产生双栈。</p>
+</div>
 <hr class="sep">
 </section>
 <section class="ch" id="sec03" style="--ch:#f59e0b">
@@ -382,7 +386,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 .\_pyenv\venv\Scripts\python.exe -m compileall -q core data ui tools tests verify_system.py
 .\_pyenv\venv\Scripts\python.exe -m pytest tests -q
 .\_pyenv\venv\Scripts\python.exe verify_system.py</pre>
-<p>⚠️ <b><code>verify_system.py</code> 在 daemon 运行时读库项会 FAIL</b>（DuckDB 单写锁）——这是设计内行为。要看完整结论：停 daemon → 跑 <code>full_health_check.bat</code> → 重启。</p>
+<p>⚠️ <b><code>verify_system.py</code> 在 daemon 运行时读库项会 FAIL</b>（DuckDB 单写锁）——这是设计内行为。要看完整结论：停 daemon → 跑 <code>full_health_check.bat</code> → 重启。<b>重启一律走 <code>restart_daemon_clean.bat</code>（内置人停标记 + 停栈 + 50s 自检），不要手动 kill 后用 supervisor 抢拉。</b></p>
 <h3>3.3 大循环（发版前）</h3>
 <pre><span class="c"># 一键全量回归（注册 23 套，只读演练：自动设 XJ_NO_* 三变量；缺文件的套件自动 SKIP）</span>
 .\_pyenv\venv\Scripts\python.exe tools\_release_full_run.py
@@ -677,6 +681,39 @@ def decide_exit(...) -&gt; Dict[str, Any]:
 <li><b>悲观口径还好吗？</b> <code>honest_report</code> 的悲观口径要能算出来（漏传参数会静默退化）。</li>
 <li><b>能一行回滚吗？</b> config 里改成 <code>legacy</code> / <code>shadow</code> / <code>off</code> 是否恢复旧行为？</li>
 </ol>
+<h3>6.6 改模拟盘页面的纪律（<code>ui/pages/1_模拟盘.py</code> + <code>ui/paper_trading_panel.py</code>）</h3>
+<p>页面是<b>只读展示层</b>，但它是用户每天看模拟盘的唯一窗口——写错文案比写错代码更误导人。</p>
+<p><b>三条硬约束</b>：</p>
+<ol>
+<li><b>页面不做任何业务判断</b>。不写库、不下单、不触发回填；唯一数据源是 <code>core.paper_trading.reporting.build_snapshot()</code>。要加一个新字段 → 先改 <code>reporting._build()</code>， 不要在页面里另查库（会绕过只读连接与空态处理，还会在 daemon 运行时抢连接）。</li>
+<li><b>任何新页面异常都必须被栏目级 <code>try/except</code> 吞掉</b>。<code>render_paper_trading_panel()</code> 每段 独立渲染：一段异常只降级那一段，<b>绝不</b>能让模拟盘页面挂掉连带影响五池扫描。</li>
+<li><b>展示文案必须与执行口径同源</b>。改了 <code>config.yaml</code> 的止损/止盈/出场规则， 必须同步改页面 caption 与 <code>_EXIT_CN</code> 映射表。<b>历史事故</b>：页面写「×1.15 止盈 / +8%」， 引擎早已是 +6%，用户按页面理解去复盘，结论全错。</li>
+</ol>
+<p><b>数据契约速查（改页面时对照）</b>：</p>
+<table class="tbl">
+<tr><th>你要渲染什么</th><th>从 snapshot 取</th><th>注意</th></tr>
+<tr><td>账户卡</td><td><code>account{...}</code> + <code>fee_summary</code> + <code>progress</code></td><td><code>total_pnl</code> 是「已实现 + 浮动」，不是账户净值</td></tr>
+<tr><td>持仓明细</td><td><code>positions[]</code></td><td><code>buy_price</code> 不含滑点；<code>take_profit_price</code> 在 ATR 仓只是第一腿镜像</td></tr>
+<tr><td>平仓流水</td><td><code>trades[]</code></td><td>一笔 ATR 仓位 = 多条 SELL（按腿）；数笔数要按代码+买入日聚合</td></tr>
+<tr><td>战法榜</td><td><code>leaderboard[]</code></td><td>页面按 SELL 行聚合，精度低于 <code>attribution.py</code>（按仓位聚合 + Wilson CI）；页面必须标注「以归因报告为准」</td></tr>
+<tr><td>净值</td><td><code>equity[]</code></td><td><code>daily_pnl_pct</code> / <code>cum_return</code> 是 TWR 口径；<code>drawdown_pct</code> 是历史峰值回撤</td></tr>
+<tr><td>出场原因</td><td><code>trades[].exit_reason</code></td><td>映射表 <code>_EXIT_CN</code>；新增腿标签（<code>LEG1</code>/<code>TRAIL</code>/<code>BREAKER_EXIT</code>…）必须同步补进去</td></tr>
+</table>
+<p><b>刷新缓存的两个坑（都真实踩过）</b>：</p>
+<ul>
+<li><code>@st.cache_data</code> 装饰的函数<b>必须定义在模块级</b>。定义在渲染函数体内 → 每次 rerun 生成新函数对象</li>
+</ul>
+<p>→ 缓存 key 变 → <code>ttl=10</code> 形同虚设，刷新按钮调用的 <code>.clear()</code> 作用在临时对象上，实际无效。</p>
+<ul>
+<li>强制刷新用<b>递增 <code>cache_salt</code> 绕过旧 key</b>，旧条目交给 ttl 淘汰；不要指望 <code>.clear()</code> 走全局。</li>
+</ul>
+<p><b>改完必做的两步</b>：</p>
+<pre><span class="c"># ① 单跑页面（daemon 必须先停，否则页面会被 DAEMON_LOCK_FILE 拦住）</span>
+streamlit run ui/pages/1_模拟盘.py
+<span class="c"># ② 空态回归：停 daemon / 把账户表清空，确认页面走「未初始化」提示而不是红色报错</span></pre>
+<div class="box note">
+<p>页面段位与 §9.10 白皮书「八个栏目 × 数据契约 × 判读口径」严格对应；改页面先读那一节。</p>
+</div>
 <hr class="sep">
 </section>
 <section class="ch" id="sec07" style="--ch:#ef4444">

@@ -1417,16 +1417,23 @@ def check_atr_exit_readiness() -> None:
                 str(r[0])
                 for r in con.execute("SELECT table_name FROM duckdb_tables()").fetchall()
             }
-            # ① ATR 历史深度：近 60 个交易日内，有多少只票的 bar 数达到下限
+            # ① ATR 历史深度：近 90 天内有多少只票的 bar 数达到下限
+            # [P0 修复 2026-12-07] 旧写法把 MAX(trade_date) 聚合直接嵌在 WHERE 里 →
+            # DuckDB 报 "Binder Error: WHERE clause cannot contain aggregates!"，
+            # 整个 P0-16 被异常跳过，ATR 覆盖率从未真正被校验。改用 CTE 先取最大日期。
             if "daily_data" in names:
                 need = max(int(c.atr_min_bars), int(c.atr_period) + 1)
                 row = con.execute(
+                    "WITH latest AS ("
+                    "  SELECT MAX(REPLACE(CAST(trade_date AS VARCHAR), '-', '')) AS md"
+                    "  FROM daily_data"
+                    ") "
                     "SELECT COUNT(*) AS n, "
                     "SUM(CASE WHEN bars >= ? THEN 1 ELSE 0 END) AS ok_n "
                     "FROM ("
-                    "  SELECT ts_code, COUNT(*) AS bars FROM daily_data"
+                    "  SELECT ts_code, COUNT(*) AS bars FROM daily_data, latest"
                     "  WHERE REPLACE(CAST(trade_date AS VARCHAR), '-', '') >= "
-                    "        strftime(CAST(MAX(REPLACE(CAST(trade_date AS VARCHAR), '-', '')) AS DATE) - INTERVAL 90 DAY, '%Y%m%d')"
+                    "        strftime(strptime(md, '%Y%m%d') - INTERVAL 90 DAY, '%Y%m%d')"
                     "  GROUP BY ts_code"
                     ") t",
                     [need],
