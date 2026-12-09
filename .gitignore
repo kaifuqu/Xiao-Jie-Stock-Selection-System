@@ -1,5 +1,14 @@
 # === 小杰 AI 选股系统 · 忽略清单（本地自用，不对外） ===
-data/
+# [2026-12-09] data/ 源码解禁入库：仅排除运行时产物与库文件；db_core / fetcher / global_market_quotes 等 .py 源码入库
+data/runtime/
+data/cache/
+data/backups/
+data/_offline_chk/
+data/*.json
+data/strategy_effectiveness_*
+data/*.duckdb
+data/*.duckdb.wal
+data/*.parquet
 logs/
 *.duckdb
 *.duckdb.wal
