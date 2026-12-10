@@ -11,7 +11,7 @@
    P0 (阻塞):
      1. Python 版本 >= 3.10
      2. 关键依赖（streamlit/pandas/numpy/duckdb/pyyaml/tushare/schedule/requests/aiohttp）
-     3. constants.APP_VERSION == "V32.0"
+     3. constants.APP_VERSION == "V33.0"
      4. config.yaml 可被 YAML 解析 + 关键字段非空
      5. 数据下载闸 ≥120 亿 / 选股闸 ≥120 亿
      6. 核心模块可导入（scan_engine, pool_manager, score_calibration, p4/p5 strategies）
@@ -253,10 +253,10 @@ def check_app_version() -> None:
     p_section("P0-3 APP_VERSION")
     try:
         import constants
-        if constants.APP_VERSION == "V32.0":
+        if constants.APP_VERSION == "V33.0":
             p_ok(f"APP_VERSION = {constants.APP_VERSION}")
         else:
-            p_fail(f"APP_VERSION = {constants.APP_VERSION}（应为 V32.0）")
+            p_fail(f"APP_VERSION = {constants.APP_VERSION}（应为 V33.0）")
     except Exception as e:
         p_fail(f"无法导入 constants: {e}")
 

@@ -335,6 +335,8 @@ $env:PYTHONPATH = "D:\xiaojie"
 data/
 ├── db_core/                   # 连接 / 备份 / 交易日 / 建表 / 行业（shim 见 SHIM_API.md）
 ├── fetcher/                   # _client（ALL_55_COLS 契约，现 57 列）/ _indicators / _mv_gate / _sync_entry
+├── pulse_shadow.py            # ★ 脉冲影子账本（快脉冲/慢启动标签 + 影子拦截标记；18:30 产出，只记账不拦票）
+├── slippage_ledger.py         # ★ 滑点账本（BUY 成交价 vs push_price 分布；摩擦门槛前置数据）
 ├── signal_logger.py           # 信号落库 + 账本 + 迁移
 ├── signal_backtest.py         # T+N 回填
 ├── index_daily_store.py       # 基准指数 + 混合超额
@@ -354,6 +356,14 @@ data/
 <div class="box note">
 <b class="t">2026-12-09 增补</b>
 <p>外盘行情唯一入口是 <code>data/global_market_quotes.py</code>（Yahoo <code>NQ=F/^IXIC/^N225/^KS11/GC=F</code> 主源、腾讯 <code>hf_*</code>/<code>usIXIC</code> 备源、东财现货兜底；<b>美股口径只留纳指</b>：期货 23h 实时 + 综合现货；勿在新代码里另接行情源）。归因显示规则在 <code>core/paper_trading/attribution.py</code>（旧口径桶 <code>LEGACY::&lt;版本&gt;</code>、环境「未记录」标签、二维小节行内带战法中文名）。<b>需要重启才生效的变更（引擎/守护/归因/verify 等）统一用 <code>restart_daemon_clean.bat</code> 激活</b>：写人停标记 → 停 supervisor/daemon → 删标记 → 启动 → 50s 自检输出，避免手动 taskkill 时 supervisor 抢拉产生双栈。</p>
+</div>
+<div class="box note">
+<b class="t">2026-12-10 增补</b>
+<p><code>core/notification/strategy_brief.py</code> 为 18:30 信号回填管线的简报呈现层（<code>notify_strategy_brief</code>：stat_date 幂等 + 配置/母控双开关，只读 UI 快照、不改权重）。<code>signal_log.entry_basis</code> 用于区分口径：<code>'backfill:close'</code>=历史收盘补价（保守标记），其余（<code>push_price:*</code>）为推送时实时价——按口径过滤的回测/统计先查该列。</p>
+</div>
+<div class="box note">
+<b class="t">2026-12-10 增补(b)</b>
+<p>18:30 回填管线新增两本观测账本，结果键分别为 <code>slippage_ledger</code> 与 <code>pulse_shadow</code>（均独立 try/except、失败不伤主流程）：<code>data/slippage_ledger.py</code> 按（6位代码, 交易日, 池）配对 BUY 成交价与 <code>signal_log.push_price</code>，滑点落 <code>data/runtime/state/slippage_ledger.json</code>（按 order_id 幂等）；<code>data/pulse_shadow.py</code> 抓腾讯逐分钟分时，打「快脉冲/慢启动」标签与影子拦截标记（脉冲冷却 5 分钟、09:30-09:45 与 14:50 后黑名单），落 <code>data/runtime/state/pulse_shadow.jsonl</code>（按 日+代码+池 幂等，单日上限 40 只）。两本账<b>只记账不拦票</b>，enforce 判据见白皮书 ADR-17。另：APP_VERSION 已升 <b>V33.0</b>（六处单一真源，见 ADR-16）；DeepSeek 点评超时默认 8s→5s（<code>deepseek.py</code> 与 <code>config_manager.py</code> 双处；<code>finish_reason=length</code> 重试逻辑不变）。</p>
 </div>
 <hr class="sep">
 </section>

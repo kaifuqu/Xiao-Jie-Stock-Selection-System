@@ -1367,7 +1367,7 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
     model = str(cfg.get("model") or "deepseek-flash").strip()
     thinking_enabled = bool(cfg.get("thinking_enabled", False))
     reasoning_effort = str(cfg.get("reasoning_effort") or "low").strip().lower()
-    timeout_seconds = float(cfg.get("timeout_seconds") or 8.0)
+    timeout_seconds = float(cfg.get("timeout_seconds") or 5.0)
     max_tokens = int(cfg.get("max_tokens") or 320)
     fallback_enabled = bool(cfg.get("fallback_enabled", True))
     fallback_model = str(cfg.get("fallback_model") or "deepseek-flash").strip() or "deepseek-flash"

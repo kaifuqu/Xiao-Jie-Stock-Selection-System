@@ -856,9 +856,9 @@ def get_deepseek_analysis_config(force_reload: bool = False) -> Dict[str, Any]:
     if reasoning_effort not in {"low", "high", "max"}:
         reasoning_effort = "low"
     try:
-        timeout_seconds = float(cfg.get("timeout_seconds", 8.0))
+        timeout_seconds = float(cfg.get("timeout_seconds", 5.0))
     except (TypeError, ValueError):
-        timeout_seconds = 8.0
+        timeout_seconds = 5.0
     # 【V32.2 2026-12-02】旧实现把 timeout_seconds 夹到 [1, 30]，而 YAML 里写的是 90。
     # 结果：运维以为给了 90 秒，实际生效 30 秒，V4-Pro 思考模式（reasoning_effort=high）
     # 经常 30 秒出不来 → 全部超时 → 推送里清一色「暂无法分析，按原策略观察」，

@@ -176,7 +176,7 @@ def format_wechat_markdown(pool_key: str, stock_dict: Dict[str, Any]) -> str:
         tier = str(stock_dict.get("pool_tier", "") or "")
         pool_source = str(stock_dict.get("pool_source", "") or "")
         zhanfa = str(stock_dict.get("战法", "") or "")
-        version_tag = "V32.0"
+        version_tag = "V33.0"
         if tier == "observation" or "【缩量期备选】" in zhanfa:
             title = f"{version_tag} {emoji} 【{zone_name}·观察池】信号触发"
         elif pool_source == "直通车" or tier == "fastlane":

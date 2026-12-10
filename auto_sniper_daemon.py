@@ -5262,6 +5262,32 @@ def _signal_backfill_pipeline() -> None:
                     category="data_sync",
                     dedup_key="daemon_ui_snapshot_err",
                 )
+            # 【A2 2026-12-10】策略有效性每日简报（虚拟跟踪）：只读快照 → 企微。
+            # 独立 try/except：简报失败绝不影响回填主流程；同日幂等（stat_date 去重）。
+            try:
+                from core.notification.strategy_brief import notify_strategy_brief
+
+                result["strategy_brief_pushed"] = bool(notify_strategy_brief(con))
+            except Exception as brief_err:  # noqa: BLE001
+                logger.warning("[策略简报] 推送失败（不影响回填）: %s", brief_err)
+
+            # 【2026-12-10】滑点观测账本（"摩擦门槛"前置数据）：纯只读统计 → JSON 增量。
+            try:
+                from data.slippage_ledger import build_slippage_ledger
+
+                result["slippage_ledger"] = build_slippage_ledger(con)
+            except Exception as slip_err:  # noqa: BLE001
+                logger.warning("[滑点账本] 构建失败（不影响回填）: %s", slip_err)
+
+            # 【2026-12-10】脉冲影子账本（防量化脉冲诱多观测层）：快脉冲/慢启动标签 +
+            # 影子拦截标记（脉冲冷却/时段黑名单），只记账不改成交行为。
+            try:
+                from data.pulse_shadow import build_pulse_shadow
+
+                result["pulse_shadow"] = build_pulse_shadow(con)
+            except Exception as pulse_err:  # noqa: BLE001
+                logger.warning("[脉冲账本] 构建失败（不影响回填）: %s", pulse_err)
+
             # 【V30.12 诚实体检】按「真实止损止盈规则」重算战法期望值并推送。
             # 为什么不能只看 signal_backtest 的 T+N 榜：那个榜是「死拿到 T+10」的口径，
             # 与模拟盘/实盘真正执行的 +8%/-3% 规则不是一回事，用它评价实盘会系统性失真。

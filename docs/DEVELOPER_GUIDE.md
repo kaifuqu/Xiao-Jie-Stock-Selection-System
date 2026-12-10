@@ -202,6 +202,8 @@ core/
 data/
 ├── db_core/                   # 连接 / 备份 / 交易日 / 建表 / 行业（shim 见 SHIM_API.md）
 ├── fetcher/                   # _client（ALL_55_COLS 契约，现 57 列）/ _indicators / _mv_gate / _sync_entry
+├── pulse_shadow.py            # ★ 脉冲影子账本（快脉冲/慢启动标签 + 影子拦截标记；18:30 产出，只记账不拦票）
+├── slippage_ledger.py         # ★ 滑点账本（BUY 成交价 vs push_price 分布；摩擦门槛前置数据）
 ├── signal_logger.py           # 信号落库 + 账本 + 迁移
 ├── signal_backtest.py         # T+N 回填
 ├── index_daily_store.py       # 基准指数 + 混合超额
@@ -221,6 +223,10 @@ data/
 5. **不要新增第二份「真值」**：要写一个新的金额门槛判断 → 先看 `fund_mv_utils`；要算费用 → 看 `execution_model`；要判涨跌停 → 看 `constants.get_limit_up_pct` 或 `paper_trading/fees.py`。
 
 > **2026-12-09 增补**：外盘行情唯一入口是 `data/global_market_quotes.py`（Yahoo `NQ=F/^IXIC/^N225/^KS11/GC=F` 主源、腾讯 `hf_*`/`usIXIC` 备源、东财现货兜底；**美股口径只留纳指**：期货 23h 实时 + 综合现货；勿在新代码里另接行情源）。归因显示规则在 `core/paper_trading/attribution.py`（旧口径桶 `LEGACY::<版本>`、环境「未记录」标签、二维小节行内带战法中文名）。**需要重启才生效的变更（引擎/守护/归因/verify 等）统一用 `restart_daemon_clean.bat` 激活**：写人停标记 → 停 supervisor/daemon → 删标记 → 启动 → 50s 自检输出，避免手动 taskkill 时 supervisor 抢拉产生双栈。
+
+> **2026-12-10 增补**：`core/notification/strategy_brief.py` 为 18:30 信号回填管线的简报呈现层（`notify_strategy_brief`：stat_date 幂等 + 配置/母控双开关，只读 UI 快照、不改权重）。`signal_log.entry_basis` 用于区分口径：`'backfill:close'`=历史收盘补价（保守标记），其余（`push_price:*`）为推送时实时价——按口径过滤的回测/统计先查该列。
+
+> **2026-12-10 增补(b)**：18:30 回填管线新增两本观测账本，结果键分别为 `slippage_ledger` 与 `pulse_shadow`（均独立 try/except、失败不伤主流程）：`data/slippage_ledger.py` 按（6位代码, 交易日, 池）配对 BUY 成交价与 `signal_log.push_price`，滑点落 `data/runtime/state/slippage_ledger.json`（按 order_id 幂等）；`data/pulse_shadow.py` 抓腾讯逐分钟分时，打「快脉冲/慢启动」标签与影子拦截标记（脉冲冷却 5 分钟、09:30-09:45 与 14:50 后黑名单），落 `data/runtime/state/pulse_shadow.jsonl`（按 日+代码+池 幂等，单日上限 40 只）。两本账**只记账不拦票**，enforce 判据见白皮书 ADR-17。另：APP_VERSION 已升 **V33.0**（六处单一真源，见 ADR-16）；DeepSeek 点评超时默认 8s→5s（`deepseek.py` 与 `config_manager.py` 双处；`finish_reason=length` 重试逻辑不变）。
 
 ---
 
