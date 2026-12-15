@@ -893,6 +893,23 @@ def get_deepseek_analysis_config(force_reload: bool = False) -> Dict[str, Any]:
     # 【V26.88+ 9-19】prompt_cache_enabled：V4.1-Flash 协议文档暂未明文列出 prompt_cache_key；
     # 默认 false 保守，等官方确认后再开。YAML 显式 true 也尊重用户选择。
     prompt_cache_enabled = bool(cfg.get("prompt_cache_enabled", False))
+    # 【provider-aware 强模型优先】可选：配置 strong_* 时先试强模型端点（如本地 vibe 的
+    # OpenAI 兼容接口），拿不到真实内容再自动回退下面的 deepseek 主链路。
+    # 默认全部留空 = 行为与旧版完全一致（零风险）。注意 strong 端点无需 deepseek key。
+    strong_enabled = bool(cfg.get("strong_enabled", False))
+    strong_base_url = str(cfg.get("strong_base_url") or "").strip()
+    strong_api_key = str(os.environ.get("STRONG_LLM_API_KEY") or cfg.get("strong_api_key") or "").strip()
+    strong_model = str(cfg.get("strong_model") or "").strip()
+    try:
+        strong_timeout_seconds = float(cfg.get("strong_timeout_seconds", 60.0))
+    except (TypeError, ValueError):
+        strong_timeout_seconds = 60.0
+    strong_timeout_seconds = max(5.0, min(strong_timeout_seconds, 240.0))
+    try:
+        strong_max_tokens = int(cfg.get("strong_max_tokens", 400))
+    except (TypeError, ValueError):
+        strong_max_tokens = 400
+    strong_max_tokens = max(80, min(strong_max_tokens, 4096))
     return {
         "enabled": bool(cfg.get("enabled", False)),
         "api_key": api_key,
@@ -905,6 +922,12 @@ def get_deepseek_analysis_config(force_reload: bool = False) -> Dict[str, Any]:
         "fallback_enabled": fallback_enabled,
         "fallback_model": fallback_model,
         "prompt_cache_enabled": prompt_cache_enabled,
+        "strong_enabled": strong_enabled,
+        "strong_base_url": strong_base_url,
+        "strong_api_key": strong_api_key,
+        "strong_model": strong_model,
+        "strong_timeout_seconds": strong_timeout_seconds,
+        "strong_max_tokens": strong_max_tokens,
     }
 
 

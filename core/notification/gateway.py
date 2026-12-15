@@ -79,6 +79,38 @@ def _mask_webhook_url(url: object) -> str:
         return "(masked)"
 
 
+def _wechat_resp_ok(resp: Any) -> tuple:
+    """校验企微 webhook 返回：HTTP 2xx **且** 返回体 errcode==0 才算成功。
+
+    根因（2026-12-15 事故）：企业微信 webhook 在 Key 失效 / IP 未加白 / 内容被拒等
+    失败场景下**仍然返回 HTTP 200**，真正结果在返回体 {"errcode":0,"errmsg":"ok"} 的
+    errcode 里（0 才是成功）。旧实现只判断 2xx 就登记内容指纹并 return，导致
+    "显示成功其实没收到"的假成功。本函数把 errcode 校验补上。
+    返回 (是否成功: bool, 失败详情: str)。2xx 但非 JSON / 无 errcode 字段时保守按成功，
+    以兼容非企微网关或代理返回的非标准响应，避免误杀真正送达的推送。
+    """
+    try:
+        code = int(getattr(resp, "status_code", 0))
+    except Exception:
+        code = 0
+    if not (200 <= code < 300):
+        return False, f"HTTP {code}: {str(getattr(resp, 'text', '') or '')[:300]}"
+    try:
+        data = resp.json()
+    except Exception:
+        return True, ""  # 2xx 但非 JSON：保守按成功
+    if isinstance(data, dict):
+        ec = data.get("errcode")
+        if ec is not None:
+            try:
+                ec_i = int(ec)
+            except (TypeError, ValueError):
+                ec_i = 0
+            if ec_i != 0:
+                return False, f"errcode={ec_i} errmsg={data.get('errmsg')}"
+    return True, ""
+
+
 def _append_undelivered_alert(content: str, err: object) -> None:
     """系统告警全链路失败（代理 + 直连都挂）时落本地账本，「告警永不静默丢失」。
 
@@ -414,8 +446,8 @@ class WechatNotificationGateway:
                     timeout=_REQUEST_TIMEOUT,
                     headers={"Content-Type": "application/json; charset=utf-8"},
                 )
-                code = int(resp.status_code)
-                if 200 <= code < 300:
+                ok, detail = _wechat_resp_ok(resp)
+                if ok:
                     if attempt > 1:
                         logger.info("企微 webhook 第 %s 次尝试成功", attempt)
                     with self._circuit_lock:
@@ -425,8 +457,8 @@ class WechatNotificationGateway:
                     with self._records_lock:
                         self._recent_content_hashes[_content_hash] = time.time()
                     return
-                last_err = RuntimeError(f"HTTP {code}: {resp.text[:300]}")
-                logger.warning("企微 webhook HTTP 异常 attempt=%s: %s", attempt, last_err)
+                last_err = RuntimeError(detail)
+                logger.warning("企微 webhook 响应异常(HTTP+errcode) attempt=%s: %s", attempt, last_err)
             except Exception as e:
                 last_err = e
                 logger.warning(
@@ -453,8 +485,8 @@ class WechatNotificationGateway:
                 timeout=_REQUEST_TIMEOUT,
                 headers={"Content-Type": "application/json; charset=utf-8"},
             )
-            code = int(resp.status_code)
-            if 200 <= code < 300:
+            ok, detail = _wechat_resp_ok(resp)
+            if ok:
                 with self._circuit_lock:
                     self._failure_streak = 0
                     self._circuit_open_until = 0.0
@@ -464,8 +496,8 @@ class WechatNotificationGateway:
                     "企微 webhook 走代理失败、直连兜底成功 | 请检查本机代理(127.0.0.1:7897)是否存活"
                 )
                 return
-            last_err = RuntimeError(f"直连 HTTP {code}: {resp.text[:300]}")
-            logger.warning("企微 webhook 直连兜底 HTTP 异常: %s", last_err)
+            last_err = RuntimeError(f"直连兜底 {detail}")
+            logger.warning("企微 webhook 直连兜底异常(HTTP+errcode): %s", last_err)
         except Exception as e:
             last_err = e
             logger.warning("企微 webhook 直连兜底失败: %s", _mask_webhook_url(e))
@@ -540,13 +572,13 @@ class WechatNotificationGateway:
                     timeout=_REQUEST_TIMEOUT,
                     headers={"Content-Type": "application/json; charset=utf-8"},
                 )
-                code = int(resp.status_code)
-                if 200 <= code < 300:
+                ok, detail = _wechat_resp_ok(resp)
+                if ok:
                     if attempt > 1:
                         logger.info("企微系统告警 webhook 第 %s 次尝试成功", attempt)
                     return
-                last_err = RuntimeError(f"HTTP {code}: {resp.text[:300]}")
-                logger.warning("企微系统告警 HTTP 异常 attempt=%s: %s", attempt, last_err)
+                last_err = RuntimeError(detail)
+                logger.warning("企微系统告警响应异常(HTTP+errcode) attempt=%s: %s", attempt, last_err)
             except Exception as e:
                 last_err = e
                 logger.warning(
@@ -571,14 +603,14 @@ class WechatNotificationGateway:
                 timeout=_REQUEST_TIMEOUT,
                 headers={"Content-Type": "application/json; charset=utf-8"},
             )
-            code = int(resp.status_code)
-            if 200 <= code < 300:
+            ok, detail = _wechat_resp_ok(resp)
+            if ok:
                 logger.warning(
                     "企微系统告警走代理失败、直连兜底成功 | 请检查本机代理(127.0.0.1:7897)是否存活"
                 )
                 return
-            last_err = RuntimeError(f"直连 HTTP {code}: {resp.text[:300]}")
-            logger.warning("企微系统告警直连兜底 HTTP 异常: %s", last_err)
+            last_err = RuntimeError(f"直连兜底 {detail}")
+            logger.warning("企微系统告警直连兜底异常(HTTP+errcode): %s", last_err)
         except Exception as e:
             last_err = e
             logger.warning("企微系统告警直连兜底失败: %s", _mask_webhook_url(e))

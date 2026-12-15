@@ -1335,6 +1335,105 @@ def _log_deepseek_analysis(
         logger.debug("DeepSeek 分析日志落库失败(不影响推送): %s", e)
 
 
+def _try_strong_provider(
+    cfg: Dict[str, Any], pool_key: str, stock_dict: Dict[str, Any], stock_info: str,
+) -> str:
+    """provider-aware 强模型优先：先试一个 OpenAI 兼容的强模型端点（如本地 vibe）。
+
+    设计为「安全可选」：任何异常/占位/空/0-token 一律返回空串，由调用方回退 deepseek 主链路。
+    强模型哪怕只是把 "hi" 之类的占位桩内容吐出来，也绝不返回给用户 —— 宁可退回 deepseek。
+    返回空串 = 不可用；返回非空 = 已拿到可信结论。
+    """
+    if not cfg.get("strong_enabled"):
+        return ""
+    url = str(cfg.get("strong_base_url") or "").strip()
+    model = str(cfg.get("strong_model") or "").strip()
+    if not url or not model:
+        return ""
+    try:
+        import requests
+    except ImportError:
+        return ""
+    pool_focus = _DEEPSEEK_POOL_FOCUS.get(pool_key, "按短线交易信号综合判断买入、观望或放弃。")
+    messages = [
+        {"role": "system", "content": (
+            "你是一位顶级交易大师，请判断以下股票是否值得买入。"
+            "只返回一句话，50个字以内，交易大师口吻，明确表达买入、观望或放弃，不要解释过程。"
+        )},
+        {"role": "user", "content": (
+            f"当前池子：{pool_key.upper()}\n分析侧重点：{pool_focus}\n"
+            f"请基于以下结构化信息直接给出结论。\n股票信息如下：\n{stock_info}"
+        )},
+    ]
+    payload = {
+        "model": model,
+        "messages": messages,
+        "max_tokens": int(cfg.get("strong_max_tokens") or 1024),
+        "stream": True,
+    }
+    headers = {
+        "Authorization": f"Bearer {cfg.get('strong_api_key') or 'local'}",
+        "Content-Type": "application/json; charset=utf-8",
+    }
+    try:
+        resp = requests.post(url, json=payload,
+                             timeout=(6, float(cfg.get("strong_timeout_seconds") or 120.0)),
+                             headers=headers, stream=True)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("[强模型] 调用异常(将回退 deepseek): %s", e)
+        return ""
+    if not (200 <= int(getattr(resp, "status_code", 0)) < 300):
+        logger.debug("[强模型] HTTP %s(将回退 deepseek)", getattr(resp, "status_code", "?"))
+        return ""
+    # —— 流式解析 SSE 增量内容（该网关仅在 stream=True 时真实推理；非流式会回占位 hi）——
+    content_parts: List[str] = []
+    finish_reason = ""
+    try:
+        for raw_line in resp.iter_lines():
+            if not raw_line:
+                continue
+            line = raw_line.decode("utf-8", "ignore").strip()
+            if line.startswith("data:"):
+                line = line[5:].strip()
+            if line == "[DONE]":
+                break
+            if not line:
+                continue
+            try:
+                obj = json.loads(line)
+            except (ValueError, TypeError):
+                continue
+            choices = obj.get("choices") if isinstance(obj, dict) else None
+            if isinstance(choices, list) and choices:
+                ch = choices[0]
+                delta = ch.get("delta") or {}
+                piece = delta.get("content")
+                if piece:
+                    content_parts.append(str(piece))
+                if ch.get("finish_reason"):
+                    finish_reason = str(ch.get("finish_reason"))
+    except Exception as e:  # noqa: BLE001
+        logger.debug("[强模型] 流式读取异常(将以已收内容判断): %s", e)
+    content = "".join(content_parts).strip()
+    # —— 占位桩/空 判定：命中即视为不可用，回退 deepseek ——
+    if not content:
+        logger.info("[强模型] 流式无内容(finish=%s)→回退 deepseek", finish_reason or "?")
+        return ""
+    if content.lower() in ("hi", "hello", "ok", "你好", "测试", "test"):
+        logger.info("[强模型] 流式返回占位内容(%r)→判定不可用，回退 deepseek", content[:20])
+        return ""
+    advice = _trim_deepseek_advice(content)
+    if not advice or advice == _DEEPSEEK_FALLBACK_ADVICE:
+        return ""
+    _log_deepseek_analysis(
+        pool_key=pool_key, stock_dict=stock_dict, stock_info=stock_info,
+        advice=advice, model=f"{model}#strong", latency_ms=0.0, success=True,
+    )
+    _record_deepseek_metric(model or "strong", "success")
+    logger.info("[强模型] 成功产出结论 model=%s advice=%r", model, advice[:40])
+    return advice
+
+
 def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str:
     """仅对 P2/P3/P4/P5 生成 DeepSeek 建议；失败时返回兜底文案。"""
     # 【V30.9 2026-10-18】QA / 演练旁路：XJ_NO_DEEPSEEK=1 时完全不调 DeepSeek。
@@ -1384,6 +1483,12 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
 
     stock_info = _build_deepseek_stock_payload(pk, stock_dict)
     pool_focus = _DEEPSEEK_POOL_FOCUS.get(pk, "按短线交易信号综合判断买入、观望或放弃。")
+
+    # provider-aware 强模型优先：先试 strong_* 端点；拿到可信结论直接用，否则（占位/空/失败）
+    # 自动落到下面的 deepseek 主链路——生产永不因强模型不可用而断供。
+    _strong_advice = _try_strong_provider(cfg, pk, stock_dict, stock_info)
+    if _strong_advice:
+        return _strong_advice
 
     _code_for_cache = _norm_ts_code(stock_dict.get("代码") if isinstance(stock_dict, dict) else None)
     _date_for_cache = str(

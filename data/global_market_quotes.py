@@ -86,20 +86,30 @@ SENTIMENT_WARM_PCT = 1.5
 SENTIMENT_COLD_PCT = -1.5
 
 INDICATORS: tuple = (
-    # 美股只保留纳指（用户 2026-12-08 明确：只要纳斯达克实时）：
-    # ① 纳指期货（CME NQ=F）近 23 小时交易 —— A 股盘中拿到的就是实时盘前方向；
-    # ② 纳指综合现货（^IXIC）仅美股常规时段更新，白天显示最近收盘（作参考口径）。
+    # 2026-12-15 实测定版：本机直连 Yahoo 不稳定（拖垮 8s 总预算导致整排失败），
+    # 改为「国内可直连源优先」：新浪期货 hf_*（真实时、北京时间戳）→ 腾讯 → Yahoo 仅兜底。
+    # 北向资金/大盘方向参考：纳指期货 23h 是 A 股盘中最有用的盘前方向。
     {"key": "us_nq",   "group": "us", "label": "纳指期货(23h)", "weight": 0,
-     "sources": (("yahoo", "NQ=F"),), "em_fallback": "100.NDX"},
+     "sources": (("sina", "hf_NQ"), ("tencent", "hf_NQ"), ("yahoo", "NQ=F")),
+     "em_fallback": "100.NDX"},
     {"key": "us_ixic", "group": "us", "label": "纳指综合",       "weight": 1,
-     "sources": (("yahoo", "^IXIC"), ("tencent_us", "usIXIC")), "em_fallback": "100.NDX"},
-    # 日韩：Yahoo 主源（2026-12-04 实测可用），东财备源
+     "sources": (("sina_int", "int_nasdaq"), ("tencent_us", "usIXIC"), ("yahoo", "^IXIC")),
+     "em_fallback": None},
     {"key": "jp_n225",  "group": "asia", "label": "日经225", "weight": 0,
-     "sources": (("yahoo", "^N225"), ("em", "100.N225")), "em_fallback": None},
+     # 2026-12-15 实测：新浪 hf_NK（日经225指数期货，真实时+北京时间戳）最稳；
+     # 东财现货 100.N225 作备源；Yahoo 仅兜底。（东财现货偶发限流，故不放在第一顺位）
+     "sources": (("sina", "hf_NK"), ("em_ulist", "100.N225"), ("yahoo", "^N225")),
+     "em_fallback": None},
     {"key": "kr_kospi", "group": "asia", "label": "KOSPI",   "weight": 1,
-     "sources": (("yahoo", "^KS11"), ("em", "100.KS11")), "em_fallback": None},
+     # 2026-12-15 实测：新浪 b_KOSPI（真实时+北京时间戳）可稳定取到；
+     # 东财现货 100.KS11 作备源（偶发限流）；Yahoo 兜底。
+     "sources": (("sina_global", "b_KOSPI"), ("em_ulist", "100.KS11"), ("yahoo", "^KS11")),
+     "em_fallback": None},
     {"key": "gold_comex", "group": "gold", "label": "COMEX金", "weight": 0,
-     "sources": (("yahoo", "GC=F"), ("tencent", "hf_GC"), ("em", "101.GC00Y")),
+     "sources": (("sina", "hf_GC"), ("tencent", "hf_GC"), ("yahoo", "GC=F")),
+     "em_fallback": None},
+    {"key": "oil_wti", "group": "oil", "label": "WTI原油", "weight": 1,
+     "sources": (("sina", "hf_CL"), ("tencent", "hf_CL"), ("yahoo", "CL=F")),
      "em_fallback": None},
     # 沪金仅东财有（间歇 502；取不到就不显示该项）
     {"key": "gold_sge", "group": "gold", "label": "沪金9999", "weight": 1,
@@ -110,6 +120,7 @@ GROUPS: Dict[str, Dict[str, Any]] = {
     "us":   {"title": "纳指", "market": "fut_us"},
     "asia": {"title": "日韩", "market": "asia"},
     "gold": {"title": "黄金", "market": "fut_gold"},
+    "oil":  {"title": "原油", "market": "fut_us"},
 }
 
 
@@ -390,6 +401,128 @@ def _fetch_tencent_us(item: Dict[str, Any], code: str) -> Optional[Dict[str, Any
         return None
 
 
+def _fetch_sina_fut(item: Dict[str, Any], code: str) -> Optional[Dict[str, Any]]:
+    """新浪 hf_ 外盘期货（真实时，GBK，带北京时间戳）：
+    现价,,买价,卖价,最高,最低,时间,昨收,今开,...，日期,名称。"""
+    import re as _re
+    url = f"https://hq.sinajs.cn/list={code}"
+    try:
+        text = _http_get(url, {"User-Agent": "Mozilla/5.0",
+                               "Referer": "https://finance.sina.com.cn"}, encoding="gbk")
+        m = _re.search(r'="(.*?)"', text)
+        if not m:
+            return None
+        parts = m.group(1).split(",")
+        if len(parts) < 8:
+            return None
+        close = float(parts[0])
+        prev = float(parts[7]) if parts[7] else 0.0
+        if close <= 0:
+            return None
+        pct = round((close - prev) / prev * 100.0, 2) if prev > 0 else None
+        tm = parts[6][:5] if len(parts) > 6 else ""
+        d = parts[12] if len(parts) > 12 else ""
+        quote_ts = f"{d[5:]} {tm}" if d else tm
+        name = parts[13] if len(parts) > 13 else ""
+        return _quote_dict(item, name, close, prev if prev > 0 else None,
+                           pct, quote_ts, 2, "sina")
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[外盘行情] sina %s 失败: %s", code, e)
+        return None
+
+
+def _fetch_sina_int(item: Dict[str, Any], code: str) -> Optional[Dict[str, Any]]:
+    """新浪 int_ 国际指数：名称,点位,涨跌额,涨跌%（无独立时间戳，用取数时刻北京时间）。"""
+    import re as _re
+    url = f"https://hq.sinajs.cn/list={code}"
+    try:
+        text = _http_get(url, {"User-Agent": "Mozilla/5.0",
+                               "Referer": "https://finance.sina.com.cn"}, encoding="gbk")
+        m = _re.search(r'="(.*?)"', text)
+        if not m:
+            return None
+        parts = m.group(1).split(",")
+        if len(parts) < 3:
+            return None
+        close = float(parts[1])
+        pct = float(parts[3]) if len(parts) > 3 and parts[3] else None
+        if close <= 0:
+            return None
+        quote_ts = _now_bj().strftime("%m-%d %H:%M")
+        return _quote_dict(item, parts[0], close, None,
+                           round(pct, 2) if pct is not None else None,
+                           quote_ts, 2, "sina_int")
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[外盘行情] sina_int %s 失败: %s", code, e)
+        return None
+
+
+def _fetch_sina_global(item: Dict[str, Any], code: str) -> Optional[Dict[str, Any]]:
+    """新浪 b_ 全球指数（真实时，GBK，带北京时间戳）：
+    名称,点位,涨跌额,涨跌%,状态,市场时间,日期,北京时间,昨收?。
+    2026-12-15 实测 b_KOSPI 可用（韩国东财限流时的可靠替代）。"""
+    import re as _re
+    url = f"https://hq.sinajs.cn/list={code}"
+    try:
+        text = _http_get(url, {"User-Agent": "Mozilla/5.0",
+                               "Referer": "https://finance.sina.com.cn"}, encoding="gbk")
+        m = _re.search(r'="(.*?)"', text)
+        if not m:
+            return None
+        parts = m.group(1).split(",")
+        if len(parts) < 4:
+            return None
+        close = float(parts[1])
+        if close <= 0:
+            return None
+        change = float(parts[2]) if parts[2] else 0.0
+        pct = float(parts[3]) if parts[3] else None
+        prev = (close - change) if change else None
+        date = parts[6] if len(parts) > 6 else ""
+        bj = parts[7] if len(parts) > 7 else ""
+        quote_ts = f"{date[5:]} {bj[:5]}" if (date and bj) else (bj[:5] or "")
+        return _quote_dict(item, parts[0], close, prev if (prev and prev > 0) else None,
+                           round(pct, 2) if pct is not None else None,
+                           quote_ts, 2, "sina_global")
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[外盘行情] sina_global %s 失败: %s", code, e)
+        return None
+
+
+def _fetch_em_ulist(item: Dict[str, Any], secid: str) -> Optional[Dict[str, Any]]:
+    """东方财富 push2 ulist（境外指数专用：stock/get 对 100.N225/KS11 不可用，
+    ulist.np/get 实测可用）。fltt=2 时 f2=价, f3=涨跌%, f4=涨跌额, f14=名称。
+
+    2026-12-15 实测：同一轮并发两次请求时偶发快速失败（疑似限流/抖动），
+    故失败后间隔 0.35s 再走一遍主机轮换；快速失败时开销可忽略。
+    """
+    for attempt in range(2):
+        for host in _EM_HOSTS:
+            url = (f"https://{host}/api/qt/ulist.np/get?fltt=2&secids={secid}"
+                   "&fields=f2,f3,f4,f12,f13,f14")
+            try:
+                payload = json.loads(_http_get(url, {"User-Agent": "Mozilla/5.0"}))
+                data = (payload or {}).get("data") or {}
+                diff = data.get("diff") or []
+                if not diff:
+                    continue
+                row = diff[0]
+                close = row.get("f2")
+                pct = row.get("f3")
+                if close is None or float(close) <= 0:
+                    continue
+                return _quote_dict(item, str(row.get("f14") or item.get("label") or ""),
+                                   float(close), None,
+                                   round(float(pct), 2) if pct is not None else None,
+                                   _now_bj().strftime("%m-%d %H:%M"), 2, "eastmoney")
+            except Exception as e:  # noqa: BLE001 —— 换下一个 host
+                _log.debug("[外盘行情] em_ulist %s %s 失败: %s", secid, host, e)
+                continue
+        if attempt == 0:
+            time.sleep(0.35)
+    return None
+
+
 def _fetch_em(item: Dict[str, Any], secid: str) -> Optional[Dict[str, Any]]:
     """东方财富 push2（现货指数 / 沪金）；三主机轮换。"""
     for host in _EM_HOSTS:
@@ -444,6 +577,14 @@ def _fetch_one(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             q = _fetch_tencent_us(item, code)
         elif kind == "em":
             q = _fetch_em(item, code)
+        elif kind == "em_ulist":
+            q = _fetch_em_ulist(item, code)
+        elif kind == "sina":
+            q = _fetch_sina_fut(item, code)
+        elif kind == "sina_int":
+            q = _fetch_sina_int(item, code)
+        elif kind == "sina_global":
+            q = _fetch_sina_global(item, code)
         if q:
             return q
     fb = item.get("em_fallback")
@@ -494,6 +635,21 @@ def fetch_global_board(timeout_total: float = 8.0) -> Dict[str, Any]:
             k = str(it.get("key") or "")
             if k not in done and k not in failed:
                 failed.append(k)
+
+    # 单项失败兜底：用上一份快照的同类值补齐（保留各自原 quote_ts，页面靠时点自证新鲜度）。
+    # 目的：不留「卡忽然消失」的黑洞，把偶发取数失败降级成「某张卡时点偏旧」，且 failed 列表仍如实记录。
+    if failed:
+        snap = _load_snapshot()
+        if snap:
+            have = {q.get("key") for q in quotes}
+            for g in (snap.get("groups") or {}).values():
+                for it in (g.get("items") or []):
+                    k = str(it.get("key") or "")
+                    if k in failed and k not in have:
+                        prev = dict(it)
+                        prev["source"] = str(it.get("source") or "cache") + "_prev"
+                        quotes.append(prev)
+                        have.add(k)
 
     quotes.sort(key=lambda x: (str(x.get("group")), int(x.get("weight") or 0)))
     now = _now_bj()
