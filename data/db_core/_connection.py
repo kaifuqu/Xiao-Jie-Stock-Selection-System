@@ -298,6 +298,11 @@ def _duckdb_write_with_lock_retry(operation_label, write_fn, max_attempts=5):
                         )
                         continue
                 delay = 0.15 * (2 ** attempt) + random.uniform(0, 0.12)
+                try:
+                    from . import _write_metrics as _wm2
+                    _wm2.record_lock_retry()
+                except Exception:  # noqa: BLE001
+                    pass
                 logging.warning(
                     "【写库避让】%s 遇锁 (%s/%s)，等待 %.2fs 后重试: %s",
                     operation_label, attempt + 1, max_attempts, delay, e,
@@ -516,6 +521,11 @@ def get_write_conn():
     """read_only=False 的独占短连接 contextmanager。"""
     con = None
     try:
+        from . import _write_metrics as _wm
+    except Exception:  # noqa: BLE001
+        _wm = None
+    t0 = _wm.pf() if _wm else 0.0
+    try:
         _duckdb_sanitize_orphan_wal()
         try:
             con = _duckdb_connect_write()
@@ -524,6 +534,11 @@ def get_write_conn():
                 con = _duckdb_connect_write()
             else:
                 raise
+        if _wm:
+            try:
+                _wm.record_conn_open(_wm.ms_since(t0))
+            except Exception:  # noqa: BLE001
+                pass
         yield con
     finally:
         if con is not None:

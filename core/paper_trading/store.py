@@ -671,25 +671,52 @@ def write_transaction(fn):
     """装饰器：开写连接 + 建表 + 事务体。fn(con) 返回任意值。
 
     异常时 DuckDB 自动回滚该连接内未提交语句。
+    在唯一写入口埋点（排队时长 / 事务时长 / 慢写），用于 DB 健康监控；监控失败不影响业务。
     """
 
     def wrapper(*args, **kwargs):
         from data.db_core import get_write_conn  # 局部 import，避免循环依赖
+        try:
+            from data.db_core import _write_metrics as _wm
+        except Exception:  # noqa: BLE001
+            _wm = None
 
+        out = None
+        t0 = _wm.pf() if _wm else 0.0
+        if _wm:
+            _wm.note_lock_request()
         with _write_lock:
-            with get_write_conn() as con:
-                con.execute("BEGIN TRANSACTION")
+            if _wm:
                 try:
-                    ensure_tables(con, migrate=True)
-                    out = fn(con, *args, **kwargs)
-                    con.execute("COMMIT")
-                    return out
-                except Exception:
+                    _wm.record_lock_wait(_wm.ms_since(t0))
+                except Exception:  # noqa: BLE001
+                    pass
+            t_acq = _wm.pf() if _wm else 0.0
+            try:
+                with get_write_conn() as con:
+                    con.execute("BEGIN TRANSACTION")
                     try:
-                        con.execute("ROLLBACK")
+                        ensure_tables(con, migrate=True)
+                        out = fn(con, *args, **kwargs)
+                        con.execute("COMMIT")
+                    except Exception:
+                        try:
+                            con.execute("ROLLBACK")
+                        except Exception:  # noqa: BLE001
+                            pass
+                        raise
+            finally:
+                if _wm:
+                    try:
+                        _wm.record_tx(_wm.ms_since(t_acq), getattr(fn, "__name__", "tx"))
                     except Exception:  # noqa: BLE001
                         pass
-                    raise
+        if _wm:
+            try:
+                _wm.maybe_flush()
+            except Exception:  # noqa: BLE001
+                pass
+        return out
 
     wrapper.__name__ = getattr(fn, "__name__", "wrapper")
     wrapper.__doc__ = fn.__doc__
