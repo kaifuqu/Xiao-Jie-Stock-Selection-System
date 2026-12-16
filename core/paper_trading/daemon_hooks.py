@@ -82,16 +82,32 @@ def paper_on_signals_safe(pool_key: str, rows: Any) -> Optional[Dict[str, Any]]:
 
 
 def paper_settle_pending_safe() -> Optional[Dict[str, Any]]:
-    """09:26 无条件结算昨日 P5 待执行队列（与 P2 扫描是否出正式行无关）。"""
+    """09:26 无条件结算昨日 P5 待执行队列（与 P2 扫描是否出正式行无关）。
+
+    【2026-12 多模型面板接入】先消费「面板共识买入」交接队列（agent 写、daemon 读），
+    用实时价近似成交进模拟盘长期跟踪；再结算 P5 待执行队列。异常全部隔离。
+    """
     if not is_enabled():
         return None
+    panel_out: Optional[Dict[str, Any]] = None
+    try:
+        from core.paper_trading.panel_bridge import consume_panel_queue
+
+        panel_out = consume_panel_queue()
+        if panel_out:
+            _log.info("[模拟盘][面板共识] 交接消费: %s", panel_out.get("reason"))
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘][面板共识] 交接消费异常（已吞）: %s", e)
     try:
         from core.paper_trading.engine import settle_pending_signals
 
-        return settle_pending_signals()
+        out = settle_pending_signals()
+        if panel_out is not None and isinstance(out, dict):
+            out["panel_pending"] = panel_out
+        return out
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘][p5→次日] 结算挂钩异常（已吞）: %s", e)
-        return None
+        return panel_out
 
 
 def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:

@@ -2568,6 +2568,45 @@ def _job_daily_open_heartbeat_routine() -> None:
         logger.exception("早盘就绪报备线程派生失败: %s", e)
 
 
+def _load_panel_advisory_map_p5() -> Dict[str, str]:
+    """读取「多模型共识面板」当日结果缓存，返回 {6位代码: advisory 文案}。
+
+    【红线】daemon 主链路绝不 import core.agent；此处仅直接读 JSON 文件（纯数据），
+    且只用于推送正文的 advisory 段，绝不参与任何执行判定。任何异常返回 {}。
+    """
+    try:
+        import json as _json
+
+        today = _now_bj().strftime("%Y%m%d")
+        cand = [
+            os.path.join(_PROJECT_ROOT, "data", "runtime", "agent", "panel_results",
+                         f"panel_results_{today}.json"),
+            os.path.join(_PROJECT_ROOT, "data", "runtime", "agent", "panel_results_latest.json"),
+        ]
+        path = next((p for p in cand if os.path.exists(p)), "")
+        if not path:
+            return {}
+        with open(path, "r", encoding="utf-8") as f:
+            data = _json.load(f) or {}
+        results = data.get("results") or {}
+        out: Dict[str, str] = {}
+        for code, r in results.items():
+            if not isinstance(r, dict):
+                continue
+            code6 = str(code).split(".")[0][:6]
+            if r.get("decision") != "buy":
+                out[code6] = f"未达买入阈值（{r.get('approvals') or 0}/{r.get('min_buy_votes') or 0} 同意）"
+                continue
+            appr = r.get("approvals")
+            mv = r.get("min_buy_votes") or 0
+            pos = r.get("position_pct")
+            tail = f" 小仓位(约{pos}%)" if pos else ""
+            out[code6] = f"{appr}/{mv} 同意{tail}"
+        return out
+    except Exception:
+        return {}
+
+
 def _push_top_scores(
     pool_key: str,
     rows: List[Dict[str, Any]],
@@ -2586,6 +2625,12 @@ def _push_top_scores(
                 obs_rows = o
     if not rows and not obs_rows:
         return
+    panel_map: Dict[str, str] = {}
+    if str(pool_key or "").strip().lower() == "p5":
+        try:
+            panel_map = _load_panel_advisory_map_p5()
+        except Exception:
+            panel_map = {}
     try:
         from core.notification_gateway import get_wechat_gateway
 
@@ -2597,12 +2642,23 @@ def _push_top_scores(
             except (TypeError, ValueError):
                 return 0.0
 
+        def _with_panel(r: Dict[str, Any]) -> Dict[str, Any]:
+            if not panel_map or not isinstance(r, dict):
+                return r
+            code6 = str(r.get("代码", "") or "").split(".")[0][:6]
+            adv = panel_map.get(code6)
+            if not adv:
+                return r
+            r2 = dict(r)
+            r2["panel_advisory"] = adv
+            return r2
+
         for row in sorted(rows, key=_sc, reverse=True)[: max(1, top_n)]:
             if isinstance(row, dict):
-                gw.push_stock_if_allowed(pool_key, row)
+                gw.push_stock_if_allowed(pool_key, _with_panel(row))
         for row in sorted(obs_rows, key=_sc, reverse=True)[: max(1, top_n)]:
             if isinstance(row, dict):
-                gw.push_stock_if_allowed(pool_key, row, pool_key_for_dedup=f"{pool_key}_obs")
+                gw.push_stock_if_allowed(pool_key, _with_panel(row), pool_key_for_dedup=f"{pool_key}_obs")
     except Exception as e:
         logger.debug("企微推送失败(已吞): %s", e, exc_info=True)
 

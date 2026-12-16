@@ -2662,7 +2662,7 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
     c = cfg or load_config()
     pk = str(pool_key or "").strip().lower()
     try:
-        if pk not in ("p2", "p3", "p4", "p5"):
+        if pk not in ("p2", "p3", "p4", "p5", "panel"):
             return {"pool": pk, "bought": 0, "skipped": 0, "reason": "INVALID_POOL"}
         if not c.enabled or not allow_new:
             return {"pool": pk, "bought": 0, "skipped": 0, "reason": SKIP_DISABLED}

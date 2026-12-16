@@ -362,6 +362,13 @@ def format_wechat_markdown(pool_key: str, stock_dict: Dict[str, Any]) -> str:
             '> <font color="comment">温馨提示：炒股有风险，决策需谨慎；本消息仅作策略信号参考，不构成投资建议。</font>'
         )
 
+        panel_adv = stock_dict.get("panel_advisory") if isinstance(stock_dict, dict) else None
+        if panel_adv:
+            lines.append("")
+            lines.append(
+                f'> <font color="comment">多模型共识(advisory)：{_esc(str(panel_adv))} · 仅研究参考，非交易指令</font>'
+            )
+
         lines.append(_render_risk_card(stock_dict))
 
         body = "\n".join(lines)

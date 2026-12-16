@@ -1296,6 +1296,185 @@ for code in candidates:
 
 ---
 
+## 十四·补、Agent 研究层（2026-12 新增，ADR-20/21）
+
+### 14.补.1 它是什么、不是什么
+
+- **是**：确定性主干旁边的只读研究层——3 个 agent（A1 情报侦察 / A2 个股分析师 / A3 复盘师）压缩「研究→验证→判卷」的周期。
+- **不是**：下单层、仓位层、止损层；不是扫描链路的替代品；不是第二个账本。输出一律 advisory，不改 gate 数值。
+
+### 14.补.2 三条硬边界（违反即红牌）
+
+1. **永不写主库**：只读快照副本（`live_panel/cache/live.duckdb`，VSS 拷贝，与 daemon 无关）；自有账本写 `data/runtime/agent/`；
+2. **永不进入交易判定**：卡片措辞只允许"仅研究"档；推送/简报里的 advisory 段不得被任何执行逻辑读取；
+3. **单进程 + 一键关停**：`config.agent.enabled=false` 全量停；agent 代码不得被 daemon 主链路 import。
+
+### 14.补.3 目录与文件
+
+| 位置 | 职责 |
+| --- | --- |
+| `core/agent/gateway.py` | LLM 网关：OpenAI-compatible 多后端按角色路由；无配置/失败 → 模板模式，绝不抛出 |
+| `core/agent/analyst.py` | A2 审查卡：本地证据组装（技术位/信号/持仓/财报/同类交易类比/新闻）→ 判词（仅研究档） |
+| `core/agent/ledger.py` | 台账：`data/runtime/agent/agent_ledger.jsonl`，一卡一行（model/prompt_version/evidence_count） |
+| `tools/analyze_stock.py` | A2 CLI：`python tools/analyze_stock.py <代码> [--llm] [--json] [--db X]` |
+| `tools/replay_t4_baseline.py` | T4 基线判卷重放（预注册冻结 → 月度超额 → 判据） |
+| `data/runtime/agent/cards/<YYYYMMDD>/<code>.json` | 审查卡落盘 |
+| `data/runtime/agent/t4_prereg.json` | T4 预注册条款（跑数前冻结的时间戳证据） |
+
+### 14.补.4 模型配置（vibe / DeepSeek / 任意 OpenAI-compatible）
+
+两种方式，**都在不重启 daemon、不碰 config hash 的前提下生效**（网关每次调用时解析）：
+
+```yaml
+# config.yaml（可选；不改也可用环境变量）
+agent_llm:
+  review:    { base_url: "http://127.0.0.1:11434/v1", api_key: "local", model: "qwen2.5:14b" }   # A2 叙事
+  default:   { base_url: "https://api.deepseek.com", api_key: "sk-...", model: "deepseek-flash" }  # 兜底
+```
+
+```powershell
+# 或环境变量（优先级低于 config）
+$env:AGENT_LLM_BASE_URL = "http://127.0.0.1:11434/v1"
+$env:AGENT_LLM_MODEL    = "qwen2.5:14b"
+$env:AGENT_LLM_API_KEY  = "local"
+```
+
+无配置 = 模板模式（卡片照常产出，`narrative_source=template`）；调用失败 = 降级模板，记 WARNING，不阻塞。**模型换代 = 新 cohort**，台账里旧记录不做横向比较。
+
+### 14.补.5 日常使用
+
+```powershell
+# 第一张卡（只读，秒级）
+python tools\analyze_stock.py 600079
+
+# 带 LLM 叙事（无配置自动降级）
+python tools\analyze_stock.py 600079 --llm
+
+# T4 判卷重放（预注册先冻结，再跑月度超额）
+python tools\replay_t4_baseline.py
+```
+
+### 14.补.6 agent 层验收纪律（与 U 系列同源）
+
+- 每个 agent 上线前 shadow ≥20 个交易日；结论在样本 <100 时只写 provisional；
+- 台账缺 `model` / `prompt_version` / `evidence_count` 任一项 = 审计失败；
+- 引用无法解析到本地行/本地新闻库 = 该条结论无效（幻觉护栏）；
+- 周判卷材料（A3）只由人签字；agent 产出**永远不自动进入任何决策**。
+
+### 14.补.7 A1 新闻管道（`core/agent/news_scout.py`）
+
+```powershell
+python agent_worker.py --task news_poll      # 单轮抓取-去重-实体-分级-日历
+```
+
+- 数据落 `data/runtime/agent/news.duckdb`（与主库物理隔离）：`news_raw` / `news_links` / `news_events` / `ann_calendar`；
+- 去重是跨来源跨轮次的标题哈希唯一约束，稳态去重率应 ≈1.0；首次轮询去重率低是正常现象；
+- 实体对齐走双通道（6 位代码正则 + `dim_security` 名称 ≥3 字子串），链接都记录 method/confidence；
+- 影响分级是关键词规则（可审计），**未接 LLM 分级**（未来可用 `extract` 角色加 shadow 对比）；
+- 已知缺口（如实披露）：解禁/除权事件数据源缺失；候选票 5 日覆盖率需要多日轮询累积，不能用单日数据验收。
+
+### 14.补.8 调度器（`agent_worker.py`）
+
+| 时间 | 任务 | 说明 |
+| --- | --- | --- |
+| 08:30–15:30 每 30 分 + 19:00 | `news_poll` | A1 抓取轮询 |
+| 08:50 | `morning_brief` | 新闻简报 + P5 名单逐票审查卡（含面板结论） |
+| 08:55 | `self_think_morning` | 自思考晨会（regime + P5 候选 → 当日论点/计划） |
+| 08:58 | `self_think_decide` | 对 P5 候选跑自思考闭环 → 结构化决策台账 |
+| 20:12 | `self_think_panel` | 多模型共识面板（3 家表决，≥2 小仓位买入才模拟买入） |
+| 20:30 | `cards_p5` | P5 名单逐票出卡（回填面板 advisory） |
+| 21:05 | `self_think_nightly` | 结果回流(T+1/T+3/T+5) + 回填案例记忆 + 晚间复盘 |
+| 15:06 | `daily_review` | A3 日报 |
+| 周五 16:00 | `weekly_draft` | A3 周判卷材料草稿 |
+| 19:01 | `calendar_refresh` | 公告日历刷新 |
+
+- 幂等键在 `data/runtime/agent/worker_state.json`；`--once` 用于测试时强制全跑，`--task NAME` 单任务；
+- 常驻模式 20 秒一查；与 daemon 并行运行、互不干扰（不 import 任何 daemon 模块、不写主库）。
+- **自思考任务默认开关**：`self_think_morning/decide/nightly` 由 `SELF_THINK_USE_LLM` 控制是否启用 LLM 审议（默认模板，零计费）；`self_think_panel` 由 `MODEL_PANEL_ENABLED` 或 `config.yaml → model_panel.enabled` 控制（默认关闭，避免自动产生模型调用/计费），`start_agent_worker.bat` 已设为 `1`。
+
+### 14.补.11 多模型共识面板（`core/agent/model_panel.py`）
+
+**是什么**：对一只票，向 **3 家不同厂商的顶尖模型**（默认 `claude-opus-5-5-xhigh` / `gpt-6.2-sol` / `gemini-4-neon`，走本机 vibe 网关，强制流式 SSE）独立发起结构化裁决 `{"action":"buy|watch|avoid","position_pct":0-100,"confidence":0-100,"reason":"..."}`；**≥2 家判定「小仓位买入」（buy 且仓位≤`small_max`，默认 40%）** 才记为一次「模拟买入」。解析失败/超时/占位一律弃权（不参与买入票数）；给 buy 但没给仓位也不计入（保守）。
+
+**三段表决**：`panel_decision` 并行调用 3 模型 → `parse_verdict`（JSON 优先、中文关键词兜底）→ 票数统计（保守取同意者最小仓位）。
+
+**接入四处（全部 advisory，不改 gate/不改仓位/不改止损）**：
+1. **P5 推送**：daemon 的 `_push_top_scores("p5", …)` 只读当日面板结果缓存（`data/runtime/agent/panel_results_latest.json`，**不 import agent**），在正文追加 `多模型共识(advisory)：…` 行（`core/notification/format.py` 渲染 `panel_advisory` 字段）；面板独立摘要经 `push_system_alert_async` 推送一条 advisory（受通知总闸/企微总控/演练旁路三重约束）。
+2. **审查卡**：`cards_p5`/`morning_brief` 把当日 advisory 文案写入卡片 JSON 与简报（`panel_advisory` 字段）。
+3. **模拟买入接入模拟盘（长期跟踪）**：`simulate_panel_buy` 记纸面账本；`enqueue_paper_buy` 写「交接队列」`data/runtime/agent/panel_paper_queue.jsonl`（**agent 不写主库**）；daemon 在 09:26 结算挂钩 `paper_settle_pending_safe` 中经 `core/paper_trading/panel_bridge.py` 消费队列、用实时价近似成交、调用 `engine.on_signals("panel", rows)` 进 `paper_order/paper_position`，**复用现有出场阶梯与净值跟踪**（引擎池白名单新增 `panel`）。
+4. **命中率观察**：`evaluate_panel_paper`（T+1/T+3/T+5）+ `record_observation` 写 `data/runtime/agent/panel_observation.json`，给出 `observing / candidate_for_weight_up / below_threshold` 建议；**样本≥30 且 T+3 胜率≥55% 才建议人工复核后小幅提权，绝不自动改权重**。
+
+**开关与配置**（优先 `config.yaml → model_panel`，其次环境变量）：
+```yaml
+model_panel:
+  enabled: true            # 或环境变量 MODEL_PANEL_ENABLED=1
+  models: [claude-opus-5-5-xhigh, gpt-6.2-sol, gemini-4-neon]
+  min_buy_votes: 2
+  small_max: 40
+  max_candidates: 5
+  timeout_seconds: 90
+```
+环境变量：`MODEL_PANEL_ENABLED / MODEL_PANEL_MODELS / MODEL_PANEL_MIN_BUY / MODEL_PANEL_SMALL_MAX / MODEL_PANEL_TIMEOUT / MODEL_PANEL_MAX_CANDIDATES`。
+
+**手动运行**：
+```powershell
+python tools\model_panel_run.py --code 600801          # 单只
+python tools\model_panel_run.py --all-p5               # 今日 P5 名单
+python tools\model_panel_run.py --all-p5 --dry         # 不联网、确定性桩
+```
+
+**红线复核**：agent 层只写 `data/runtime/agent/`（结果缓存/纸面账本/交接队列），**不写主库**；主干只在 daemon 侧消费队列时经引擎写模拟盘（单写者铁律不破）；面板结论只进 advisory 段，**不参与任何执行判定**；LLM 不可用整面板判 `no_buy`（绝不盲目买入）。
+
+### 14.补.9 P5 治理：预算闸 + golden quiz
+
+- 预算：`AGENT_BUDGET_CALLS_PER_DAY`（默认 200）、`AGENT_BUDGET_TOKENS_PER_DAY`（默认 200 万）；超限拒答（对 agent fail-closed），用量写 `data/runtime/agent/gateway_usage.jsonl`；
+- 季度考卷：`python tools/agent_golden_quiz.py [--apply]`
+  - A2：100 笔已平仓交易的历史切片判词 → 命中率 ≥55% 且 n≥60 才 pass（不足只标 provisional）；
+  - A1：稳态去重率 ≥95% + 链接自洽 100%（人工抽检 20 条另导出，不计分）；
+  - A3：草稿 `self_check` 数字与库内重算 100% 一致；
+  - `--apply` 把结论写 `data/runtime/agent/agent_status.json`（active / provisional / downgraded）。
+
+### 14.补.10 接 vibe（本机 OpenAI-compatible 端点）
+
+```powershell
+# 方式一：环境变量（临时生效）
+$env:AGENT_LLM_BASE_URL = "http://127.0.0.1:9182/v1"
+$env:AGENT_LLM_MODEL    = "<你在 vibe 里选的模型 id>"
+$env:AGENT_LLM_API_KEY  = "local"
+
+# 方式二：config.yaml 的 agent_llm 段（长期生效，结构见 14.补.4）
+```
+
+联调注意（都踩过的坑）：
+- 网关载荷必须显式 `stream: false`——本机端点默认流式 SSE，不关会 JSON 解析失败静默降级；
+- 端点若返回占位内容（如只有 "hi"），说明选中的是默认/占位模型，换真实模型 id 即可；
+- 冷启动首次调用接近 5 秒超时线，偶发降级属正常，重跑即成。
+
+### 14.补.11 全能源看板（`live_panel/`，7 个板块）
+
+```powershell
+live_panel\start_panel.bat          # http://127.0.0.1:8787（VSS 快照，daemon 无感）
+```
+
+| 板块 | 数据源 | 诚实口径 |
+| --- | --- | --- |
+| 状态条（5 芯） | daemon 心跳 / H1 / 熔断 / 闸门 / 学费熔断 | 与主系统同源 JSON |
+| 指数条 | `index_daily`（上证/沪深300/深成/创业板） | 最新交易日收盘 + 当日涨跌 + 5 日涨幅 |
+| 外盘指数条 | `data/cache/global_board.json`（`data/global_market_quotes.fetch_global_board` 产出：纳指期货23h / 纳指综合 / 日经225 / KOSPI / COMEX金 / WTI原油） | 共 **10 项（4 国内 + 6 外盘），每行 5 个**；数据源定版——新浪期货 `hf_NQ/hf_GC/hf_CL/hf_NK`（纳指期货/黄金/原油/日经225，真实时+北京时间戳）＋ 新浪全球指数 `int_nasdaq`/`b_KOSPI`（纳指综合/KOSPI）＋ 东财 `ulist` 作备源 ＋ Yahoo 仅兜底。**2026-12-15 实测**：东财在密集请求下会触发限流（`RemoteDisconnected`），故降级为备源；单项取数失败用上一份快照兜底（保留各自 quote_ts，卡片不消失）。面板只读缓存不发网络；worker `global_quotes` 盘中每 **5 分钟**刷新（timeout 放宽 20s）。 |
+| 模拟仓（大数+曲线+持仓） | `paper_account` / `paper_equity_daily` / `paper_position` | 已实现日频口径，红涨绿跌 |
+| 市场热度 | `daily_data × dim_security` 当日现算 | 板块=行业市值加权涨幅；热股=成交额前 10；**资金流字段全空，页面如实披露"数据源缺失"，不编造** |
+| 新闻流 + 公告日历 | `news.duckdb`（A1 产物） | 规则分级（重大/一般/噪音）；覆盖率为候选口径、随轮询累积 |
+| 成交/被拦/隔夜名单 | `paper_order` / `signal_log` / P5 JSON | 原有板块不变 |
+| Agent 角落 | `agent_status.json` / `gateway_usage.jsonl` / cards / quiz | advisory only；样本 <100 只写 provisional |
+
+- 接口：`/api/status /api/overview /api/activity /api/market /api/heat /api/news /api/agent /api/judge`（全部只读、防御式降级）；
+- 陈旧数据不硬上：`sw_sector_daily` 只到 11-20、`hithink` 热股榜脏（snapshot_time/heat_score 全空）→ 两处均未采用，页脚有披露；
+- 排查：接口全 200 但页面空白 → 先开 F12 看 JS 错误，再跑 `python tools\analyze_stock.py <代码>` 确认快照库本身可读。
+
+> 章程与落地记录：白皮书 ADR-20 / ADR-22。
+
+---
+
 ## 十五、附录
 
 ### 附录 A · 常用命令速查
