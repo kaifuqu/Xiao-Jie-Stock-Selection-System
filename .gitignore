@@ -60,3 +60,5 @@ wangyexuangu/
 .rea/
 _snapshots/
 *.zip
+# [2026-12-16] live_panel 运行时缓存（VSS 快照库 / *.log / meta.json）不入库
+live_panel/cache/
