@@ -1392,7 +1392,7 @@ python agent_worker.py --task news_poll      # 单轮抓取-去重-实体-分级
 - 常驻模式 20 秒一查；与 daemon 并行运行、互不干扰（不 import 任何 daemon 模块、不写主库）。
 - **自思考任务默认开关**：`self_think_morning/decide/nightly` 由 `SELF_THINK_USE_LLM` 控制是否启用 LLM 审议（默认模板，零计费）；`self_think_panel` 由 `MODEL_PANEL_ENABLED` 或 `config.yaml → model_panel.enabled` 控制（默认关闭，避免自动产生模型调用/计费），`start_agent_worker.bat` 已设为 `1`。
 
-### 14.补.11 多模型共识面板（`core/agent/model_panel.py`）
+### 14.补.8a 多模型共识面板（`core/agent/model_panel.py`）
 
 **是什么**：对一只票，向 **3 家不同厂商的顶尖模型**（默认 `claude-opus-5-5-xhigh` / `gpt-6.2-sol` / `gemini-4-neon`，走本机 vibe 网关，强制流式 SSE）独立发起结构化裁决 `{"action":"buy|watch|avoid","position_pct":0-100,"confidence":0-100,"reason":"..."}`；**≥2 家判定「小仓位买入」（buy 且仓位≤`small_max`，默认 40%）** 才记为一次「模拟买入」。解析失败/超时/占位一律弃权（不参与买入票数）；给 buy 但没给仓位也不计入（保守）。
 
@@ -1424,6 +1424,52 @@ python tools\model_panel_run.py --all-p5 --dry         # 不联网、确定性�
 ```
 
 **红线复核**：agent 层只写 `data/runtime/agent/`（结果缓存/纸面账本/交接队列），**不写主库**；主干只在 daemon 侧消费队列时经引擎写模拟盘（单写者铁律不破）；面板结论只进 advisory 段，**不参与任何执行判定**；LLM 不可用整面板判 `no_buy`（绝不盲目买入）。
+
+### 14.补.8b 自我进化学习闭环（`core/agent/learning.py`）
+
+**一句话**：把"反思"接成**受控的进化闭环**——入库 → 回填结果 → 归因 → 受控提案 → 影子对比 → 漂移建议；**全程只出建议、绝不自动改生产配置**，改动必须人工复核 + 影子验证。
+
+**四块 + 编排**：
+| 模块 | 职责 |
+| --- | --- |
+| `core/agent/decision_log_db.py` | Agent 自有 DuckDB `data/runtime/agent/decisions.duckdb`（表 `fact_decision_log`，**不写主库、避开单写者**）。① 把 `decisions.jsonl` upsert 入库；② 从只读快照的 `signal_log` 派生"真实扫描"决策样本；③ 回填 T+1/T+3/T+5 + MAE 代理 + hit；④ 按 `strategy\|regime\|action` 归因 |
+| `core/agent/proposal.py` | 归因 → **受控变体提案**：胜率映射乘法系数（55%→1.00、70%→1.15、45%→0.90），再经 `guardrails.clamp_adjustment` 夹逼（默认 ±10%/次）；样本 < min_sample（默认 20）**不提案**；写 `proposals.json`（只建议） |
+| `core/agent/shadow_compare.py` | **冠军(中性) vs 挑战者(来自提案)** 反事实回放：同一批已评估样本，按两套口径决定"出手集 + 加权收益"，复用 `guardrails.should_promote` 判"是否够格晋级"（只给结论），写 `learning_state.json` |
+| `core/agent/learning.py` | 编排 `run_nightly`：串起上面四块 + 漂移检查（整体基线 vs 最近窗口，掉超过阈值给回滚建议）；事件写 `guardrails_events.jsonl` |
+
+**接入**：worker `self_think_nightly`（21:05）在结果回流后自动跑一次 `learning.run_nightly`；设 `SELF_THINK_LEARN_ENABLED=0` 可关闭。产物：`decisions.duckdb`、`proposals.json`、`learning_state.json`。
+
+**口径与诚实边界**：
+- 主指标用**扣费前的前瞻收益 + MAE 代理**（`min(t1,t3,t5)` 近似最大不利偏移）与对错；**净超额/基准需另配数据**，暂未接入，避免"看着对其实不赚钱"的错觉；
+- `shadow_compare` 是**记录级反事实回放**，不是真实撮合；晋级结论仍需真实影子盘验证；
+- **提案 ≠ 应用**：任何"提权/降权"都要人工签字 + 影子盘 ≥ 若干交易日无回归才落地；漂移触发的是"建议回滚/降级"，同样不自动执行。
+
+**手动跑一次**：
+```powershell
+python -c "from core.agent import learning; import json; print(json.dumps(learning.run_nightly(), ensure_ascii=False, indent=1, default=str))"
+```
+
+**与"评估做成真的"的关系**：这是"第 1、2 步"——先让决策有样本、结果可回填、归因可量化、提案受控、验证可回放。真正的"评估地基"(lookahead/survivorship/成本/多测)与"风控资金管理"仍是更大的杠杆，见白皮书 ADR-24 与第十三章诚实条款。
+
+### 14.补.8c 自我进化（净超额 / 影子门禁 / regime 联动 / 网页端）
+
+- **净超额（`decision_log_db.py`）**：`evaluate_outcomes` 除 T+1/3/5、MAE 代理、hit 外，还计 **成本**（`_est_cost_pct` = 佣金~0.03%×2 + 印花~0.10% + 滑点(读 `slippage_ledger` 的 `avg_slip_pct`)，封顶1%）与 **基准推进**（沪深300 `000300.SH` 前瞻收益，`_bench_from_con` 一次只读快照批量算），产出 `cost_pct / t3_net_ret / bench_t3_ret / excess_t3_ret`；`summary()`/`net_stats()` 给出扣费净均值与**净超额胜率**。
+- **影子门禁（`shadow_gate.py`）**：每晚把当日净超额记入 `shadow_gate_state.json`（按日期幂等）；**累计 ≥20 个交易日且近期净超额为正**才 `eligible`；`apply(patch, confirm=令牌)` 在门禁通过 + 令牌正确时，把"策略权重乘数"写 **`config_override.json`**（覆盖文件），**绝不改 config.yaml、不碰主库**。令牌由 `expected_token()` 生成（网页展示）。
+- **regime/仓位联动（`regime_link.py`）**：`policy_for_regime()`（仓位上限/是否可买/置信度门槛）× 提案权重乘数 × 影子门禁 → `regime_advisory.json`（advisory，需门禁+人工确认才可落 override）。
+- **接入**：`learning.run_nightly` 增加 ⑦记录影子日、⑧生成 regime advisory；产物 `shadow_gate_state.json` / `regime_advisory.json` / `config_override.json`。
+- **网页端（`live_panel`）**：`queries.evolve_view()` + `GET /api/evolve` 展示全貌（决策样本/净超额/影子门禁进度/提案/regime advisory）；`POST /api/evolve/apply` 是**唯一写接口**，严格受限——只写 agent 覆盖文件、需门禁 eligible + 人工令牌，**不写主库/不改 config.yaml/不进交易判定**；网页"自我进化"卡片含"人工确认并落 override"按钮（点按会要求输入令牌）。
+- **手动**：`python -c "from core.agent import learning; learning.run_nightly()"`；网页打开 `http://127.0.0.1:8787` 看"自我进化"卡片。
+
+### 14.补.8d 单写者工程化 + DB 健康监控（不换库，把单写者做扎实）
+
+**背景**：DuckDB 是"单写进程"（不是单线程）。本系统已用"单写者 + 快照读 + 交接队列"绕开约束；本节把这条**单写者模式**工程化并**可量化**，用来回答"写到底会不会拖慢盘中"，而不是凭感觉换库。
+
+- **唯一写入口**：所有写都收敛到 `store.write_transaction`（进程内 `_write_lock` + 写连接）与 `data/db_core.get_write_conn`（跨进程写连接 + 撞锁退避 `_duckdb_write_with_lock_retry`）。不要在任何别处新开写连接（否则触发 `another program is using the database` 双写）。
+- **写路径指标（`data/db_core/_write_metrics.py`）**：在唯一写路径埋点——**排队等待**（`lock_wait`: count/avg/max/pending）、**事务时长**（`tx`: count/avg/max/slow_count）、**连接打开时长**（`conn_open`，反映撞锁/占库）、**撞锁重试**（`lock_retry`）。线程安全、零重依赖、**永不抛异常**（内部全 try/except），可无脑插热路径。指标节流（默认 5s）落盘 `data/runtime/state/db_write_metrics.json`。
+- **慢写护栏**：事务时长 ≥ `DB_SLOW_TX_MS`（默认 3000ms）记为慢写并计入 `slow_count`（不改业务，只计数）。
+- **维护**：daemon 已有晚间 `CHECKPOINT+VACUUM`（`_evening_vacuum_pipeline`，停 daemon 做 EXPORT/IMPORT 强压缩）；写连接设 `wal_autocheckpoint='64 MB'`。本节另在网页展示主库/WAL/快照体积，便于及早发现膨胀。
+- **网页端（`live_panel`）**：`queries.db_health()` + `GET /api/db` 只读展示"写等待均值/峰值、排队中、事务均值/峰值、慢写次数、撞锁重试、主库/WAL/快照体积"；`index.html` 新增"DB 健康 · 单写者"卡片。**只观测，不写库**。
+- **判读**：写等待均值长期 ~0、无慢写/无撞锁 → 单写者绰绰有余；若 **写等待峰值/慢写频繁**出现 → 再考虑把"写"进一步收口（批量、短事务、把热小表拆到 SQLite WAL），而**不是一上来就换库**。
 
 ### 14.补.9 P5 治理：预算闸 + golden quiz
 

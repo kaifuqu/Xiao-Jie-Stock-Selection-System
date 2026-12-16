@@ -280,13 +280,26 @@ def task_self_think_decide() -> dict:
 
 
 def task_self_think_nightly() -> dict:
-    """夜间：结果回流(T+1/T+3/T+5) + 回填案例记忆 + 晚间复盘（advisory）。"""
+    """夜间：结果回流(T+1/T+3/T+5) + 回填案例记忆 + 晚间复盘 + 学习闭环（入库/回填/归因/提案/影子对比/漂移）。
+
+    学习闭环默认开启（只出建议、不改生产配置）；设 SELF_THINK_LEARN_ENABLED=0 可关闭。
+    """
     from core.agent import self_think
     res = self_think.nightly_cycle()
     refl = res.get("reflection") or {}
+    learn = {}
+    if str(os.environ.get("SELF_THINK_LEARN_ENABLED", "1")).strip().lower() not in ("0", "false", "off", "no"):
+        try:
+            from core.agent import learning
+            learn = learning.run_nightly()
+        except Exception as e:  # noqa: BLE001
+            learn = {"error": f"{type(e).__name__}: {e}"}
     return {"ok": True, "new_evaluated": refl.get("new_evaluated"),
             "memory_added": refl.get("memory_added"),
-            "report": refl.get("report_path")}
+            "report": refl.get("report_path"),
+            "learning": {"promote": (learn.get("steps") or {}).get("shadow_compare", {}).get("promote"),
+                         "n_proposals": (learn.get("steps") or {}).get("proposals", {}).get("n"),
+                         "table": learn.get("table")}}
 
 
 def _push_panel_digest_safe(d8: str = None) -> bool:

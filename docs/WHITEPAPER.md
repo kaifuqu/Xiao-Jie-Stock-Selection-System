@@ -1896,6 +1896,38 @@ xiaojie/
 
 **诚实边界**：面板是"降方差的研究投票"，**不保证盈利**；LLM 理由可能事后编造，故强制结构化字段并保守计票；仿真买入以实时价近似成交，非真实撮合；命中率需累积足量样本才可信。
 
+### ADR-24 · 自我进化学习闭环（2026-12-16 新增，P0）
+
+**动机**：把"会反省"接成"**受控的进化闭环**"。没有闭环，反思只是报表；有了闭环但无护栏，就会"自动过拟合近期噪声、越进化越亏"。所以先做"评估做成真的 + 受控回放验证"，不做自动改参。
+
+**闭环（全部 agent 侧、不写主库、不改生产配置）**：
+```
+① 入库  decisions.jsonl + 真实 signal_log → fact_decision_log（agent 自有 DuckDB）
+② 回填  T+1/T+3/T+5 + MAE代理(min(t1,t3,t5)) + hit（与 outcome 同口径）
+③ 归因  按 strategy|regime|action 汇总 n / 胜率 / 均值
+④ 提案  胜率→乘法系数(55%→1.00,70%→1.15,45%→0.90)，guardrails.clamp_adjustment 夹逼±10%/次，
+        样本<min_sample(默认20)不提案 → proposals.json（只建议）
+⑤ 影子  冠军(中性) vs 挑战者(提案) 反事实回放 + guardrails.should_promote → learning_state.json（只给结论）
+⑥ 漂移  整体基线 vs 最近窗口，掉超阈值→回滚/降级建议（guardrails.detect_drift），写事件审计
+```
+
+**模块**：`decision_log_db.py`（自有 DuckDB `data/runtime/agent/decisions.duckdb` / 表 `fact_decision_log`，避开主库单写者）｜`proposal.py`（受控提案）｜`shadow_compare.py`（记录级反事实回放）｜`learning.py`（编排 `run_nightly`）。接入 worker `self_think_nightly`（21:05），`SELF_THINK_LEARN_ENABLED=0` 可关。
+
+**纪律红线（为什么不能"全自动进化"）**：
+- **提案 ≠ 应用**：任何提权/降权都需人工签字 + 真实影子盘 ≥ 若干交易日无回归才落地；本版只产出"建议稿"。
+- **样本不足一律不动**：n < min_sample 不提案；挑战者样本 < MIN_CHALLENGER_SAMPLE 不晋级。
+- **幅度夹逼**：单次变体相对量 ≤ ±10%，防止一次大改带歪系统。
+- **可回滚**：漂移触发的是"建议回滚/降级"，事件全审计（`guardrails_events.jsonl`）。
+- **诚实边界**：影子对比是"记录级反事实回放"、非真实撮合；主指标暂为扣费前前瞻收益 + MAE 代理，**净超额/基准/成本/survivorship/多测纪律是更大的杠杆，尚未接入**（见第十三章）。"正确率单调上升"不可承诺——市场会变、边缘会衰减，目标是稳健、可回滚、不犯大错。
+
+**实现增补（2026-12-16，P0-1/2/3 + 网页端）**：
+- **净超额/基准/成本**：`evaluate_outcomes` 增加 `cost_pct`（佣金~0.03%×2 + 印花~0.10% + 滑点(读 `slippage_ledger.avg_slip_pct`)，封顶1%）、`t3_net_ret`、`bench_t3_ret`（沪深300 `000300.SH` 前瞻，只读快照批量）、`excess_t3_ret`；`summary()/net_stats()` 出**净超额胜率**。这是"评估做成真的"的关键一步（仍未含 survivorship/多测纪律，见第十三章）。
+- **影子门禁（`shadow_gate.py`）**：每晚记一个影子日（净超额/胜率/样本）；**累计 ≥20 个交易日且近期净超额为正**才 `eligible`；真正落地需 **人工令牌**，且只写 `config_override.json`（覆盖文件），**绝不改 config.yaml / 不碰主库**。
+- **regime/仓位联动（`regime_link.py`）**：`regime_policy × 提案权重 × 影子门禁 → regime_advisory.json`（advisory）。
+- **网页端可视化与人工确认（`live_panel`）**：`GET /api/evolve` 只读展示"决策样本/净超额/影子门禁进度/提案/regime advisory"；`POST /api/evolve/apply` 是唯一写接口，严格受限（门禁+令牌，只写覆盖文件）；"自我进化"卡片带"人工确认并落 override"按钮。**查看随时、确认手动、写入严格**。
+
+**工程化 · 单写者与 DB 健康（2026-12-16，不换库）**：DuckDB 是"单写进程"（非单线程）。系统维持"单写者 + 快照读 + 交接队列"，并在**唯一写入口**（`store.write_transaction` / `get_write_conn`）埋点量化：排队等待、事务时长、慢写次数、撞锁重试、连接打开时长（`data/db_core/_write_metrics.py` → `data/runtime/state/db_write_metrics.json`），网页 `GET /api/db` 只读展示，附主库/WAL/快照体积。判据：写等待/慢写长期近 0 即单写者绰绰有余；仅当出现持续慢写/写等待峰值，才考虑把写进一步收口（批量、短事务、热小表迁 SQLite WAL），**而非先换库**。
+
 ## 十三、已知限制与诚实条款
 
 **这一节的主旨：告诉你不该指望它什么。**
