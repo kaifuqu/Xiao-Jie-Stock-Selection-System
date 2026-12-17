@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · Xiao-Jie Stock Selection System
 
-> **版本：V33.0** ｜ Python 3.11（项目内置 `_pyenv/venv`）｜ 运行平台：Windows 10/11 ｜ 存储：DuckDB 单文件
+> **版本：V33.0**（`APP_VERSION` 实值仍为 V32.0，发布时一次性 bump）｜ **2026-12-17 界面与可用性增量**：Streamlit 深色主题 / 首屏秒开 / daemon 运行时只读快照 / 企微长文分片 / 票源口径对齐（详见 [白皮书 ADR-27](docs/WHITEPAPER.md) 与 [开发指南 §14.补二](docs/DEVELOPER_GUIDE.md)）｜ Python 3.11（项目内置 `_pyenv/venv`）｜ 运行平台：Windows 10/11 ｜ 存储：DuckDB 单文件
 
 一套面向 A 股的个人量化选股系统：**盘前竞价 → 盘中扫描 → 盘尾/盘后复盘**的全天候流水线，配合企微推送、模拟盘实验与 24x7 守护进程。全系统围绕一个 DuckDB 单文件库运转，代码与运行状态分离，运行时产物不入版本库。
 
@@ -26,6 +26,9 @@
 - **健康门禁体系**：启动前 **16 项 P0 体检**（`verify_system.py`）、运行中巡检（`tools/system_health.py`）、停机窗口全量体检（`full_health_check.bat`）、每日 DB 体检落盘、外置心跳看门狗
 - **实验与判卷体系**：`shadow → 差集对比 → enforce` 五步法；**放行门禁**（样本/独立日/悲观期望/CI/集中度/红牌六条）、**止损跳空归因**（U9）、**分数三把尺子**（U1）、**止血阀**（U8）、**停机条件写死**（学费回撤 12% / 反证判卷日 2027-01-25）
 - **可回滚治理**：`rule_version` 版本戳（归因不跨版本合并）+ config hash 快照与一行回滚（`tools/config_snapshot.py`）
+- **界面与可用性（2026-12-17 增量）**：Streamlit 深色玻璃主题（`ui/theme.py`：Hero / KPI / 骨架屏 / 胶囊，全站统一深色，`st.dataframe` 随之变深）；首屏骨架屏先出框架、`init_or_ensure_tables()` 首屏后懒执行、只读连接「跨进程占库冷却」、P1 补水可用性闸——首屏从数十秒降到几秒
+- **运行时只读快照（2026-12-17 增量）**：daemon 独占主库时，UI 自动只读回退到 `live_panel/cache/live.duckdb`（VSS 卷影快照，与 8787 同源、每 60s 刷新），可在 daemon 运行时看盘（最多约 60s 旧）；页面顶部明示数据来源与年龄
+- **推送与票源口径（2026-12-17 增量）**：企微 markdown 按 **UTF-8 字节**截断（修复 40058 `content exceed max length`）+ 长报告分片发送（不丢内容）；`__paper_ok__` 改为 `save_signal_log` 落库成功后才打标，**模拟盘买入的票一定能回查 signal_log**（票源统一=同一集合）；P4「建议最低分」展示=真实交易门槛
 
 ## 架构要点
 
@@ -39,14 +42,14 @@
       │  daemon.py（24x7）│                  │  ui/app.py      │
       │  调度+扫描+推送    │                  │  盯盘大屏/复盘    │
       └────────┬────────┘                  └─────────────────┘
-               │                            ※ UI 与 daemon 互斥，不可同时运行
+               │                            ※ UI 与 daemon 写入互斥；daemon 运行时 UI 可经快照库只读看盘
         ┌──────┴──────┐
         │ data/ 数据层 │ Tushare 主通道 + HiThink 特色 + 实时行情
         └─────────────┘
 ```
 
 - **单写者原则**：DuckDB 全机只允许一个写入进程。UI 与 daemon 由 `core/process_orchestrator.py` 的 sentinel 锁互斥，`start_server.bat` 探测到 daemon 在跑会拒绝启动（反之亦然）
-- **读写分离**：daemon 运行时独占库文件，其它进程的只读连接会被快速回退（不是重试阻塞），体检类脚本在 daemon 运行时的读库项会降级为 WARN——这是设计内行为
+- **读写分离**：daemon 运行时独占库文件，其它进程的只读连接会被快速回退（不是重试阻塞），体检类脚本在 daemon 运行时的读库项会降级为 WARN——这是设计内行为；**2026-12-17 起，UI 进程在主库被 daemon 独占时会自动只读回退到 `live_panel/cache/live.duckdb`（VSS 卷影快照，与 8787 看板同源、每 60s 刷新），因此可在 daemon 运行时看盘（最多约 60s 旧）；`XJ_READ_SNAPSHOT_FALLBACK=0` 可关闭该回退**
 - **网络容错**：内置网络体检（代理探测 + 直连可达性），代理失联时业务自动走直连兜底；断网告警走本地账本落盘，不静默
 
 ## 目录结构
@@ -111,7 +114,9 @@ REM 策略实验室（独立进程）
 streamlit run run_lab.py
 ```
 
-> UI 与 daemon 不能同时运行（DuckDB 单写者）。切换时：Ctrl+C 停当前进程 → 启动另一进程。
+> UI 与 daemon 的**写入**不能同时运行（DuckDB 单写者）。切换写场景时：Ctrl+C 停当前进程 → 启动另一进程。
+
+> **2026-12-17 增量 · daemon 运行时也能看盘（只读）**：daemon 独占主库时，Streamlit UI 会自动只读回退到 `live_panel/cache/live.duckdb`（VSS 卷影快照，与 8787 看板同源、每 60s 刷新），最多约 60s 旧；扫描 / 启动洗盘等**写操作仍需先停 daemon**。相关开关：`XJ_READ_SNAPSHOT_FALLBACK`（默认 1，设 0 关闭回退）、`XJ_SNAPSHOT_MAX_AGE_SEC`（默认 600，超龄判陈旧）、`XJ_READ_LOCK_COOLDOWN_SEC`（默认 3，跨进程占库只读冷却）。
 
 ### 4. 验证
 
@@ -150,6 +155,7 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 | 内容 | 位置 |
 | --- | --- |
 | 主数据库 | `data/quant_data.duckdb`（+ `.wal`，运行时自动 checkpoint） |
+| 只读快照库 | `live_panel/cache/live.duckdb`（VSS 卷影快照，与 8787 看板同源、每 60s 刷新；daemon 运行时供 UI 只读看盘，最多约 60s 旧） |
 | 守护日志 | `data/runtime/sniper.log` |
 | 流水线状态 | `data/runtime/state/sniper_pipeline_state.json`（同步/P1/P5 成功日期等） |
 | 体检报告 | `data/runtime/verify_reports/` |
@@ -202,12 +208,16 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 - **UI 打不开 / 提示互斥？** 检查 daemon 是否在跑（`data/runtime/state/` 下的锁文件与 sentinel）；按需停其一。
 - **代理报错但业务正常？** 网络体检显示 `direct_only` 属预期：代理失联时直连兜底仍可用，去修代理即可。
 - **推送没收到？** 先查 `data/runtime/sniper.log` 的推送段，再查 `data/push_history.json` 是否被防刷去重命中。
+- **企微报 errcode=40058（markdown.content exceed max length 4096）？** 2026-12-17 已修：markdown 正文改为按 **UTF-8 字节**截断（不是按字符，中文≈3 字节/字），长报告（如战法归因）自动 `split_markdown_utf8()` 分片发送；发送层也做了字节兜底，任何调用方超长都不会再触发 40058。
+- **daemon 在跑时 UI 能看数据吗？** 2026-12-17 起可以：主库被 daemon 独占时，UI 只读自动回退到 `live_panel/cache/live.duckdb`（VSS 快照，每 60s 刷新，最多约 60s 旧，页面顶部有来源提示）；扫描 / 启动洗盘等**写操作仍需先停 daemon**。
+- **模拟盘「票源统一」全拦？** 表示该池候选未达真实交易门槛（`min_pass + 尾盘阶段增量`）或不在当日 P1 域——不是写入时序问题。2026-12-17 起拦截日志会写「非官方=A 域外=B」区分原因，且 P4「建议最低分」展示已对齐真实交易门槛，`__paper_ok__` 也改为 `save_signal_log` 落库成功后才打标。
 
 ## 当前状态（诚实披露，2026-12-01）
 
 | 项 | 值 |
 | --- | --- |
 | 版本 | V33.0（`exit_mode: atr` 出场阶梯 v3 已上线，`rule_version: v2026-12-01A`） |
+| 界面与可用性 | 2026-12-17 增量：Streamlit 深色主题 / 首屏提速 / daemon 运行时只读快照回退 / 企微长文分片 / 票源口径对齐（未影响评分与买卖规则） |
 | 原子战法 | 69 条（P2 4 / P3 15 / P4 17 / P5 33） |
 | 数据库 | 244.5 MiB |
 | 实盘放行 | **未放行**（悲观期望 −2.82%/笔、PF 0.18、独立信号日 22 < 30） |
@@ -219,4 +229,4 @@ full_health_check.bat            REM 停机窗口全量体检（daemon 必须先
 
 ---
 
-*对应版本 V33.0 ｜ 基线提交 `0b46f2d`（Cohort C 切换，2026-12-01）｜ 不构成投资建议*
+*对应版本 V33.0 ｜ 基线提交 `0b46f2d`（Cohort C 切换，2026-12-01）｜ 文档同步：2026-12-17 界面与可用性增量（ADR-27 / 开发指南 §14.补二）｜ 不构成投资建议*
