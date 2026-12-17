@@ -412,9 +412,11 @@ let judgeLoaded = false;
 let lastRefresh = 0;
 
 async function api(path){
-  const r = await fetch(path, {cache:"no-store"});
-  if(!r.ok) throw new Error(path + " " + r.status);
-  return r.json();
+  try{
+    const r = await fetch(path, {cache:"no-store"});
+    if(!r.ok) return null;          // 单个接口 404/5xx 不再抛错，返回 null（该区块留空，不拖垮整页）
+    return await r.json();
+  }catch(e){ return null; }         // 网络异常同样降级为 null
 }
 
 /* ---------- P0 ---------- */

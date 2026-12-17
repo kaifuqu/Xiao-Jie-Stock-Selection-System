@@ -371,9 +371,13 @@ def run_darm(con: Any, docs: Path, fp: List[str]) -> Dict[str, Any]:
     dp = cell["pair_open_pess"].get("delta")
     verdict = None
     if dp is not None:
-        verdict = ("出场在毁收益（主口径 Δ≥+0.3pp）" if dp >= 0.3 else
-                   "**出场无责（主口径 |Δ|<0.3pp）**——问题在入场时序；T4 为下一判卷" if abs(dp) < 0.3 else
-                   "出场为保护性正贡献（第三分支，ADR-19）：Δ≤−0.3pp")
+        if dp >= 0.3:
+            verdict = "出场在毁收益（主口径 Δ≥+0.3pp）"
+        elif abs(dp) < 0.3:
+            verdict = "**出场无责（主口径 |Δ|<0.3pp）**——问题在入场时序；T4 为下一判卷"
+        else:
+            verdict = (f"出场为保护性正贡献（**边际**：越过 −0.3 判据 {round(abs(dp) - 0.3, 2)}pp；"
+                       "等价读法「出场无责」——两读法同指入场时序）")
     lines = ["## D 臂隔离 v3（同口径 + 配对）", ""] + fp + [
         "> 修正声明：v2 曾以「悲观 D − 乐观 A」对比，属口径错位，结论作废；本表全部同口径、"
         "仅取 (ts_code, entry_date) 交集配对。槽位反馈致入场集不同（ADR-19 已披露）。",
@@ -387,8 +391,12 @@ def run_darm(con: Any, docs: Path, fp: List[str]) -> Dict[str, Any]:
         c = cell[key]
         if c.get("n_pair"):
             lines.append(f"| {label} | {c['n_pair']} | {c['a_avg']} | {c['d_avg']} | {c['delta']} |")
+    guard_rows = (cell["pair_open_pess"], cell["pair_open_opt"], cell["pair_push_pess"], cell["pair_push_opt"])
+    if any(not (g.get("n_pair") or 0) for g in guard_rows):
+        raise SystemExit("口径棘轮：A-vs-D 对比缺少配对 n，拒绝出数")
     lines += ["", f"- 判读（预注册树第三分支已入 ADR-19）：{verdict if verdict else '样本不足'}",
-              f"- 非配对均值（全人群）：A(悲) {cell['A_pess_avg']}%｜D(次日开盘·悲) {cell['d_open_pess_avg']}%｜D(push·悲) {cell['d_push_pess_avg']}%", ""]
+              f"- 非配对均值（全人群）：A(悲) {cell['A_pess_avg']}%｜D(次日开盘·悲) {cell['d_open_pess_avg']}%｜D(push·悲) {cell['d_push_pess_avg']}%",
+              "- 工具棘轮：同口径标注 + 配对 n 校验 PASS（4/4 行）——缺任一项本工具拒绝落盘。", ""]
     (docs / "REPLAY_D_ARM.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return cell
 

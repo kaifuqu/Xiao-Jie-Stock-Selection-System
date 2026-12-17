@@ -411,11 +411,202 @@ def render_fee_section(snap: Dict[str, Any]) -> None:
     )
 
 
-def render_paper_trading_panel() -> None:
-    """面板入口：账户总览 + 持仓 + 平仓 + 排行榜 + 净值 + 费用。全程异常隔离。"""
-    try:
-        import time as _t
+def render_today_buys(snap: Dict[str, Any]) -> None:
+    """🅱️ 买了什么：今日买入明细（只读 today.buys_today）。"""
+    today = snap.get("today") or {}
+    rows: List[Dict[str, Any]] = today.get("buys_today") or []
+    st.markdown("#### 🟢 今日买入")
+    if not rows:
+        st.caption("今日无买入成交（可能无信号、被闸门拦截、或信号价不满足成交约束）。")
+        return
+    df = pd.DataFrame(
+        [
+            {
+                "时间": str(r.get("order_ts") or "")[-8:],
+                "代码": r["code"],
+                "名称": r["name"],
+                "来源池": _pool_cn(r.get("pool")),
+                "战法": r.get("strategy_names") or "—",
+                "成交价": round(float(r["exec_price"]), 2),
+                "股数": int(r["shares"]),
+                "成交额": round(float(r["gross_amount"]), 2),
+            }
+            for r in rows
+        ]
+    )
+    st.dataframe(df, hide_index=True, width="stretch", alt="今日买入明细")
 
+
+def render_today_sells(snap: Dict[str, Any]) -> None:
+    """🅲 错了没：今日卖出/平仓明细（只读 today.sells_today）。"""
+    today = snap.get("today") or {}
+    rows: List[Dict[str, Any]] = today.get("sells_today") or []
+    st.markdown("#### 🔴 今日卖出（按腿流水）")
+    if not rows:
+        st.caption("今日无卖出成交。")
+        return
+    df = pd.DataFrame(
+        [
+            {
+                "时间": str(r.get("order_ts") or "")[-8:],
+                "代码": r["code"],
+                "名称": r["name"],
+                "来源池": _pool_cn(r.get("pool")),
+                "战法": r.get("strategy_names") or "—",
+                "卖出价": round(float(r["exec_price"]), 2),
+                "股数": int(r["shares"]),
+                "净盈亏": round(float(r["pnl"]), 2),
+                "净收益率%": round(float(r["pnl_pct"]) * 100.0, 2),
+                "持有天数": int(r["holding_days"]),
+                "出场原因": _EXIT_CN.get(str(r["exit_reason"]), str(r["exit_reason"] or "—")),
+            }
+            for r in rows
+        ]
+    )
+    st.dataframe(
+        df,
+        hide_index=True,
+        width="stretch",
+        alt="今日卖出明细",
+        column_config={
+            "卖出价": st.column_config.NumberColumn("卖出价", format="%.2f"),
+            "净盈亏": st.column_config.NumberColumn("净盈亏", format="%+.2f"),
+            "净收益率%": st.column_config.NumberColumn("净收益率", format="%+.2f%%"),
+        },
+    )
+
+
+def render_today_decision(snap: Dict[str, Any]) -> None:
+    """🅰️ 今日该不该买（第一屏）：闸门状态 + 今日信号/订单/拦截原因 + 待执行队列。
+
+    全部来自 snapshot.today（reporting._build_today 只读汇总）。缺字段一律按空/未知展示，
+    绝不因为某张状态文件缺失把页面打红。
+    """
+    today = snap.get("today") or {}
+    gates = today.get("gates") or {}
+    st.markdown(f"#### 🅰️ 今日该不该买 · {today.get('date') or '—'}")
+
+    # ---- 一句话结论（保守口径：任何硬闸门触发都提示别开新仓）----
+    notes: List[str] = []
+    gl = gates.get("go_live") or {}
+    ps = gates.get("project_stop") or {}
+    ss = gates.get("strategy_stop") or {}
+    h1 = gates.get("h1_sentiment") or {}
+    br = gates.get("intraday_breaker") or {}
+    mc = gates.get("master_control") or {}
+
+    if gl.get("allowed"):
+        notes.append("✅ 实盘门禁已放行（仍仅模拟盘，不接券商）")
+    else:
+        notes.append("🔒 实盘门禁未放行：只跑模拟盘（go_live_gate allowed=false）")
+    if ps.get("tuition_triggered"):
+        notes.append(f"⛔ 学费上限已触发（回撤 {_f(ps.get('current_mdd_pct'), 2, '%')} ≥ {_f(ps.get('tuition_mdd_pct'), 1, '%')}）：项目应归档")
+    if ss.get("active"):
+        notes.append(f"⛔ 止血阀已触发（{ss.get('reason') or '—'}）：暂停新开仓")
+    try:
+        score = float(h1.get("score")) if h1.get("score") is not None else None
+    except (TypeError, ValueError):
+        score = None
+    if score is not None:
+        if score <= 35:
+            notes.append(f"⛔ 情绪冰点（H1 score={score:g} ≤35）：全池禁新开仓")
+        elif score <= 45:
+            notes.append(f"⚠️ 情绪偏冷（H1 score={score:g} ≤45）：仅 P5 禁入队")
+        else:
+            notes.append(f"🟢 情绪温度 {score:g}（{h1.get('state') or '—'}）")
+    if br.get("full_exit_done"):
+        notes.append("⛔ 盘中熔断已全清单（full_exit_done=true）")
+    elif br.get("pending_next_day"):
+        notes.append("⚠️ 盘中熔断待次日处理（pending_next_day=true）")
+    if mc.get("maintenance_mode"):
+        notes.append("🛠 维护模式开启中：后台暂停写库/扫描")
+    if mc.get("auto_cruise") is False:
+        notes.append("⏸ 全自动巡航总闸已关闭")
+
+    verdict_color = "#b91c1c" if any(n.startswith("⛔") for n in notes) else ("#b45309" if any(n.startswith("⚠️") for n in notes) else "#15803d")
+    st.markdown(
+        f'<div style="background:{verdict_color};color:#fff;border-radius:8px;padding:10px 14px;font-size:.95em;">'
+        + " ｜ ".join(notes[:6]) + "</div>",
+        unsafe_allow_html=True,
+    )
+
+    # ---- 闸门小卡片 ----
+    gcols = st.columns(4)
+    gcols[0].markdown(
+        _card_html(
+            "实盘门禁", "放行" if gl.get("allowed") else "未放行",
+            "#15803d" if gl.get("allowed") else "#475569",
+            f"n={gl.get('n_trades')} 悲观期望 {_f(gl.get('avg_pnl_pct'), 2, '%')} · PF {gl.get('pf')}",
+        ),
+        unsafe_allow_html=True,
+    )
+    gcols[1].markdown(
+        _card_html(
+            "学费回撤", _f(ps.get("current_mdd_pct"), 2, "%"), "#475569",
+            f"上限 {_f(ps.get('tuition_mdd_pct'), 1, '%')} · 判卷日 {ps.get('reversal_review_date') or '—'}",
+        ),
+        unsafe_allow_html=True,
+    )
+    gcols[2].markdown(
+        _card_html(
+            "止血阀", "触发" if ss.get("active") else "未触发",
+            "#b91c1c" if ss.get("active") else "#15803d",
+            f"60窗均值 {ss.get('window60_mean_pct')}% · PF {ss.get('window60_pf')}",
+        ),
+        unsafe_allow_html=True,
+    )
+    gcols[3].markdown(
+        _card_html(
+            "盘中熔断", "已全清" if br.get("full_exit_done") else "未触发",
+            "#b91c1c" if br.get("full_exit_done") else "#475569",
+            f"当日 {_f(br.get('day_pct'), 2, '%')}",
+        ),
+        unsafe_allow_html=True,
+    )
+
+    # ---- 今日信号 / 订单 / 待执行 ----
+    sig = today.get("signals_today") or {}
+    by_pool = sig.get("by_pool") or {}
+    ordt = today.get("orders_today") or {}
+    pending = today.get("pending") or {}
+    c = st.columns(4)
+    pool_txt = " · ".join(f"{k}:{v}" for k, v in sorted(by_pool.items())) or "—"
+    c[0].markdown(_card_html("今日信号", str(sig.get("total", 0)), "#334155", pool_txt), unsafe_allow_html=True)
+    c[1].markdown(
+        _card_html("今日成交", f"买 {ordt.get('BUY', 0)} / 卖 {ordt.get('SELL', 0)}", "#334155",
+                   f"跳过 {ordt.get('SKIP', 0)}"),
+        unsafe_allow_html=True,
+    )
+    c[2].markdown(
+        _card_html("P5 待执行队列", f"待处理 {pending.get('PENDING', 0)}", "#334155",
+                   f"已执行 {pending.get('EXECUTED', 0)} · 丢弃 {pending.get('DROPPED', 0)} · 过期 {pending.get('EXPIRED', 0)}"),
+        unsafe_allow_html=True,
+    )
+    c[3].markdown(
+        _card_html("模拟盘开关", "开" if snap.get("enabled") else "关",
+                   "#15803d" if snap.get("enabled") else "#b45309",
+                   f"全自动巡航 {'开' if mc.get('auto_cruise') else '关'} · 推送 {'开' if mc.get('wechat_push') else '关'}"),
+        unsafe_allow_html=True,
+    )
+
+    # ---- 今日被拦下来的原因（SKIP）----
+    skips = today.get("skip_reasons") or []
+    st.markdown("##### 🚧 今日被拦原因（SKIP 流水）")
+    if not skips:
+        st.caption("今日没有被 SKIP 的买入尝试（或尚无 SKIP 记录）。")
+    else:
+        import pandas as pd
+        st.dataframe(
+            pd.DataFrame([{"原因": s["reason"], "次数": s["count"]} for s in skips]),
+            hide_index=True,
+            width="stretch",
+            alt="今日被拦截的买入尝试按原因分组统计",
+        )
+
+
+def render_paper_trading_panel() -> None:
+    """面板入口：三屏（今日该不该买 / 买了什么 / 错了没），全程异常隔离。"""
+    try:
         # 强制刷新开关放最前面：本次 rerun 就能拉实时报价，不再等到下一次交互
         force = st.button("♻️ 刷新实时报价", width="content")
         if force:
@@ -434,17 +625,29 @@ def render_paper_trading_panel() -> None:
             return
         render_status_banner(snap)
         st.divider()
-        render_account_cards(snap)
-        st.divider()
-        render_positions_table(snap)
-        st.divider()
-        render_trades_table(snap)
-        st.divider()
-        render_leaderboard(snap)
-        st.divider()
-        render_equity_section(snap)
-        st.divider()
-        render_fee_section(snap)
+        tab_today, tab_bought, tab_result = st.tabs(
+            ["🅰️ 今日该不该买", "🅱️ 买了什么", "🅲 错了没"]
+        )
+        with tab_today:
+            render_today_decision(snap)
+        with tab_bought:
+            render_account_cards(snap)
+            st.divider()
+            render_today_buys(snap)
+            st.divider()
+            render_positions_table(snap)
+        with tab_result:
+            render_account_cards(snap)
+            st.divider()
+            render_today_sells(snap)
+            st.divider()
+            render_trades_table(snap)
+            st.divider()
+            render_leaderboard(snap)
+            st.divider()
+            render_equity_section(snap)
+            st.divider()
+            render_fee_section(snap)
     except Exception as e:
         logger.exception("[paper-panel] 模拟盘面板异常（已吞掉，不影响五池扫描）: %s", e)
         st.warning("⚠️ 模拟盘面板渲染异常，已自动降级（不影响五池扫描）。详情见日志。")

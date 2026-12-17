@@ -20,7 +20,9 @@ core/paper_trading/reporting.py — 模拟盘只读汇总与战法排行榜
 """
 from __future__ import annotations
 
+import json
 import logging
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from core.paper_trading import store
@@ -100,6 +102,8 @@ def _empty_snapshot(cfg: PaperTradingConfig) -> Dict[str, Any]:
         "leaderboard": [],
         "fee_summary": {"commission": 0.0, "stamp_tax": 0.0, "transfer_fee": 0.0, "total": 0.0},
         "progress": {"day_index": 0, "cohort_days": int(cfg.cohort_days), "closed": False},
+        "today": {"date": store.today_yyyymmdd(), "gates": {}, "signals_today": {"total": 0, "by_pool": {}},
+                  "orders_today": {"BUY": 0, "SELL": 0, "SKIP": 0}, "skip_reasons": [], "pending": {}},
     }
 
 
@@ -131,6 +135,163 @@ def _read(fn):
         return None
 
 
+def _state_json(name: str) -> Dict[str, Any]:
+    """读 data/runtime/state/<name> 只读状态文件（缺文件/坏 JSON 一律空字典，绝不抛）。"""
+    try:
+        p = Path(__file__).resolve().parents[2] / "data" / "runtime" / "state" / name
+        if not p.exists():
+            return {}
+        obj = json.loads(p.read_text(encoding="utf-8"))
+        return obj if isinstance(obj, dict) else {}
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _build_today(con: Any, cfg: PaperTradingConfig) -> Dict[str, Any]:
+    """今日决策快照（B 屏「今日该不该买」数据底座）。全部只读、全部异常隔离。"""
+    today = store.today_yyyymmdd()
+    out: Dict[str, Any] = {
+        "date": today,
+        "gates": {},
+        "signals_today": {"total": 0, "by_pool": {}},
+        "orders_today": {"BUY": 0, "SELL": 0, "SKIP": 0},
+        "skip_reasons": [],
+        "pending": {},
+    }
+    # ---- 状态文件（闸门）----
+    try:
+        g = _state_json("go_live_gate.json")
+        out["gates"]["go_live"] = {
+            "allowed": bool(g.get("allowed")),
+            "reasons": [str(r) for r in (g.get("reasons") or [])][:4],
+            "n_trades": (g.get("metrics") or {}).get("n_trades"),
+            "avg_pnl_pct": (g.get("metrics") or {}).get("avg_pnl_pct"),
+            "pf": (g.get("metrics") or {}).get("profit_factor"),
+            "checked_at": str(g.get("checked_at") or ""),
+        }
+        ps = _state_json("project_stop.json")
+        out["gates"]["project_stop"] = {
+            "tuition_triggered": bool(ps.get("tuition_triggered")),
+            "current_mdd_pct": ps.get("current_mdd_pct"),
+            "tuition_mdd_pct": ps.get("tuition_mdd_pct"),
+            "reversal_review_date": ps.get("reversal_review_date"),
+            "reversal_review_due": bool(ps.get("reversal_review_due")),
+        }
+        ss = _state_json("strategy_stop.json")
+        out["gates"]["strategy_stop"] = {
+            "active": bool(ss.get("active")),
+            "reason": str(ss.get("reason") or ""),
+            "window60_mean_pct": ss.get("window60_mean_pct"),
+            "window60_pf": ss.get("window60_pf"),
+        }
+        h1 = _state_json("h1_sentiment_latest.json")
+        out["gates"]["h1_sentiment"] = {
+            "score": h1.get("score"),
+            "state": str(h1.get("state") or ""),
+            "business_date": str(h1.get("business_date") or ""),
+        }
+        br = _state_json("intraday_breaker.json")
+        out["gates"]["intraday_breaker"] = {
+            "day_pct": br.get("day_pct"),
+            "full_exit_done": bool(br.get("full_exit_done")),
+            "pending_next_day": bool(br.get("pending_next_day")),
+            "trade_date": str(br.get("trade_date") or ""),
+        }
+        mc = _state_json("master_control.json")
+        out["gates"]["master_control"] = {
+            "auto_cruise": bool(mc.get("daemon_auto_cruise_enabled")),
+            "wechat_push": bool(mc.get("wechat_push_enabled")),
+            "maintenance_mode": bool(mc.get("maintenance_mode")),
+        }
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today 闸门读取失败: %s", e)
+
+    # ---- 今日信号 ----
+    try:
+        rows = con.execute(
+            "SELECT pool, COUNT(*) AS n FROM signal_log "
+            "WHERE REPLACE(CAST(log_date AS VARCHAR), '-', '') = ? GROUP BY pool",
+            [today],
+        ).fetchall()
+        by_pool = {str(r[0] or ""): int(r[1] or 0) for r in rows}
+        out["signals_today"] = {"total": sum(by_pool.values()), "by_pool": by_pool}
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today 信号统计失败: %s", e)
+
+    # ---- 今日订单（BUY / SELL / SKIP）----
+    try:
+        rows = con.execute(
+            "SELECT side, COUNT(*) AS n FROM paper_order WHERE trade_date = ? GROUP BY side",
+            [today],
+        ).fetchall()
+        for side, n in rows:
+            if str(side) in out["orders_today"]:
+                out["orders_today"][str(side)] = int(n or 0)
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today 订单统计失败: %s", e)
+
+    # ---- 今日 SKIP 原因 top ----
+    try:
+        rows = con.execute(
+            "SELECT skip_reason, COUNT(*) AS n FROM paper_order "
+            "WHERE trade_date = ? AND side = 'SKIP' AND skip_reason IS NOT NULL "
+            "GROUP BY skip_reason ORDER BY n DESC LIMIT 8",
+            [today],
+        ).fetchall()
+        out["skip_reasons"] = [
+            {"reason": str(r[0] or "")[:60], "count": int(r[1] or 0)} for r in rows
+        ]
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today skip 原因统计失败: %s", e)
+
+    # ---- 待执行队列（P5 次日待办）----
+    try:
+        rows = con.execute(
+            "SELECT status, COUNT(*) AS n FROM paper_pending_signal GROUP BY status"
+        ).fetchall()
+        out["pending"] = {str(r[0] or ""): int(r[1] or 0) for r in rows}
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today 待执行队列统计失败: %s", e)
+
+    # ---- 今日买入 / 卖出明细（三屏 + 盘后复盘用） ----
+    out["buys_today"] = []
+    out["sells_today"] = []
+    try:
+        rows = con.execute(
+            "SELECT code, name, pool, strategy_names, exec_price, shares, gross_amount, order_ts "
+            "FROM paper_order WHERE trade_date = ? AND side = 'BUY' ORDER BY order_ts",
+            [today],
+        ).fetchall()
+        out["buys_today"] = [
+            {"code": str(r[0] or ""), "name": str(r[1] or ""), "pool": str(r[2] or ""),
+             "strategy_names": str(r[3] or ""), "exec_price": _f(r[4]),
+             "shares": int(r[5] or 0), "gross_amount": _f(r[6]),
+             "order_ts": str(r[7] or "")}
+            for r in rows
+        ]
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today 买入明细失败: %s", e)
+    try:
+        rows = con.execute(
+            "SELECT code, name, pool, strategy_names, exec_price, shares, pnl, pnl_pct, "
+            "exit_reason, holding_days, order_ts "
+            "FROM paper_order WHERE trade_date = ? AND side = 'SELL' ORDER BY order_ts",
+            [today],
+        ).fetchall()
+        out["sells_today"] = [
+            {"code": str(r[0] or ""), "name": str(r[1] or ""), "pool": str(r[2] or ""),
+             "strategy_names": str(r[3] or ""), "exec_price": _f(r[4]),
+             "shares": int(r[5] or 0), "pnl": _f(r[6]), "pnl_pct": _f(r[7]),
+             "exit_reason": str(r[8] or ""), "holding_days": int(r[9] or 0),
+             "order_ts": str(r[10] or "")}
+            for r in rows
+        ]
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] today 卖出明细失败: %s", e)
+
+    return out
+
+
 def _build(
     con: Any,
     cfg: PaperTradingConfig,
@@ -150,6 +311,7 @@ def _build(
             "leaderboard": [],
             "fee_summary": {"commission": 0.0, "stamp_tax": 0.0, "transfer_fee": 0.0, "total": 0.0},
             "progress": {"day_index": 0, "cohort_days": int(cfg.cohort_days), "closed": False},
+            "today": _build_today(con, cfg),
         }
 
     positions = store.load_positions(con)
@@ -325,6 +487,7 @@ def _build(
             "closed": str(acct.get("status") or "") == "COHORT_CLOSED",
             "pct": min(100.0, (day_index / float(cfg.cohort_days)) * 100.0) if cfg.cohort_days > 0 else 0.0,
         },
+        "today": _build_today(con, cfg),
     }
 
 

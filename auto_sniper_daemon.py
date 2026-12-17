@@ -1872,6 +1872,34 @@ def _job_paper_daily_settle() -> None:
         return False
 
 
+def _job_paper_daily_review() -> None:
+    """15:10 盘后复盘（人话复盘 + 可选 AI 点评）推送。只读研究输出，不构成投资建议。"""
+    if _maintenance_mode_skip("模拟盘盘后复盘"):
+        return
+    if not _barrier_trading_day_or_skip("模拟盘盘后复盘"):
+        return
+    try:
+        from core.notification.paper_review import notify_paper_review
+
+        notify_paper_review()
+    except Exception as e:
+        logger.warning("[盘后复盘] 推送异常（已吞）: %s", e)
+        return False
+
+
+def _job_daily_pulse() -> None:
+    """15:12 每日一句话（负期望止血 + 数据健康）。只读状态文件，不碰库。"""
+    if _maintenance_mode_skip("每日一句话"):
+        return
+    try:
+        from core.notification.daily_pulse import notify_daily_pulse
+
+        notify_daily_pulse()
+    except Exception as e:
+        logger.warning("[每日一句话] 推送异常（已吞）: %s", e)
+        return False
+
+
 def _job_paper_init() -> None:
     """08:40 建表 / 初始化模拟账户（保证当日首笔信号前表已就位）。"""
     if _maintenance_mode_skip("模拟盘初始化"):
@@ -5608,6 +5636,10 @@ def register_schedules() -> None:
     _register_bj_daily("08:40", _job_paper_init, "模拟盘初始化")
     _register_bj_daily("08:41", _job_paper_monitor_watchdog, "模拟盘监控线程看护")
     _register_bj_daily("15:05", _job_paper_daily_settle, "模拟盘收盘结算", catchup_minutes=90)
+    # 【B/C/D 2026-12-16】15:10 盘后复盘（人话复盘+可选AI点评）；15:12 每日一句话（止血+数据健康）。
+    # 二者都是只读研究输出，幂等按日期去重（catchup 重跑不重复轰炸），异常全吞不影响主链路。
+    _register_bj_daily("15:10", _job_paper_daily_review, "模拟盘盘后复盘", catchup_minutes=120)
+    _register_bj_daily("15:12", _job_daily_pulse, "每日一句话", catchup_minutes=120)
     # 一次性补推：启动后延迟 90 秒，把当日已成交但未推送过的买入补推一条企微汇总。
     # 幂等（状态文件按日期去重），跨重启不会重复补推。
     schedule.every(90).seconds.do(_job_paper_buy_backfill_once)

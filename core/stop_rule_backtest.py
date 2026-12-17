@@ -82,8 +82,14 @@ class StopRuleConfig:
     commission_min: float = 5.0
     stamp_tax_rate: float = 0.0005
     transfer_fee_rate: float = 0.00001
-    # 买入方式：'next_open'（次日开盘，最真实）| 'push_price'（信号价，偏乐观）
+    # 买入方式：
+    #   next_open    = 次日开盘（最真实，引擎/门禁主口径）
+    #   push_price   = 信号价（偏乐观，P3/P4 引擎实际口径）
+    #   next_close   = 次日收盘（无分钟线时「延迟到 09:45」的日线代理）
+    #   pullback_next= 次日回踩限价单（限价 = 参考价 ×(1-pullback_pct/100)），未触及 → no_fill
     entry_mode: str = "next_open"
+    # D 臂（回踩限价）参数：限价相对参考价（entry.push_price，缺省用信号日收盘）回撤百分比
+    pullback_pct: float = 1.0
     # ==================== 【2026-11-27 出场阶梯 v3】====================
     # exit_mode：legacy = 旧固定 -X%/+Y% 规则；atr = ATR 阶梯（与 engine 同一套参数）。
     # 【为什么回测必须支持新规则】「测的和跑的不是一套规则」是本模块存在的唯一理由；
@@ -304,7 +310,60 @@ def simulate_one(
         return tr
 
     # 确定买入
-    if cfg.entry_mode == "next_open":
+    _em = str(getattr(cfg, "entry_mode", "next_open") or "next_open").strip().lower()
+    if _em == "next_close":
+        # C 臂（延迟入场日线代理）：次日收盘价买入。本地无分钟线，无法还原 09:45 精确价。
+        buy_idx = sig_idx + 1
+        if buy_idx >= len(bars):
+            tr.status = "pending"
+            return tr
+        raw_buy = float(bars[buy_idx].get("close") or 0.0)
+        if raw_buy <= 0:
+            raw_buy = float(bars[buy_idx].get("open") or 0.0)
+        if raw_buy <= 0:
+            tr.status = "pending"
+            return tr
+        tr.entry_date = str(bars[buy_idx].get("trade_date") or "")
+    elif _em == "pullback_next":
+        # D 臂（回踩限价单）：次日挂 limit = ref×(1-pullback_pct/100)。
+        #   · 次日 open 已低于限价 → 按更优的开盘价成交（跳空低开，限价单以更优价成交）
+        #   · 次日 low 触及限价 → 按限价成交
+        #   · 未触及 → no_fill（空仓，不计入统计，单列成交率）
+        buy_idx = sig_idx + 1
+        if buy_idx >= len(bars):
+            tr.status = "pending"
+            return tr
+        _ref = float(entry.get("push_price") or 0.0)
+        if _ref <= 0:
+            _ref = float(bars[sig_idx].get("close") or 0.0)
+        if _ref <= 0:
+            tr.status = "pending"
+            return tr
+        _pb = max(0.0, float(getattr(cfg, "pullback_pct", 1.0) or 0.0))
+        _limit = _round_price(_ref * (1.0 - _pb / 100.0))
+        _nb = bars[buy_idx]
+        _no = float(_nb.get("open") or 0.0)
+        _nl = float(_nb.get("low") or 0.0)
+        if _no <= 0 and _nl <= 0:
+            tr.status = "pending"
+            return tr
+        if _no > 0 and _no <= _limit:
+            raw_buy = _no
+        elif _nl > 0 and _nl <= _limit:
+            raw_buy = _limit
+        else:
+            tr.status = "no_fill"
+            tr.entry_date = str(_nb.get("trade_date") or "")
+            return tr
+        tr.entry_date = str(_nb.get("trade_date") or "")
+    elif _em == "push_price":
+        buy_idx = sig_idx
+        raw_buy = float(entry.get("push_price") or 0.0)
+        if raw_buy <= 0:
+            tr.status = "pending"
+            return tr
+        tr.entry_date = str(bars[buy_idx].get("trade_date") or "")
+    else:  # next_open（默认，引擎/门禁主口径）
         buy_idx = sig_idx + 1
         if buy_idx >= len(bars):
             tr.status = "pending"   # 信号太新，还没有次日数据
@@ -312,13 +371,6 @@ def simulate_one(
         raw_buy = float(bars[buy_idx].get("open") or 0.0)
         if raw_buy <= 0:
             raw_buy = float(bars[buy_idx].get("close") or 0.0)
-        if raw_buy <= 0:
-            tr.status = "pending"
-            return tr
-        tr.entry_date = str(bars[buy_idx].get("trade_date") or "")
-    else:  # push_price
-        buy_idx = sig_idx
-        raw_buy = float(entry.get("push_price") or 0.0)
         if raw_buy <= 0:
             tr.status = "pending"
             return tr
@@ -749,6 +801,7 @@ def run_stop_rule_backtest(
         for t in trades if t.status == "ok"
     ]
     result["pending_count"] = sum(1 for t in trades if t.status == "pending")
+    result["no_fill_count"] = sum(1 for t in trades if t.status == "no_fill")
     return result
 
 
