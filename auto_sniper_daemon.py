@@ -1630,6 +1630,8 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
             return
         _domain = _today_p1_domain_codes()
         _kept, _blocked = [], []
+        _n_not_official = 0
+        _n_out_domain = 0
         for _r in _rows:
             _code6 = _row_code6(_r)
             _official = bool((_r or {}).get("__paper_ok__"))
@@ -1637,6 +1639,10 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
                 _kept.append(_r)
             else:
                 _blocked.append(_r)
+                if _official:
+                    _n_out_domain += 1
+                else:
+                    _n_not_official += 1
         if _blocked:
             try:
                 from core.paper_trading.engine import _record_gate_shadow
@@ -1652,7 +1658,12 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
                     })
             except Exception:  # noqa: BLE001
                 pass
-            logger.info("[模拟盘][%s] 票源统一(%s)：拦 %d / 共 %d", pool_key, _mode, len(_blocked), len(_rows))
+            # 【诊断增强 2026-12-17】拆开拦截原因：非官方=未达官方门槛(min_pass+phase_bar)，
+            # 域外=不在当日 P1 池域。避免「拦 X/共 Y」看不出是门槛还是域外导致。
+            logger.info(
+                "[模拟盘][%s] 票源统一(%s)：拦 %d / 共 %d（非官方=%d 域外=%d）",
+                pool_key, _mode, len(_blocked), len(_rows), _n_not_official, _n_out_domain,
+            )
         # 【2026-12-01 U14】P3 delay-not-drop：09:30–09:45 窗口内只登记缓单，09:46 由监控 tick
         # 刷新锚价后重放（缓单落盘失败 → fail-open 立即执行，绝不丢单）。
         if pool_key == "p3" and _mode != "off":
