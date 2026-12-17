@@ -121,6 +121,60 @@ _conn_lock = threading.RLock()
 _write_con = None
 _read_con = None
 _save_in_progress = False
+
+# 【首屏提速 2026-12-17】跨进程占库命令冷却：
+# 主库被另一进程（daemon / 看板服务）独占时，只读连接会以「另一个程序正在使用此文件」失败。
+# 旧实现每次调用都重新尝试连接并刷一条 ST-P0-08 warning —— UI 首屏会打出上百条 warning、
+# 并叠加几十次失败的 open（每次约 0.07s + 日志 IO）。这里加一个很短的冷却窗口：
+#   · 冷却期内直接返回（不重新 open、不刷 warning）；
+#   · 首次判负记一条 warning，窗口内重复只记 debug；
+#   · 连接一旦成功立即清零冷却。
+# 可用环境变量 XJ_READ_LOCK_COOLDOWN_SEC 覆盖（默认 3.0s；设 0 关闭该行为）。
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+_READ_LOCK_COOLDOWN_SEC = max(0.0, _env_float("XJ_READ_LOCK_COOLDOWN_SEC", 3.0))
+_READ_LOCK_BLOCK_UNTIL_MONO = 0.0
+_READ_LOCK_LAST_LOG_MONO = 0.0
+
+# 跨进程占库的错误文本（DuckDB 在不同系统/版本下措辞不同，全部兜住）
+_READ_LOCK_PATTERNS = (
+    "another program is using",   # 英文
+    "另一个程序正在使用",          # 中文 Windows
+    "conflicting lock",           # Conflicting lock is held in ...
+    "could not set lock",         # Could not set lock on file
+    "file is already open in",    # File is already open in <pid>
+    "database is locked",
+)
+
+
+def _read_lock_error_text(err: BaseException) -> bool:
+    """是否为「主库被另一进程独占」类错误。"""
+    try:
+        txt = str(err or "").lower()
+        return any(p in txt for p in _READ_LOCK_PATTERNS)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _note_read_lock_blocked(err: BaseException) -> None:
+    """记录跨进程占库事件：设冷却窗口 + 按窗口节流日志。"""
+    global _READ_LOCK_BLOCK_UNTIL_MONO, _READ_LOCK_LAST_LOG_MONO
+    now = time.monotonic()
+    if _READ_LOCK_COOLDOWN_SEC > 0:
+        _READ_LOCK_BLOCK_UNTIL_MONO = now + _READ_LOCK_COOLDOWN_SEC
+    if (now - float(_READ_LOCK_LAST_LOG_MONO or 0.0)) >= max(1.0, _READ_LOCK_COOLDOWN_SEC):
+        _READ_LOCK_LAST_LOG_MONO = now
+        logging.warning(
+            "【ST-P0-08】只读连接 IO 冲突：主库被其他进程独占，%.1fs 内走退路不重试（%s）",
+            _READ_LOCK_COOLDOWN_SEC, str(err)[:160],
+        )
+    else:
+        logging.debug("[ST-P0-08] 只读连接仍在冷却窗口内，跳过重连尝试: %s", str(err)[:120])
 _write_con_last_ok_monotonic: float = 0.0
 _WRITE_CON_PING_COOLDOWN_SEC: float = 30.0
 
@@ -461,7 +515,7 @@ def get_conn(read_only: bool = False):
 
 def get_read_conn_singleton(*, max_wait_sec: float = 0.0):
     """只读查询用连接（进程内单例）。"""
-    global _read_con, _write_con
+    global _read_con, _write_con, _READ_LOCK_BLOCK_UNTIL_MONO
     budget = float(max_wait_sec) if float(max_wait_sec) > 0 else 18.0
     deadline = time.time() + budget
     last_err: Optional[BaseException] = None
@@ -480,24 +534,27 @@ def get_read_conn_singleton(*, max_wait_sec: float = 0.0):
                 return _write_con
             if _read_con is not None:
                 return _read_con
+            # 【首屏提速 2026-12-17】跨进程占库冷却：窗口内直接走退路（不重连、不刷 warning）
+            if _READ_LOCK_COOLDOWN_SEC > 0 and time.monotonic() < _READ_LOCK_BLOCK_UNTIL_MONO:
+                return _write_con if _write_con is not None else None
             if not os.path.exists(db_path):
                 return get_conn()
             try:
                 _read_con = _duckdb_connect_readonly()
+                _READ_LOCK_BLOCK_UNTIL_MONO = 0.0
                 logging.info(f"DuckDB 只读连接已创建: {db_path}")
                 return _read_con
             except Exception as e:
                 last_err = e
-                if "another program is using" in str(last_err).lower() or "另一个程序正在使用" in str(last_err):
-                    logging.warning(
-                        "【ST-P0-08】只读连接 IO 冲突：写单例已占库，立即退路而非阻塞重试"
-                    )
+                if _read_lock_error_text(last_err):
+                    _note_read_lock_blocked(last_err)
                     if _write_con is not None:
                         return _write_con
                     return None
                 if _duckdb_recover_from_corrupt_wal_connect_error(e):
                     try:
                         _read_con = _duckdb_connect_readonly()
+                        _READ_LOCK_BLOCK_UNTIL_MONO = 0.0
                         logging.info(f"DuckDB 只读连接已恢复: {db_path}")
                         return _read_con
                     except Exception as e2:

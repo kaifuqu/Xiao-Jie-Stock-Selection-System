@@ -1645,7 +1645,25 @@ if not st.session_state['p0_rejected_cache']:
 
 # 如果完全没有 P1 数据，尝试回溯修复指标（仅启动时最多补水 _P1_STARTUP_HYDRATE_MAX 只；完整请「启动洗盘」）
 if not st.session_state['p1_base_items_cache']:
-    cached_records = load_p1_cache(today_str)
+    # 【首屏提速 2026-12-17】先探一次读连接：主库被 daemon / 看板服务等外部进程独占时，
+    # 25 只逐票 get_stock_data_qfq 只会白白失败并拖慢首屏，这里直接跳过整段补水。
+    # （连接侧冷却窗口见 data/db_core/_connection.py；此处只是把整段补水挡住，不做重试。）
+    _hydrate_gate = None
+    try:
+        from data.db_core import get_read_conn_singleton as _get_read_rc
+
+        _hydrate_gate = _get_read_rc(max_wait_sec=0.6)
+    except Exception:  # noqa: BLE001
+        _hydrate_gate = None
+    if _hydrate_gate is None:
+        st.session_state["_p1_hydrate_skipped_reason"] = "db_locked"
+        st.caption(
+            "ℹ️ 主库当前被外部进程（daemon / 看板服务）独占，已跳过启动补水以加速首屏；"
+            "停止 daemon 或点侧边栏「启动洗盘」即可完整刷新 P1 底仓。"
+        )
+        cached_records = []
+    else:
+        cached_records = load_p1_cache(today_str)
     if cached_records:
         st.session_state.pop("_p1_startup_hydrate_capped", None)
         _rows = cached_records[:_P1_STARTUP_HYDRATE_MAX]

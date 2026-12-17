@@ -341,7 +341,9 @@ def get_stock_data_qfq(ts_code, limit=400, offset=0):
     try:
         con = get_read_conn_singleton()
         if con is None:
-            logging.error(f"🚨 [连接阻断] 无法获取 DuckDB 只读连接，跳过 {ts_code} K线读取")
+            # 【首屏提速 2026-12-17】主库被 daemon 等外部进程独占时，这里每次调用都会打一条
+            # error，逐票补水时会刷几十条。降级为 debug：连接可用性由 _connection 统一告警。
+            logging.debug(f"[连接阻断] 无法获取 DuckDB 只读连接，跳过 {ts_code} K线读取")
             return pd.DataFrame()
 
         limit = max(1, min(int(limit), 5000))
