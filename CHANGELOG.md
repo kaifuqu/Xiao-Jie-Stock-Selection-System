@@ -2,6 +2,26 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-17 · feat(validation)：新增「验证层」——放行门禁 / 样本外 / 统计 / 成本 / 证据（借 xiaozhu-quant-core）
+
+**背景**：小杰的「放行门禁」此前停留在文档与 JSON 结论层，底层指标未强制从成交复算、样本外 / 多重检验 / 预注册缺少通用实现。本轮把外部仓库 xiaozhu-quant-core 的验证地位思路在小杰里做成可跑、可测、fail-closed 的代码。
+
+**新增 `core/validation/`（纯函数、stdlib-only、可测）**：
+- `gates.py`：fail-closed 门禁——从 trades 重算笔数 / 独立信号日 / 期望 / PF / 集中度 / 回撤 / 分年稳定 / 聚类 CI，并与自报 metrics 交叉校验；data_contract / 参数稳健 / 预注册 / 多重检验 / 样本外 / 配置一致 / 人工批准缺一即拒；`assert_live_allowed` 无报告 / 任一项失败 / 未批准即抛异常。
+- `stats.py`：bootstrap（含按信号日聚类）、Wilson、purged K-Fold、多重检验折扣门槛（尝试次数越多门槛越高）。
+- `walkforward.py`：按时间窗的样本外稳定性（多数窗口悲观期望为正）、±20pct 参数扰动稳健性、OOS 评估。
+- `costs.py`：Decimal 计费 + 印花税「2023-08-28」分界（0.1%→0.05%）。
+- `evidence.py`：Evidence 审计信封（rule_version / config_hash / code_version / features）挂到产物行。
+- `metrics.py`：TWR 净值、CAGR、Sharpe、利润集中度、基准超额。
+- `calendar_guard.py`：交易日 fail-closed 校验（复用 dim_trade_calendar + 周末兜底）。
+
+**新增工具（接真实数据）**：
+- `tools/validate_release.py`：从 `signal_log+signal_pnl`（T+2 优先）或模拟盘平仓成交重算并跑 fail-closed 门禁，产出 `reports/release_gate_<ts>.json/.md`，未过退出码 2。
+- `tools/gen_param_table.py`：从 `config.yaml` 自动生成 `docs/PARAM_TABLE.md`（跳过密钥键），根治文档 / 代码漂移。
+
+**测试**：`tests/test_validation.py` 13 条；全量 `pytest tests` 345 passed。
+**只新增、不改现有引擎**：不触碰扫描 / 评分 / 买卖 / 风控；验证层为独立只读模块，可逐步接入放行门禁与 UI。
+
 ## 2026-12-17 · feat(ui+db+notification+paper)：UI 深色主题 + 首屏提速 + 快照只读回退 + 企微长文分片 + 票源统一一致性（ADR-27）
 
 **背景**：系统处于「负期望 + 证据不足」的如实汇报期，本轮把「看盘 / 排障 / 推送」三条人机界面做可靠，**不改任何选股评分 / 战法阈值 / 买卖规则 / 风控参数**。
