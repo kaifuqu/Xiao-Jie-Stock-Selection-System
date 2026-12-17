@@ -1830,7 +1830,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         if final_score >= (min_pass + _p4_phase_bar) and not p4_observation_only and not _is_rescue_item:
                             # 【2026-12-01 P0-1 票源统一】官方行（与 signal_log 同一集合）才允许进入模拟盘买入；
                             # 影子/观察/救援/注入票无此标记，由 daemon 侧按 paper_source_unify_mode 过滤。
-                            normalized_row["__paper_ok__"] = True
+                            # 【2026-12-17 收紧一致性】官方标不再在此提前打；改为「save_signal_log 落库成功后才打」，见下方 save 之后。
                             # 【V37】救援票不写正式 signal_log：它们是观察信号，
                             # 混进正式样本会污染 T+N 回看与战法有效性统计。
                             # 观察样本由模拟盘/影子账本单独记账。
@@ -1867,11 +1867,17 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                     pool_key, b.get("代码", "?"), _rc_hit,
                                 )
                                 b["red_card_blocked"] = _rc_hit
-                            save_signal_log(
+                            _signal_persisted = save_signal_log(
                                 b, pool_key, regime,
                                 f"S({_safety_eff:.2f})*P({actual_penalty:.0f})*M({personality_multiplier:.2f})",
                                 business_date=_biz_dt,
                             )
+                            # 【2026-12-17 收紧一致性】只有真正落库成功才算「官方行」（与 signal_log 同一集合）；
+                            # 落库失败则不打标，模拟盘不买入（避免买到 signal_log 里没有的票）。
+                            if _signal_persisted:
+                                normalized_row["__paper_ok__"] = True
+                            else:
+                                normalized_row["__paper_persist_failed__"] = True
 
             # 未命中任何战法时仍要进入禁买表
             if scan_vwap_fish and (not is_danger_buy_added) and _danger_buy_estimate_vwap_from_rt is not None:

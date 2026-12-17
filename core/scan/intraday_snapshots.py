@@ -162,7 +162,8 @@ def save_signal_log(item, pool_key, regime, breakdown_str, business_date: str = 
             "[signal_log] XJ_NO_SIGNAL_PERSIST=1 已设置，本次 %s 池扫描不落库 code=%s（点检模式）",
             pool_key, str((item or {}).get("代码", "") or ""),
         )
-        return
+        # 未落库 → 返回 False：调用方据此不把该行当作「官方行」（票源统一=同一集合）
+        return False
     try:
         if not isinstance(item, dict): return
         from core.pool_signal_adapter import safe_log_pool_signal
@@ -214,7 +215,7 @@ def save_signal_log(item, pool_key, regime, breakdown_str, business_date: str = 
         _pool = str(pool_key or '').lower()
         if _price <= 0 or not _items[0]['ts_code']:
             # 无有效价格/代码的条目不落库（与旧写入器行为一致：脏行不入库）
-            return
+            return False
         try:
             from data.db_core import get_write_conn
             with get_write_conn() as _con:
@@ -224,21 +225,25 @@ def save_signal_log(item, pool_key, regime, breakdown_str, business_date: str = 
                         trade_date=(str(business_date or "").strip() or None),
                     ) or 0
                 )
-            if _n <= 0:
-                _SIGNAL_LOG_FAIL_COUNT += 1
-                logging.warning(
-                    "[signal_log] %s 池信号未写入（写入条数=0）code=%s — 扫描成功但信号未落库",
-                    _pool, _items[0]['ts_code'],
-                )
         except Exception as _e_db:
             _SIGNAL_LOG_FAIL_COUNT += 1
             logging.warning(
                 "[signal_log] %s 池信号落库失败（累计 %s 次）code=%s: %s",
                 _pool, _SIGNAL_LOG_FAIL_COUNT, _items[0]['ts_code'], _e_db,
             )
+            return False
+        if _n <= 0:
+            _SIGNAL_LOG_FAIL_COUNT += 1
+            logging.warning(
+                "[signal_log] %s 池信号未写入（写入条数=0）code=%s — 扫描成功但信号未落库",
+                _pool, _items[0]['ts_code'],
+            )
+            return False
+        return True
     except Exception as e:
         _SIGNAL_LOG_FAIL_COUNT += 1
         logging.warning(f"save_signal_log 落库失败: {e}")
+        return False
 
 
 # ==================== P4 / P3 交易语言 ====================
