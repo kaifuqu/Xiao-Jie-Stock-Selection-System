@@ -1871,6 +1871,18 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <li>只读工具不自动改权重、不自动停用、不自动删；<b>停用清单只由人写 <code>config.yaml</code></b>。</li>
 </ul>
 <p><b>实测（2026-12-17）</b>：69 注册 / 45 有触发 / 24 从未触发；n≥20 仅 6 条；P4-06 判「保留（达标）」（n=27，T+2 净期望 +0.265%/笔，PF 1.49）；P2 四臂与 P3-01/04/07 的 0 触发均记「停用候选（待诊断）」。产物：<code>docs/STRATEGY_TRIGGER_DIAG.md</code>、<code>docs/STRATEGY_SCORECARD.md</code>、<code>docs/STRATEGY_AUDIT_RUNBOOK.md</code>。</p>
+<h3>ADR-27 · 可观测性与可读性收口：UI 主题化 + 首屏提速 + 快照只读回退 + 企微长文分片（2026-12-17）</h3>
+<p><b>动机</b>：系统已进入「负期望 + 证据不足」的如实汇报状态，这一阶段的首要任务不是加战法，而是把「看盘面 / 排障 / 推送」三条人机界面都做可靠：深色终端下 UI 发白、首屏被 P1 缓存唤醒拖到数十秒、daemon 独占主库时 UI 读不到任何数据、长报告触发企微 <code>40058 content exceed max length</code>、以及「票源统一 / 展示口径」存在口径错位。</p>
+<p><b>做法（本日 7 个提交，全部只动表现层与健壮性，不改任何选股评分 / 战法阈值 / 买卖规则 / 风控参数）</b>：</p>
+<ul>
+<li><b>UI 主题化（<code>35d5ca9</code>）</b>：新增 <code>ui/theme.py</code>（Hero / KPI / 小节 / 胶囊 / 骨架屏组件）与 <code>.streamlit/config.toml</code>（<code>base=dark</code>）；<code>ui_components.inject_custom_css</code> 委托 <code>theme</code>；三个子页接入；全站浅色 pandas Styler 单元格（<code>#f8fafc/#fff7ed/#dcfce7</code> 等）统一改深色友好配色。</li>
+<li><b>首屏提速（<code>35d5ca9</code> / <code>ad35540</code>）</b>：先出骨架屏框架、后填数据；<code>init_or_ensure_tables()</code> 改为「首屏后懒执行」（避免启动即抢 DuckDB 写锁、连试 5 次拖慢首屏）；只读连接加「跨进程占库冷却」（<code>XJ_READ_LOCK_COOLDOWN_SEC</code>，默认 3s，窗口内退路不重连不刷屏）；P1 补水前加「读连接可用性闸」，主库被独占时直接跳过 25 票逐票读库。</li>
+<li><b>快照只读回退（<code>5e355bf</code>）</b>：主库被 daemon 独占时，只读自动回退到 <code>live_panel/cache/live.duckdb</code>（VSS 卷影快照，与 8787 看板同源，每 60s 刷新）。安全设计：<code>read_only</code> 打开绝不写；「空闲 5s 释放 + 每 8s 轮换」避免长期持句柄卡住 live_panel 的 <code>os.replace</code>；mtime 超 600s 判陈旧不用；<code>XJ_READ_SNAPSHOT_FALLBACK</code> 可一键关闭；页面顶部 <code>read_source_banner()</code> 明示「数据来源=快照库 + 年龄 + 写操作请先停 daemon」。</li>
+<li><b>企微 40058 修复（<code>4417848</code>）</b>：根因是企微 markdown 上限是 <b>4096 字节</b>，而旧实现按 3800 <b>字符</b>截断，中文≈3 字节/字，3800 中文≈11KB 必然超限。改为 <code>_MAX_MARKDOWN_CONTENT_BYTES=4000</code> + <code>_truncate_markdown_bytes()</code>（按 UTF-8 字节截、回退到多字节安全边界），并在 <code>_send_markdown_sync</code> / <code>_send_system_markdown_sync</code> 发送层兜底截断（任何调用方超长都不再触发 40058）；长报告改用 <code>split_markdown_utf8()</code> 分片发送（战法归因报告实测约 6.4KB→4 段，保留全部内容）。</li>
+<li><b>票源统一一致性（<code>3013acd</code> / <code>3d634ae</code>）</b>：拦截日志由「拦 X / 共 Y」升级为「拦 X / 共 Y（非官方=A 域外=B）」；<code>__paper_ok__</code> 由「入池即打标」改为「<code>save_signal_log</code> 落库成功后才打标」，落库失败则打 <code>__paper_persist_failed__</code> 且不买入——<b>保证模拟盘买入的票一定能回查 signal_log</b>（彻底落实「票源统一 = signal_log 同一集合」）。</li>
+<li><b>展示口径对齐（<code>84563ea</code>）</b>：P4「建议最低分」展示字段改为真实交易门槛 <code>min_pass + _p4_phase_bar</code>，UI 上「综合分 &lt; 建议最低分」即直观说明该行未达交易门槛；未达门槛仍在主池展示的行打 <code>__paper_below_official__</code>（纯展示，不落库、不改交易行为）。</li>
+</ul>
+<p><b>结论与纪律</b>：UI / 推送是「事实的镜像」——镜像可以更清晰、更快、更抗抖，但<b>不得篡改事实本身</b>。以上改动逐一 <code>pytest 332 passed</code>，实测口径见 <code>CHANGELOG.md</code> 2026-12-17 条。</p>
 </section>
 <section class="ch" id="sec13" style="--ch:#475569">
 <div class="ch-head" style="border-color:#475569">
@@ -2712,7 +2724,7 @@ python tools\config_snapshot.py --list</pre>
 </table>
 <p><b>排版版产物</b>：本文与开发指南各有一份 HTML 与 PDF（<code>docs/小杰选股系统-白皮书.html/.pdf</code>、<code>docs/小杰选股系统-开发指南.html/.pdf</code>），由 <code>python tools\build_docs.py</code> 从 Markdown 单向生成（PDF 走本机 Chrome/Edge 的 headless 打印）。 <b>这两份排版文件不可手工编辑</b>——改了 Markdown 就重跑构建；<code>python tools\build_docs.py --check</code> 会对「HTML 落后于 Markdown」直接报错。理由很朴素：手工维护两份内容，一定会在某一次改动后静默分叉。</p>
 <hr class="sep">
-<p><i>文档版本 V33.0-WP1（2026-12-01 补：新增第十四章「复刻规格」）｜ 对应系统 V33.0</i> <i>本文档不含任何密钥明文，所有凭据位置均标注为「已配置」</i> <i>本文档为技术说明，<b>不构成投资建议</b></i></p>
+<p><i>文档版本 V33.0-WP2（2026-12-01 补：新增第十四章「复刻规格」；2026-12-17 补：新增 ADR-27「可观测性与可读性收口」）｜ 对应系统 V33.0</i> <i>本文档不含任何密钥明文，所有凭据位置均标注为「已配置」</i> <i>本文档为技术说明，<b>不构成投资建议</b></i></p>
 </section>
 </div>
 <footer><div class="wrap"><div>小杰AI选股系统 Pro · 技术白皮书</div><div>输出为程序化统计结果，不构成投资建议 · 本文件由 tools/build_docs.py 从 WHITEPAPER.md 自动生成，请勿手工编辑</div></div></footer>

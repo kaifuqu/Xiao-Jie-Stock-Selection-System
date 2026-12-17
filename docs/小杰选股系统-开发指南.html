@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 开发指南</h2>
-<div class="sub">V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）</div>
+<div class="sub">V33.1-DG4（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口（UI 主题化 / 首屏提速 / 快照只读回退 / 通知分片 / 票源口径））</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>一 · 第一天<span class="s">环境与心法</span></a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一·补、状态语义规范（三态 × 三个日期口径）</a>
@@ -137,19 +137,20 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <a href="#sec14"><span class="dot" style="background:#2563eb"></span>十三 · 提交前自检清单</a>
 <a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十四 · 重写 / 移植这套系统（复刻剧本）</a>
 <a href="#sec16"><span class="dot" style="background:#8b5cf6"></span>十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</a>
-<a href="#sec17"><span class="dot" style="background:#f59e0b"></span>十五 · 附录</a>
+<a href="#sec17"><span class="dot" style="background:#f59e0b"></span>十四·补二、可用性收口（2026-12-17<span class="s">UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</span></a>
+<a href="#sec18"><span class="dot" style="background:#ec4899"></span>十五 · 附录</a>
 </nav>
 <main>
 <header class="hero" id="cover"><div class="inner">
 <div class="kicker">DEVELOPER GUIDE</div>
 <h1>小杰AI选股系统 Pro<br><span>开发指南</span></h1>
 <p class="lead">怎么改 · 怎么测 · 怎么加战法 · 怎么发布 · 怎么回滚 —— 每个坑都标在前面。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-DG4（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口（UI 主题化 / 首屏提速 / 快照只读回退 / 通知分片 / 票源口径））</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">开发指南 ｜ V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）</div>
+<div class="pt-sub">开发指南 ｜ V33.1-DG4（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口（UI 主题化 / 首屏提速 / 快照只读回退 / 通知分片 / 票源口径））</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">一</span><span class="t">第一天</span><span class="s">环境与心法</span></li>
 <li><span class="n" style="--c:#14b8a6">1</span><span class="t">一·补、状态语义规范（三态 × 三个日期口径）</span><span class="s"></span></li>
@@ -168,9 +169,10 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <li><span class="n" style="--c:#2563eb">十三</span><span class="t">提交前自检清单</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">十四</span><span class="t">重写 / 移植这套系统（复刻剧本）</span><span class="s"></span></li>
 <li><span class="n" style="--c:#8b5cf6">16</span><span class="t">十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</span><span class="s"></span></li>
-<li><span class="n" style="--c:#f59e0b">十五</span><span class="t">附录</span><span class="s"></span></li>
+<li><span class="n" style="--c:#f59e0b">17</span><span class="t">十四·补二、可用性收口（2026-12-17</span><span class="s">UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</span></li>
+<li><span class="n" style="--c:#ec4899">十五</span><span class="t">附录</span><span class="s"></span></li>
 </ol>
-<div class="foot">共 18 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+<div class="foot">共 19 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
 </div>
 <section class="ch" id="sec00" style="--ch:#2563eb">
 <div class="ch-head" style="border-color:#2563eb">
@@ -1504,7 +1506,58 @@ $env:AGENT_LLM_API_KEY  = "local"
 </section>
 <section class="ch" id="sec17" style="--ch:#f59e0b">
 <div class="ch-head" style="border-color:#f59e0b">
-<div class="ch-num" style="background:linear-gradient(135deg,#f59e0b,#f9c978)">十五</div>
+<div class="ch-num" style="background:linear-gradient(135deg,#f59e0b,#f9c978)">17</div>
+<div class="ch-title">十四·补二、可用性收口（2026-12-17<small>UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</small></div>
+</div>
+<div class="box note">
+<p>本节对应白皮书 <b>ADR-27</b>。<b>全部只动表现层与健壮性，不改任何选股评分 / 战法阈值 / 买卖规则 / 风控参数。</b></p>
+</div>
+<h3>14.补二.1 新增/改动模块地图</h3>
+<table class="tbl">
+<tr><th>关注点</th><th>文件</th><th>要点</th></tr>
+<tr><td>UI 主题</td><td><code>ui/theme.py</code>（新增）</td><td><code>inject_theme/hero/kpi_row/section_header/pill_row/note/skeleton/read_source_banner</code>；统一深色玻璃卡、Hero、胶囊、骨架屏</td></tr>
+<tr><td>原生控件深色</td><td><code>.streamlit/config.toml</code></td><td><code>[theme] base="dark"</code>，<code>st.dataframe/metric/tabs</code> 随之变深</td></tr>
+<tr><td>CSS 统一出口</td><td><code>ui/ui_components.py</code></td><td><code>inject_custom_css()</code> 委托到 <code>theme.inject_theme()</code>（去旧浅色 CSS）</td></tr>
+<tr><td>首屏骨架</td><td><code>ui/app.py</code></td><td><code>st.empty()</code> 占位 + <code>theme.skeleton()</code>；真实 Hero 渲染前 <code>_boot_ph.empty()</code> 清骨架</td></tr>
+<tr><td>懒建表</td><td><code>ui/app.py</code></td><td><code>init_or_ensure_tables()</code> → <code>_ensure_a_share_tables_lazy()</code>（首屏后执行一次）</td></tr>
+<tr><td>只读冷却/快照回退</td><td><code>data/db_core/_connection.py</code></td><td><code>get_read_conn_singleton</code>：跨进程占库冷却 + 主库被独占时回退 <code>live_panel/cache/live.duckdb</code>（只读）</td></tr>
+<tr><td>快照来源对外</td><td><code>data/db_core/__init__.py</code></td><td>导出 <code>get_read_source()</code> / <code>snapshot_db_path()</code></td></tr>
+<tr><td>通知长度</td><td><code>core/notification/core.py</code></td><td><code>_MAX_MARKDOWN_CONTENT_BYTES=4000</code> + <code>_truncate_markdown_bytes()</code> + <code>split_markdown_utf8()</code></td></tr>
+<tr><td>发送层兜底</td><td><code>core/notification/gateway.py</code></td><td><code>_send_markdown_sync</code> / <code>_send_system_markdown_sync</code> payload 前字节截断</td></tr>
+<tr><td>归因长文</td><td><code>core/paper_trading/attribution.py</code></td><td><code>notify_attribution_report</code> 改为 <code>split_markdown_utf8()</code> 分片发送</td></tr>
+<tr><td>票源统一一致性</td><td><code>core/scan/pipeline.py</code> / <code>core/scan/intraday_snapshots.py</code></td><td><code>save_signal_log()</code> 返回 bool；<code>__paper_ok__</code> 改为落库成功后才打标（失败打 <code>__paper_persist_failed__</code>）</td></tr>
+<tr><td>展示口径对齐</td><td><code>core/scan/pipeline.py</code></td><td>P4「建议最低分」= <code>min_pass + _p4_phase_bar</code>；未达门槛主池行打 <code>__paper_below_official__</code>（纯展示）</td></tr>
+<tr><td>拦截日志</td><td><code>auto_sniper_daemon.py</code></td><td>「票源统一(enforce)：拦 X / 共 Y（非官方=A 域外=B）」</td></tr>
+</table>
+<h3>14.补二.2 环境变量开关（全部有默认值，可回滚）</h3>
+<table class="tbl">
+<tr><th>变量</th><th>默认</th><th>作用</th></tr>
+<tr><td><code>XJ_READ_LOCK_COOLDOWN_SEC</code></td><td><code>3.0</code></td><td>主库被其它进程占库时的只读冷却窗口（<code>0</code>=关闭该行为）</td></tr>
+<tr><td><code>XJ_READ_SNAPSHOT_FALLBACK</code></td><td><code>1</code>（开）</td><td>主库被独占时是否回退到 live_panel 快照库；<code>0</code> 关闭</td></tr>
+<tr><td><code>XJ_SNAPSHOT_DB</code></td><td><code>live_panel/cache/live.duckdb</code></td><td>快照库路径覆盖</td></tr>
+<tr><td><code>XJ_SNAPSHOT_MAX_AGE_SEC</code></td><td><code>600</code></td><td>快照 mtime 超过该值判陈旧、不用于回退</td></tr>
+<tr><td><code>XJ_SNAPSHOT_IDLE_CLOSE_SEC</code></td><td><code>5.0</code></td><td>快照连接空闲多久释放句柄（避免卡住 live_panel 每 60s 的 <code>os.replace</code>）</td></tr>
+<tr><td><code>XJ_SNAPSHOT_ROTATE_SEC</code></td><td><code>8.0</code></td><td>快照连接最长持有时长，到期轮换</td></tr>
+</table>
+<h3>14.补二.3 怎么改、怎么测、怎么发</h3>
+<ul>
+<li>改 UI：优先在 <code>ui/theme.py</code> 加组件/颜色，不要在页面里写裸 CSS 常量；浅色十六进制色一律换深色友好等价（<code>rgba(255,255,255,.04x)</code> / <code>rgba(148,163,184,.1x)</code> 等）。</li>
+<li>改通知：任何 markdown 正文都走 <code>_truncate_markdown_bytes()</code>（按字节，非字符）；长报告用 <code>split_markdown_utf8()</code> 分片，不要靠截断丢内容。</li>
+<li>改模拟盘买入口径：<code>__paper_ok__</code> 只在 <code>save_signal_log()</code> 返回 <code>True</code> 后打；<code>on_signals</code> 全程只吃内存行、不查 <code>signal_log</code>，<b>不要</b>在买入口再引入 DB 读，否则重新引入时序竞态。</li>
+<li>测试：<code>.\_pyenv\venv\Scripts\python.exe -m pytest tests -q</code>（当前 332 passed）。</li>
+<li>重建排版：<code>.\_pyenv\venv\Scripts\python.exe tools\build_docs.py</code>；只校验不同步用 <code>--check</code>；只白皮书用 <code>--only wp</code>；只出 HTML 用 <code>--no-pdf</code>。</li>
+</ul>
+<h3>14.补二.4 纪律</h3>
+<ul>
+<li><b>单写者不破</b>：UI 与 daemon 仍互斥；快照回退只是让 UI 在 daemon 运行时「可只读看盘」，不改变「写只能有一个进程」。</li>
+<li><b>镜像不改事实</b>：展示口径对齐（建议最低分=交易门槛）只影响「看」，不影响「买」；<code>__paper_below_official__</code> 是纯展示标记。</li>
+<li><b>一致性&gt;数量</b>：宁可因 DB 抖动少买（落库失败不买），也不买一个 signal_log 里没有的票。</li>
+</ul>
+<hr class="sep">
+</section>
+<section class="ch" id="sec18" style="--ch:#ec4899">
+<div class="ch-head" style="border-color:#ec4899">
+<div class="ch-num" style="background:linear-gradient(135deg,#ec4899,#f49ac6)">十五</div>
 <div class="ch-title">附录</div>
 </div>
 <h3>附录 A · 常用命令速查</h3>
@@ -1599,7 +1652,7 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; &amp; $PY
 <li><b>如果你想把系统推上真钱</b>：<code>assert_live_allowed()</code> 会拦你。它不是障碍，它是<b>唯一在你不冷静时还保持冷静的东西</b>。</li>
 </ol>
 <hr class="sep">
-<p><i>文档版本 V33.0-DG2（2026-12-02：版本号一节改为「源头+五处同步」并注明 APP_VERSION 实值仍为 V32.0）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
+<p><i>文档版本 V33.1-DG4（2026-12-17：新增 §14.补二「可用性收口」；页头/页脚版本统一）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
 </section>
 </div>
 <footer><div class="wrap"><div>小杰AI选股系统 Pro · 开发指南</div><div>输出为程序化统计结果，不构成投资建议 · 本文件由 tools/build_docs.py 从 DEVELOPER_GUIDE.md 自动生成，请勿手工编辑</div></div></footer>

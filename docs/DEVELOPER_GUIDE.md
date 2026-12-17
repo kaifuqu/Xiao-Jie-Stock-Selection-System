@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 开发指南
 
-> **文档版本**：V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）
+> **文档版本**：V33.1-DG4（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口（UI 主题化 / 首屏提速 / 快照只读回退 / 通知分片 / 票源口径））
 > **面向**：要修改本系统代码的人（包括三个月后的你自己）
 > **前置阅读**：[技术白皮书](WHITEPAPER.md) 的第一章（四条铁律）与第十二章（ADR）
 > **核心约定**：本文所有命令以项目根目录 `D:\xiaojie` 为前提；解释器一律用 `_pyenv\venv\Scripts\python.exe`
@@ -1542,6 +1542,55 @@ live_panel\start_panel.bat          # http://127.0.0.1:8787（VSS 快照，daemo
 
 ---
 
+## 十四·补二、可用性收口（2026-12-17：UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）
+
+> 本节对应白皮书 **ADR-27**。**全部只动表现层与健壮性，不改任何选股评分 / 战法阈值 / 买卖规则 / 风控参数。**
+
+### 14.补二.1 新增/改动模块地图
+
+| 关注点 | 文件 | 要点 |
+| --- | --- | --- |
+| UI 主题 | `ui/theme.py`（新增） | `inject_theme/hero/kpi_row/section_header/pill_row/note/skeleton/read_source_banner`；统一深色玻璃卡、Hero、胶囊、骨架屏 |
+| 原生控件深色 | `.streamlit/config.toml` | `[theme] base="dark"`，`st.dataframe/metric/tabs` 随之变深 |
+| CSS 统一出口 | `ui/ui_components.py` | `inject_custom_css()` 委托到 `theme.inject_theme()`（去旧浅色 CSS） |
+| 首屏骨架 | `ui/app.py` | `st.empty()` 占位 + `theme.skeleton()`；真实 Hero 渲染前 `_boot_ph.empty()` 清骨架 |
+| 懒建表 | `ui/app.py` | `init_or_ensure_tables()` → `_ensure_a_share_tables_lazy()`（首屏后执行一次） |
+| 只读冷却/快照回退 | `data/db_core/_connection.py` | `get_read_conn_singleton`：跨进程占库冷却 + 主库被独占时回退 `live_panel/cache/live.duckdb`（只读） |
+| 快照来源对外 | `data/db_core/__init__.py` | 导出 `get_read_source()` / `snapshot_db_path()` |
+| 通知长度 | `core/notification/core.py` | `_MAX_MARKDOWN_CONTENT_BYTES=4000` + `_truncate_markdown_bytes()` + `split_markdown_utf8()` |
+| 发送层兜底 | `core/notification/gateway.py` | `_send_markdown_sync` / `_send_system_markdown_sync` payload 前字节截断 |
+| 归因长文 | `core/paper_trading/attribution.py` | `notify_attribution_report` 改为 `split_markdown_utf8()` 分片发送 |
+| 票源统一一致性 | `core/scan/pipeline.py` / `core/scan/intraday_snapshots.py` | `save_signal_log()` 返回 bool；`__paper_ok__` 改为落库成功后才打标（失败打 `__paper_persist_failed__`） |
+| 展示口径对齐 | `core/scan/pipeline.py` | P4「建议最低分」= `min_pass + _p4_phase_bar`；未达门槛主池行打 `__paper_below_official__`（纯展示） |
+| 拦截日志 | `auto_sniper_daemon.py` | 「票源统一(enforce)：拦 X / 共 Y（非官方=A 域外=B）」 |
+
+### 14.补二.2 环境变量开关（全部有默认值，可回滚）
+
+| 变量 | 默认 | 作用 |
+| --- | --- | --- |
+| `XJ_READ_LOCK_COOLDOWN_SEC` | `3.0` | 主库被其它进程占库时的只读冷却窗口（`0`=关闭该行为） |
+| `XJ_READ_SNAPSHOT_FALLBACK` | `1`（开） | 主库被独占时是否回退到 live_panel 快照库；`0` 关闭 |
+| `XJ_SNAPSHOT_DB` | `live_panel/cache/live.duckdb` | 快照库路径覆盖 |
+| `XJ_SNAPSHOT_MAX_AGE_SEC` | `600` | 快照 mtime 超过该值判陈旧、不用于回退 |
+| `XJ_SNAPSHOT_IDLE_CLOSE_SEC` | `5.0` | 快照连接空闲多久释放句柄（避免卡住 live_panel 每 60s 的 `os.replace`） |
+| `XJ_SNAPSHOT_ROTATE_SEC` | `8.0` | 快照连接最长持有时长，到期轮换 |
+
+### 14.补二.3 怎么改、怎么测、怎么发
+
+- 改 UI：优先在 `ui/theme.py` 加组件/颜色，不要在页面里写裸 CSS 常量；浅色十六进制色一律换深色友好等价（`rgba(255,255,255,.04x)` / `rgba(148,163,184,.1x)` 等）。
+- 改通知：任何 markdown 正文都走 `_truncate_markdown_bytes()`（按字节，非字符）；长报告用 `split_markdown_utf8()` 分片，不要靠截断丢内容。
+- 改模拟盘买入口径：`__paper_ok__` 只在 `save_signal_log()` 返回 `True` 后打；`on_signals` 全程只吃内存行、不查 `signal_log`，**不要**在买入口再引入 DB 读，否则重新引入时序竞态。
+- 测试：`.\_pyenv\venv\Scripts\python.exe -m pytest tests -q`（当前 332 passed）。
+- 重建排版：`.\_pyenv\venv\Scripts\python.exe tools\build_docs.py`；只校验不同步用 `--check`；只白皮书用 `--only wp`；只出 HTML 用 `--no-pdf`。
+
+### 14.补二.4 纪律
+
+- **单写者不破**：UI 与 daemon 仍互斥；快照回退只是让 UI 在 daemon 运行时「可只读看盘」，不改变「写只能有一个进程」。
+- **镜像不改事实**：展示口径对齐（建议最低分=交易门槛）只影响「看」，不影响「买」；`__paper_below_official__` 是纯展示标记。
+- **一致性>数量**：宁可因 DB 抖动少买（落库失败不买），也不买一个 signal_log 里没有的票。
+
+---
+
 ## 十五、附录
 
 ### 附录 A · 常用命令速查
@@ -1646,6 +1695,6 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; & $PY $m 
 
 ---
 
-*文档版本 V33.0-DG2（2026-12-02：版本号一节改为「源头+五处同步」并注明 APP_VERSION 实值仍为 V32.0）｜ 对应系统 V33.0（发布口径）*
+*文档版本 V33.1-DG4（2026-12-17：新增 §14.补二「可用性收口」；页头/页脚版本统一）｜ 对应系统 V33.0（发布口径）*
 *本文档不含任何密钥明文*
 *本文档为工程说明，**不构成投资建议***

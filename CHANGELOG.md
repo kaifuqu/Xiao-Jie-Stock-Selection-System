@@ -2,6 +2,20 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-17 · feat(ui+db+notification+paper)：UI 深色主题 + 首屏提速 + 快照只读回退 + 企微长文分片 + 票源统一一致性（ADR-27）
+
+**背景**：系统处于「负期望 + 证据不足」的如实汇报期，本轮把「看盘 / 排障 / 推送」三条人机界面做可靠，**不改任何选股评分 / 战法阈值 / 买卖规则 / 风控参数**。
+
+- **UI 主题化**（`35d5ca9`）：新增 `ui/theme.py`（Hero/KPI/小节/胶囊/骨架屏）与 `.streamlit/config.toml`（`base=dark`）；`inject_custom_css` 委托 `theme`；三个子页接入；全站浅色 pandas Styler 单元格统一改深色友好配色。
+- **首屏提速**（`35d5ca9`/`ad35540`）：骨架屏先出框架后填数据；`init_or_ensure_tables()` 改首屏后懒执行（避免启动即抢 DuckDB 写锁）；只读连接加「跨进程占库冷却」（`XJ_READ_LOCK_COOLDOWN_SEC`）；P1 补水前加读连接可用性闸。
+- **快照只读回退**（`5e355bf`）：主库被 daemon 独占时，只读自动回退到 `live_panel/cache/live.duckdb`（VSS 快照，与 8787 同源、每 60s 刷新）；`read_only` 绝不写、空闲 5s 释放 + 每 8s 轮换避免卡住 live_panel 的 `os.replace`、mtime>600s 判陈旧不用、`XJ_READ_SNAPSHOT_FALLBACK` 可关、页面顶部明示数据来源与年龄。
+- **企微 40058 修复**（`4417848`）：根因是企微 markdown 上限 **4096 字节**而旧实现按 3800 **字符**截断（3800 中文≈11KB 必超）；改 `_MAX_MARKDOWN_CONTENT_BYTES=4000` + `_truncate_markdown_bytes()`（按 UTF-8 字节截、回退多字节安全边界）+ 发送层兜底截断；长报告用 `split_markdown_utf8()` 分片（战法归因报告约 6.4KB→4 段，保留全部内容）。
+- **票源统一一致性**（`3013acd`/`3d634ae`）：拦截日志拆「非官方=A 域外=B」；`__paper_ok__` 改为 `save_signal_log` 落库成功后才打标（失败打 `__paper_persist_failed__` 且不买入），保证模拟盘买入的票一定能回查 signal_log。
+- **展示口径对齐**（`84563ea`）：P4「建议最低分」展示=真实交易门槛 `min_pass + _p4_phase_bar`；未达门槛主池行打 `__paper_below_official__`（纯展示，不改交易）。
+
+**产物**：白皮书新增 ADR-27；开发指南新增 §14.补二「可用性收口」；`pytest tests` 每次改动后各跑一次，均 332 passed。
+**只动表现层与健壮性**，未改评分 / 阈值 / 买卖规则 / 风控参数。
+
 ## 2026-12-02 · docs：第四轮——状态语义「三态 vs 四态」概念矛盾修正 + 头部函数模块前缀
 
 **背景**：第三轮收尾后又对新增的 §11.7「状态语义规范」/「一·补 状态语义规范」章逐句对拍 `data/fetcher/_health_record.py`，发现概念性漂移 2 处、可精确性改进 2 处。
