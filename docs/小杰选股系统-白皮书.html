@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 技术白皮书</h2>
-<div class="sub">V33.0-WP1（2026-12-01 定稿）</div>
+<div class="sub">V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>0 · 一页读懂</a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一 · 设计哲学<span class="s">四条铁律</span></a>
@@ -142,12 +142,12 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div class="kicker">TECHNICAL WHITEPAPER</div>
 <h1>小杰AI选股系统 Pro<br><span>技术白皮书</span></h1>
 <p class="lead">为什么这样设计 · 当前状态 · 已知限制 —— 每个数字可追溯，每个样本够不够都明说。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.0-WP1（2026-12-01 定稿）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">技术白皮书 ｜ V33.0-WP1（2026-12-01 定稿）</div>
+<div class="pt-sub">技术白皮书 ｜ V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">0</span><span class="t">一页读懂</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">一</span><span class="t">设计哲学</span><span class="s">四条铁律</span></li>
@@ -188,7 +188,8 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <tr><td>原子战法</td><td><b>69 条</b>（P2 4 / P3 15 / P4 17 / P5 33）+ P1 综合评分 + P5-00 防伪 mask</td></tr>
 <tr><td>守护进程</td><td>24×7 单实例，京东自调度链 + 错过整分自动补跑</td></tr>
 <tr><td>模拟盘</td><td>ATR 阶梯 v3 已上线（<code>exit_mode: atr</code>），<code>rule_version: v2026-12-01A</code></td></tr>
-<tr><td>实盘放行</td><td><b>未放行</b>（<code>go_live_gate.json</code>：349 笔 / 悲观期望 −2.82%/笔 / PF 0.18 / 5 张红牌）</td></tr>
+<tr><td>实盘放行</td><td><b>未放行</b>（<code>go_live_gate.json</code>：619 笔 / 悲观期望 −0.62%/笔 / PF 0.72，2026-12-16 18:30 口径）</td></tr>
+<tr><td>战法体检</td><td><b>69 条注册 / 45 条有触发 / 24 条从未触发</b>（2026-12-17；<code>python tools\strategy_audit.py</code>，详见 §10.4c）</td></tr>
 <tr><td>项目停机条件</td><td>学费回撤 12% / 反证判卷日 2027-01-25（写死在 <code>core/paper_trading/governance.py</code>）</td></tr>
 </table>
 <div class="box note">
@@ -677,6 +678,10 @@ obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 →
 <tr><td>P5</td><td><b>33</b></td><td>P5-01 ~ P5-33（+ P5-00 防伪 mask，不计）</td><td><code>core/strategies/p5_postmarket_screener.py</code></td></tr>
 <tr><td><b>合计</b></td><td><b>69</b></td><td>—</td><td>—</td></tr>
 </table>
+<div class="box note">
+<b class="t">机器校验（2026-12-17 新增）</b>
+<p>本表的权威清单已由 <code>core/strategy_catalog.py</code> 从源码解析并在自测中<b>断言 <code>4/15/17/33 = 69</code></b>；配套判卷工具 <code>tools/strategy_audit.py</code>（只读）会同时输出触发诊断表与逐战法体检表。任何新增/删除战法若未同步注册表，自测与体检表会立刻暴露（注册数 ≠ 69）。</p>
+</div>
 <h3>5.2 P3 分档映射（代码里的 <code>_p3_hit_tier_cn</code>）</h3>
 <table class="tbl">
 <tr><th>分档</th><th>战法</th></tr>
@@ -1152,9 +1157,17 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <tr><td>3</td><td>模拟盘实盘化</td><td><code>paper_order</code></td><td>真金白银口径的净胜率 / 止损率 / 止盈率 / 平均持仓天数</td><td><code>ui/pages/1_模拟盘.py</code></td></tr>
 </table>
 <p><b>三条链路的样本会重叠，胜率不可直接相加或做差。</b> 实践建议：<b>先看链路 2</b>（口径最诚实，悲观口径直接决定能否上真钱）→ 再看链路 3（离真金白银最近，整手/T+1/涨跌停/费用全算了）→ 链路 1 适合做大样本、跨池、跨时段的横向对比。</p>
-<h3>9.10 模拟盘页面：八个栏目 × 数据契约 × 判读口径</h3>
+<h3>9.10 模拟盘页面：三屏 Tab × 数据契约 × 判读口径（2026-12-17 改版）</h3>
 <p>页面入口 <code>ui/pages/1_模拟盘.py</code>（multipage），渲染逻辑全部在 <code>ui/paper_trading_panel.py</code>。<b>页面本身零业务判断</b>：不写库、不下单、不触发回填，唯一数据源是 <code>core.paper_trading.reporting.build_snapshot()</code>（只读 DuckDB）。打开时先检查 <code>DAEMON_LOCK_FILE</code>，daemon 在跑则整页 <code>st.stop()</code>（DuckDB 单写者保护）。</p>
-<p>自上而下八个栏目，每个栏目回答一个问题：</p>
+<p><b>2026-12-17 起页面改为三个 Tab</b>（同一份快照，不新增任何读库调用）：</p>
+<table class="tbl">
+<tr><th>Tab</th><th>回答的问题</th><th>数据来源</th></tr>
+<tr><td>🅰️ 今日该不该买</td><td>「今天闸门让不让开新仓？出了几个信号、被拦在哪？」</td><td><code>snapshot.today</code>（新增块：<code>gates</code> / <code>signals_today</code> / <code>orders_today</code> / <code>skip_reasons</code> / <code>pending</code> / <code>buys_today</code> / <code>sells_today</code>）</td></tr>
+<tr><td>🅱️ 买了什么</td><td>「今天买了什么、现在持仓怎样？」</td><td><code>account</code> + <code>today.buys_today</code> + <code>positions</code></td></tr>
+<tr><td>🅲 错了没</td><td>「今天卖飞/挨刀在哪、历史战绩如何？」</td><td><code>account</code> + <code>today.sells_today</code> + <code>trades</code> + <code>leaderboard</code> + <code>equity</code> + <code>fee_summary</code></td></tr>
+</table>
+<p><code>today</code> 块由 <code>reporting._build_today()</code> 生成：闸门六个状态文件（实盘门禁 / 学费回撤 / 止血阀 / H1 情绪 / 盘中熔断 / 总控）+ 今日 <code>signal_log</code>/<code>paper_order</code> 计数 + SKIP 原因 top8 + P5 待执行队列 + 今日买入/卖出明细；全部独立 <code>try/except</code>，缺文件按空态（不报红）。</p>
+<p>下面是三个 Tab 里<b>逐段渲染的明细栏目（原八栏目拆入对应 Tab）</b>，每个栏目回答一个问题：</p>
 <table class="tbl">
 <tr><th>#</th><th>栏目</th><th>回答的问题</th><th>数据契约（snapshot 键 → 字段）</th></tr>
 <tr><td>0</td><td>♻️ 刷新实时报价</td><td>「盘中我想看最新浮盈」</td><td>按钮翻转 <code>paper_force_quotes</code>，本次 rerun 即用 <code>_fetch_quotes_for_positions()</code> 覆盖持仓现价；缓存由模块级 <code>@st.cache_data(ttl=10)</code> + <code>cache_salt</code> 控制（<b>不能</b>把缓存函数定义在渲染函数体内——那样每次 rerun 都是新 key，缓存永不命中，刷新按钮形同虚设）</td></tr>
@@ -1334,6 +1347,37 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <tr><td>红牌战法</td><td>5 张（P5-07/19/09/08/16）</td></tr>
 <tr><td>运行 config hash</td><td><code>1ef38748</code>（LKG = <code>11bdb67d</code>）</td></tr>
 </table>
+<h3>10.4b 当前实验状态（2026-12-14 更新）</h3>
+<table class="tbl">
+<tr><th>项</th><th>值</th></tr>
+<tr><td>累计平仓回合</td><td>524（<code>go_live_gate.json</code>，12-14 18:30 口径；<b>仍不许下结论</b>：独立日 32 &lt; 60）</td></tr>
+<tr><td>悲观期望</td><td>−1.22%/回合（CI 下界 −1.54）</td></tr>
+<tr><td>PF</td><td>0.52（门限 ≥1.3）</td></tr>
+<tr><td>放行结论</td><td>未放行（6 条阻断理由，含 2 张红牌）</td></tr>
+<tr><td>红牌战法</td><td>2 张（P5-19 n=62/−1.13%、P5-08 n=175/−1.01%；旧 5 张中 3 张已清）</td></tr>
+<tr><td>T1 出场空间</td><td><b>已判负封存</b>（ADR-19；三组全败，B 组加宽腿更差）</td></tr>
+<tr><td>T4 简单动量基线</td><td><b>正式反证 → 分支 C</b>（ADR-21；月度正超额 4/8 &lt; 6/8，n=9847）</td></tr>
+<tr><td>agent 研究层</td><td>A2 审查卡已上线（ADR-20）；A1/A3 按分期推进</td></tr>
+</table>
+<h3>10.4c 当前实验状态（2026-12-17 更新：A 实验 + 战法体检）</h3>
+<p><b>A · 入场时序对照实验（provisional，ADR-25）</b></p>
+<p>同一套出场/费用口径（ATR 阶梯 v3 + 悲观滑点 +0.49pp/边），只换「买入时点」，n=768 条信号、34 个交易日：</p>
+<table class="tbl">
+<tr><th>臂</th><th>悲观 n</th><th>悲观 PF</th><th>悲观期望/笔</th><th>独立日</th><th>判定</th></tr>
+<tr><td>A 信号价（P3/P4 现口径）</td><td>607</td><td>0.43</td><td>−1.523%</td><td>32</td><td>未达标</td></tr>
+<tr><td>B 次日开盘（门禁主口径）</td><td>599</td><td>0.52</td><td>−1.231%</td><td>31</td><td>未达标</td></tr>
+<tr><td>C 次日收盘（延迟代理）</td><td>562</td><td>0.37</td><td>−1.761%</td><td>31</td><td>未达标</td></tr>
+<tr><td>D 回踩 1% 限价（no_fill 223）</td><td>454</td><td>0.55</td><td>−1.093%</td><td>30</td><td>未达标</td></tr>
+</table>
+<p>配对（vs B，乐观口径）：D <b>+0.538pp</b> / A −0.451pp / C −0.409pp。<b>四臂悲观期望全负、无一跨过预注册门槛（PF≥1.2 / 期望≥+0.15% / 独立日≥60）→ 只调入场时点不足以把期望拉正</b>；D 臂成交率约 67%，高收益伴随空仓机会成本。产物：<code>docs/REPLAY_ENTRY_TIMING.md</code> + <code>tools/replay_entry_timing.py</code>。</p>
+<p><b>战法体检与淘汰判卷（ADR-26）</b></p>
+<ul>
+<li>69 条注册 / 45 条有触发 / <b>24 条从未触发</b>；已评估 n≥20 的仅 6 条（P5-07 82、P5-09 79、P5-08 59、P5-17 57、P5-18 40、P4-06 27）；</li>
+<li>按预注册判据（净期望 ≥+0.15%/笔 且 PF ≥1.2 且胜率 ≥50% → 保留），当前仅 <b>P4-06 判「保留（达标）」</b>（n=27，T+2 净期望 +0.265%/笔，PF 1.49）；其余为观察/样本不足；</li>
+<li><b>P2 四臂全 0 与 P3-01/04/07 0 触发</b>：均为「停用候选（待诊断）」，不是判死——数据侧证据指向「票源被 P1 前置闸收窄（<code>block_on_p1_smooth_fail=true</code>）+ 竞价快照表 0 行 / 扫描窗口有限」，需先做放行影子对照（诊断四步见 runbook）；</li>
+<li>停用机制：<code>config.yaml → strategies.disabled_ids</code>（只拦新开仓、<code>signal_log</code> 照常落库保样本），引擎买入/P5 入队双入口拦截；</li>
+<li>产物：<code>docs/STRATEGY_TRIGGER_DIAG.md</code>、<code>docs/STRATEGY_SCORECARD.md</code>、<code>docs/STRATEGY_AUDIT_RUNBOOK.md</code>、<code>tools/strategy_audit.py</code>；<code>pytest</code> 332 passed。</li>
+</ul>
 <hr class="sep">
 </section>
 <section class="ch" id="sec11" style="--ch:#78350f">
@@ -1357,6 +1401,8 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <tr><td>每 150 秒</td><td>P3 盘中扫描（09:30–11:30、13:00–14:30）</td><td>—</td></tr>
 <tr><td>14:31 / 36 / 41 / 46 / 51</td><td><b>P4 盘尾五拍</b></td><td><code>wait_for_lock_sec=900</code></td></tr>
 <tr><td>15:05</td><td>模拟盘收盘结算</td><td>90 min</td></tr>
+<tr><td>15:10</td><td>盘后复盘（人话复盘 + 可选 LLM 点评）推送</td><td>120 min</td></tr>
+<tr><td>15:12</td><td>每日一句话（负期望止血 + 数据健康）推送</td><td>120 min</td></tr>
 <tr><td>18:30</td><td><b>信号 T+N 回填</b>（三步链）</td><td>120 min</td></tr>
 <tr><td>18:45</td><td>战法效果榜推送</td><td>120 min</td></tr>
 <tr><td>19:45</td><td>晚间日线增量同步（含补洞 + 指数同步 + 估值同步）</td><td>60 min</td></tr>
@@ -1671,6 +1717,160 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <p><b>决策</b>：面对 A 股量化脉冲生态（截面共振 + 分钟级诱多 + T+1 放大劣势），先落两本只读观测账本（<code>data/slippage_ledger.py</code> 滑点账本 + <code>data/pulse_shadow.py</code> 脉冲影子账本），防护参数以影子标记（<code>would_block</code>）形式记账；<b>enforce（脉冲冷却/时段黑名单/限价偏移上限）必须等两周账本数据 + 用户签字后另行上线</b>。</p>
 <p><b>理由</b>：①追涨结构天然是负期望（追进去的人就是量化出货的对手盘），但「预测哪次是诱多」没有先验答案，只能用自己的样本验证；②任何成交行为变更都会污染正在进行的 cohort 实验——观测零成本，enforce 需要证据。</p>
 <p><b>判据（上线候选）</b>：账本中「快脉冲组 vs 慢启动组」的 T+N 收益差显著为负 → 升 enforce（带一行回滚 + 新 cohort 标签）；若差异不显著 → 维持记账，不白花执行成本。</p>
+<h3>ADR-18 · 90 分的定义与 scoreboard 纪律（2026-12-10 冻结）</h3>
+<p><b>定义（两级制，防单边刷分）</b>：90+ ⇔ <code>min(工程, 交易) ≥ 90 ∧ (工程+交易)/2 ≥ 90 ∧ 同取自一份 scoreboard 快照</code>；<code>88 ≤ min &lt; 90</code> → <b>复核档</b>（不算达标；原 88.5 子句随收紧至 90 一并作废，与分级行统一）。 <b>工程 90</b> = E1–E7 判据全 pass + 连续 10 交易日零红灯；红灯只认五枚举：回归 FAIL / 假失败·静默失败 / 门禁假绿 / 回滚事件 / 同任务双触发。 <b>交易 90（结果约束）</b> = T1 已结案入库（ADR-19：出场空间排除，不要求通过）+ T2/T3 至少一过 + T4 判「可换血」+ 自新 cohort 起 ≥60 独立日 ∧ 样本外悲观口径期望 ≥ +0.15%/笔 ∧ PF(悲观) ≥ 1.3（滚动 20 个有平仓的交易日不低于 1.2）∧ 模拟盘权益峰谷 MDD ≤ 8%（基准：模拟盘账户权益曲线，自 cohort 起点、日频）。 <b>分级（单句合并，消除 88–89 与 88.5–90 边界打架）</b>：<code>88 ≤ min &lt; 90</code> → 复核档（不等于达标）；同时满足资金闸——资金 ≤ 防守本 10%、≥30 独立日强制复评、任一红灯自动停、试水期禁止变更战法与参数——方可进入「小资金试水」；否则仅复核。PF 稳到 1.5 连续两个月 = 91–92 加冕档（不进 90 门）。 <b>纪律</b>：<code>scoreboard.json</code> 只允许 activate / 判卷工具写入，手工改分 = 红牌；判据可改但必须走 ADR 并注明「改了谁受益」；每月一次强制回滚演练。</p>
+<p><b>留痕（2026-12-10，签字前两次收紧，均已外部审稿）</b>：① 初稿交易 90 含「T1 provisional 通过」→ 同日替换为「T1 已结案入库（ADR-19）」：因 T1 按预注册判负、出场空间封存，原前置已成死条款；影响＝门槛收紧，封存实验不再可得分。② min 阈值 88.5 → 90：签字前收紧；受益方＝判卷严谨性，非任何一方刷分。</p>
+<h3>ADR-19 · 死路档案：出场参数空间系统性排除（2026-12-10）</h3>
+<p><b>判决</b>：出场参数空间（leg1/leg2/止损宽度）<b>系统性排除</b>。预注册判据 PF≥1.2 ∧ 悲观期望 ≥ +0.15%/笔；T1 三组实测 A 0.649/0.355/−1.867%｜B 0.661/0.397/−2.21%｜C 0.516/0.251/−2.212%——全败，且距阈值一个数量级。26 个独立日足以<b>拒绝</b>差距 ≥0.55 的假设（样本约束只限制「接受」，不限制「拒绝」——此句进判卷记录，防日后翻案）。</p>
+<p><b>措辞纪律</b>：归档结论必须写作「<b>在场位约束下，任何单一出场参数组合都无法把期望拉过零</b>」——三组 n 不同（493/431/507，槽位反馈致入场集改变），不得表述为「出场逻辑本身更差」。</p>
+<p><b>D 臂证据（同信号·无止损·持 5 日；2026-12-10 v3 同口径配对）</b>：全部同口径、仅取 (ts_code, entry_date) 交集配对——主口径（次日开盘·悲观−悲观，配对 n=432）：A −1.919% vs D −2.279%，<b>Δ=−0.36pp</b>；push 口径（配对 n=164）Δ=−0.70pp；乐观口径（配对 n=434）Δ=−0.45pp。A 平均持仓 4.4 日 vs D 固定 5 日。判读：出场为<b>保护性正贡献（边际，主口径越过 −0.3 判据 0.06pp）</b>；与「出场无责」分支结论等效——两种读法指向同一病灶：<b>入场时序</b>。v2 的 −1.357pp（悲观 D − 乐观 A）属口径错位，<b>已作废</b>；审稿方同日自更正已归档：该指标系口径错位产物，「出场封存」判决由 T1 三组单调反证独立支撑、<b>不依赖 D 臂幅度</b>。现状出场参数即刻封存，微调永久免谈（T1 三组互为单调反证）。</p>
+<p><b>病灶侧写（v3 数字为准，明细见 MFE_MAE_SNAPSHOT.md v3）</b>：基准=信号次日开盘。T+1..T+3（n=522）：MFE p50 <b>+2.33%</b> / p90 5.64%，MAE p50 −1.90%；现行 capture <b>−43.7%</b>；先跌后涨 44.4%；中位到极值第 1 日。T+1..T+5（n=508）：MFE p50 +2.70% / p90 7.25%，MAE p50 −2.63%；capture −37.7%；MFE&lt;摩擦线(0.85%) 占比 <b>14.4%</b>（v3 重算；旧 23.4% 属 v2 push 基准样本，作废）。<b>入场有肉、捕获为负、肉与刀都在第 1–2 天</b>（67.5% STOP 出场率佐证）＝量化脉冲/追高入场画像，与 ADR-17 同源。T4 判卷须披露脉冲标签作为协变量。</p>
+<p><b>重开条件</b>：入场端或费用模型发生质变；或新 cohort 样本 ≥200 笔且<b>重新预注册</b>（预注册文件先行落盘）。届时任何想回来调腿的人，先过预注册的门。</p>
+<p><b>T2 预期管理（预注，2026-12-10）</b>：MFE 低于摩擦线的占比仅 <b>14.4%</b>（v3·T+1..T+5 窗口重算；旧 23.4% 属 v2 push 基准样本，作废）⇒ 摩擦闸预计几乎不拦票 ⇒ 差集大概率读不出 2% 显著性 ⇒ T2 大概率 null。照流程预注册执行；<b>null 不得成为调门槛的理由</b>。 <b>T4 参照线（预注，2026-12-10）</b>：T4（基线入场·持5日·无止损）必须<b>显著优于</b> D 参照线（非配对全人群 −2.134%/笔；配对主口径 −2.279%/笔），否则「入场更好」仅是「入场不同」；判卷表并列两线。</p>
+<h3>ADR-20 · Agent 研究层章程（2026-12-14 冻结）</h3>
+<p><b>定位</b>：确定性主干（P1–P5 扫描 → 黄金门禁/四闸 → paper engine → go_live_gate）之外，加一层<b>只读研究层</b>，用 3 个 agent 压缩「研究→验证→判卷」的周期。<b>不重写系统、不改主干一行</b>——487 笔证据资本与 ADR-01~19 纪律全部保留。</p>
+<p><b>编制（3 个，不多不少）</b>：</p>
+<ul>
+<li><b>A1 情报侦察</b>：新闻/公告获取管道——抓取 → 去重 → ts_code 实体对齐 → 影响分级；公告日历（财报日/解禁/除权/指数调仓）。写入独立 <code>news.duckdb</code>（A1 未上线前 A2 卡片如实标注"新闻不可用"）。</li>
+<li><b>A2 个股分析师</b>：输入一只股票 → 从快照库组装证据（技术位/信号上下文/持仓上下文/财报/同类交易类比/新闻命中）→ 结构化<b>审查卡</b>。已上线：<code>python tools/analyze_stock.py &lt;代码&gt;</code>。</li>
+<li><b>A3 复盘师</b>：每笔平仓复盘叙事 + 日归因 + 周判卷材料草稿（红绿清单/回滚事件/下周排期），P4 阶段上线。</li>
+</ul>
+<p><b>三条硬边界（违反即红牌）</b>：</p>
+<ol>
+<li>agent <b>永不写主库</b>：只读 VSS 快照副本（与 live_panel 同一链路），自有账本写 <code>data/runtime/agent/</code>；DuckDB 单写者铁律不动；</li>
+<li>agent <b>永不进入下单判定</b>：输出一律 advisory（卡片/简报/推送附加段），<b>不改 gate 数值、不改仓位、不改止损</b>；卡片措辞只允许"仅研究"档，禁止"买入/卖出"字样；</li>
+<li><b>单进程 + 一键关停</b>：agent 逻辑不常驻多进程；<code>config.agent.enabled=false</code> 即全量关停，不影响任何交易路径。</li>
+</ol>
+<p><b>证据契约</b>：每份产出必须带 <code>evidence</code>（source+ref）、<code>model</code>、<code>prompt_version</code> 三元组，缺任何一项即审计失败；无证据结论一律无效；引用必须可解析到本地行/本地新闻库，解析失败即降级（幻觉护栏）。台账：<code>data/runtime/agent/agent_ledger.jsonl</code>（一卡一行）。</p>
+<p><b>模型路由</b>：<code>core/agent/gateway.py</code>，OpenAI-compatible 多后端按角色路由（vibe 本机/DeepSeek/其它均可）；无配置或调用失败一律降级模板叙事，绝不抛出、绝不阻塞。<b>模型换代 = 新 cohort</b>，旧台账不做横向比较。</p>
+<p><b>分期</b>：P0 章程（本 ADR）→ P1 网关 → P2 新闻管道（A1）→ P3 分析师（A2，已先行）→ P4 体检+复盘（A3）→ P5 治理（预算闸/golden quiz）。每个 agent 上线前 shadow ≥20 个交易日；agent 结论在样本 &lt;100 时只写 provisional，<b>不得用于任何交易决策</b>。</p>
+<h3>ADR-21 · T4 基线判卷：正式反证 → 外壳转低换手 fallback（2026-12-15）</h3>
+<p><b>预注册</b>（跑数前冻结，<code>data/runtime/agent/t4_prereg.json</code>）：20 日新高 + 成交额前 20% + 不破 MA20，次日开盘入场，持 5 交易日收盘出场，悲观成本 1.291pp/笔；判据：8 个月窗口中月净超额为正 ≥6/8 → 可换血；否则正式反证。</p>
+<p><b>基准降级披露</b>：预注册原文「60/40 = 中证2000/沪深300」不可计算（本地 <code>index_daily</code> 无中证2000）。按「基准降级必须披露」规则：主口径改用同宇宙等权（预注册允许形态之一），备口径沪深300，两口径均入报告，判据按主口径执行。</p>
+<p><b>结果（2026-04 ~ 2026-11，宇宙 2147 只，n=9847 信号）</b>：单笔净均值 −1.37%，单笔净超额 −0.081%/笔；月度正超额 <b>4/8</b>（04/05/06/10 正，07/08/09/11 负）。<b>判卷：正式反证 → 分支 C</b>（U18 判卷模板中已预写的坏情况退出路径）。</p>
+<p><b>后果</b>：</p>
+<ul>
+<li>不再在"20日新高类基线"上做换血假设的追加实验；外壳转向<b>低换手 fallback 组合</b>（分支 C：20–30 只低换手 + 宽基/红利）成为候选主路径；</li>
+<li>与 ADR-19（出场空间排除）叠加：短线程的"出场端"与"简单动量基线"两侧均已证伪，方向收窄为「入场时序/事件驱动」与「分支 C 低换手」两条；</li>
+<li>agent 研究层（ADR-20）的价值定位随之切换：优先服务分支 C 的筛选与判卷速度，而不是短线战法的微调。</li>
+</ul>
+<p><b>重开条件</b>：补齐中证2000 指数数据后按原预注册基准复判；或宇宙扩到全 A（当前仅本地跟踪池 2147 只）；或新 cohort ≥200 笔且<b>重新预注册</b>。报告：<code>docs/REPLAY_T4_BASELINE.md</code>。</p>
+<h3>ADR-22 · Agent 研究层落地：A1/A3/调度器/治理（2026-12-15）</h3>
+<p><b>落地清单</b>（ADR-20 章程的全部剩余项，全部只读、单进程、不碰 daemon 主干）：</p>
+<ol>
+<li><b>A1 情报侦察已上线</b>（<code>core/agent/news_scout.py</code>）：</li>
+<ul>
+<li>抓取：东方财富 7x24 + 新浪财经滚动（公开 JSON、6 秒超时；失败只记错误不抛出）；</li>
+<li>去重：标题归一化哈希 + <code>news.duckdb</code> 唯一约束；<b>稳态实测 dedup_rate = 1.0</b>（第二轮 50 抓取 0 新入库）；</li>
+<li>实体对齐：<code>dim_security</code> 名称（≥3 字）与 6 位代码正则双通道，链接自洽率实测 1.0；</li>
+<li>影响分级：关键词规则（重大/一般/噪音）+ 分数 + 理由，全部可审计；</li>
+<li>公告日历：法定披露窗口推导（<code>ann_calendar</code>）+ 指数调仓静态日；<b>解禁/除权数据源缺失，已在表结构与报告中如实披露</b>；</li>
+<li>覆盖度：候选票（持仓 ∪ P5 名单）5 日覆盖率随轮询累积，写入 <code>news_run_summary.jsonl</code>（首日 0%，属冷启动预期，验收口径为连续 5 日 ≥80%）；</li>
+<li>重复推送 0：A1 默认不推送（只写库与简报文件），符合"通知通道单向性"。</li>
+</ul>
+</ol>
+<ol>
+<li><b>A3 复盘师已上线</b>（<code>core/agent/postmortem.py</code>）：</li>
+<ul>
+<li>日报（15:06）：当日平仓逐笔叙事 + 胜率/实现盈亏/最大赢家与输家/出场原因分布/MFE 均值；</li>
+<li>周报（周五 16:00）：判卷材料草稿（闸门硬数字/红牌/实验状态指针/agent 状态/下周排期骨架）；</li>
+<li>每个草稿内嵌 <code>&lt;!-- self_check: {...} --&gt;</code> 机检块，golden quiz 可对账"叙事与库是否脱节"；文件头强制"草稿·签字前不得外发"。</li>
+</ul>
+</ol>
+<ol>
+<li><b>调度器已上线</b>（<code>agent_worker.py</code> + <code>start_agent_worker.bat</code>）：</li>
+<ul>
+<li>任务表：<code>news_poll</code>（08:30–15:30 每 30 分钟 + 19:00）、<code>morning_brief</code>（08:50）、<code>cards_p5</code>（20:10）、<code>daily_review</code>（15:06）、<code>weekly_draft</code>（周五 16:00）、<code>calendar_refresh</code>（19:01）；</li>
+<li>幂等键（日期+任务+槽位）存 <code>data/runtime/agent/worker_state.json</code>，重跑不重复；</li>
+<li>单进程循环（20 秒检查），每任务异常隔离；不 import daemon 任何模块。</li>
+</ul>
+</ol>
+<ol>
+<li><b>P5 治理已上线</b>（<code>core/agent/governance.py</code> + <code>tools/agent_golden_quiz.py</code>）：</li>
+<ul>
+<li>预算闸：调用数/Tokens 双日额度（默认 200 次、200 万 tokens，环境变量可调）；<b>超限即拒答降级模板——对 agent fail-closed，交易路径从不经过网关</b>；</li>
+<li>用量台账：<code>data/runtime/agent/gateway_usage.jsonl</code>，一调用一行；</li>
+<li>golden quiz（季度卷）：A2 = 100 笔已平仓交易用 <code>as_of</code> 历史切片重建"买入前夜审查卡"，判词方向命中率 ≥55% 且 n≥60 为过；A1 = 去重率 ≥95% + 链接自洽 100%（+20 条人工抽检导出，不计分）；A3 = 草稿 self_check 与库内重算逐项一致；</li>
+<li>首卷实测（2026-12-15）：<b>A1 通过</b>（dedup 1.0 / 自洽 1.0）、<b>A3 通过</b>、<b>A2 provisional</b>（命中率 75.9% 但 n=54&lt;60，按纪律不得判 pass）→ <code>agent_status.json</code> 如实落档。</li>
+</ul>
+</ol>
+<ol>
+<li><b>vibe 模型联调完成</b>（网关 <code>core/agent/gateway.py</code>）：</li>
+<ul>
+<li>端点：本机 <code>127.0.0.1:9182</code>（OpenAI-compatible，<code>/v1/models</code> 与 <code>/chat/completions</code> 均通）；</li>
+<li>修复两处：载荷显式 <code>stream:false</code>（该端点默认流式 SSE，不关会解析失败）；<code>analyze()</code> 内补延迟导入 <code>gateway</code>（此前 NameError 被 <code>except</code> 静默吞掉导致永远走模板）；</li>
+<li>实测：<code>narrative_source=llm</code>、<code>model=default</code>、延迟 33–89ms，用量与台账均落档；</li>
+<li><b>如实披露</b>：<code>default</code> 模型当前返回占位内容（"hi"，prompt_tokens=1），协议链路已验证无误，<b>需在 vibe 端选择一个真实模型 id</b> 才能产出实质叙事；网关 5 秒超时对冷启动偏紧，如遇降级可调大（代码内 <code>timeout_s</code> 参数化）。</li>
+</ul>
+</ol>
+<p><b>红线复核（全部未破）</b>：agent 不写主库 ✓（只写 <code>data/runtime/agent/</code> 与独立 <code>news.duckdb</code>）｜advisory 不改 gate ✓｜单进程 ✓｜预算熔断对交易 fail-open、对 agent fail-closed ✓｜无 evidence/model/prompt_version 三件套的输出视为无效 ✓。</p>
+<h3>ADR-23 · 多模型共识面板（2026-12-16 新增，advisory）</h3>
+<p><b>动机</b>：单模型/单视角容易"自信地错"。引入<b>多模型独立表决</b>降方差：对一只票请 3 家不同厂商的强模型各自裁决，<b>≥2 家判定「小仓位买入」才模拟买入</b>。</p>
+<p><b>规则（以代码为准）</b>：</p>
+<ul>
+<li>3 家默认 <code>claude-opus-5-5-xhigh</code> / <code>gpt-6.2-sol</code> / <code>gemini-4-neon</code>（本机 vibe 网关，强制流式 SSE；非流式该端点只回占位，故必须流式）。</li>
+<li>每家返回结构化 JSON <code>{action, position_pct, confidence, reason}</code>；<code>parse_verdict</code> JSON 优先、中文关键词兜底。</li>
+<li><b>计数口径</b>：<code>action=buy 且 position_pct≤small_max(默认40)</code> 才计"同意小仓位买入"；解析失败/超时/占位=弃权；buy 无仓位不计入（保守）。<code>≥min_buy_votes(默认2)</code> 才判 <code>buy</code>，模拟仓位取同意者最小值（保守）。</li>
+<li>LLM 全不可用 = 整面板 <code>no_buy</code>（绝不盲目买入）。</li>
+</ul>
+<p><b>接入（全部 advisory，不改 gate/仓位/止损）</b>：</p>
+<ol>
+<li><b>每日 P5 推送</b>：daemon <code>_push_top_scores("p5", …)</code> 只读当日面板结果缓存文件（<b>不 import agent 代码</b>）追加 <code>多模型共识(advisory)：…</code> 行；面板另发一条 advisory 摘要推送（受通知总闸/企微总控/演练旁路三重约束）。</li>
+<li><b>审查卡/晨报</b>：<code>cards_p5</code>(20:30) 与 <code>morning_brief</code> 把 advisory 文案写入卡片 JSON 与简报。</li>
+<li><b>模拟买入接入模拟盘（长期跟踪）</b>：agent 层达 buy 时写"交接队列"（<code>data/runtime/agent/panel_paper_queue.jsonl</code>，<b>不写主库</b>）；daemon 在 09:26 结算挂钩 <code>paper_settle_pending_safe</code> 内经 <code>core/paper_trading/panel_bridge.py</code> 消费队列、用实时价近似成交、<code>engine.on_signals("panel", rows)</code> 进 <code>paper_order/paper_position</code>，复用现有出场阶梯与净值跟踪（引擎池白名单新增 <code>panel</code>）。</li>
+<li><b>命中率观察</b>：<code>evaluate_panel_paper</code>（T+1/T+3/T+5）+ <code>record_observation</code>；样本≥30 且 T+3 胜率≥55% 才建议<b>人工复核后</b>小幅提权，<b>绝不自动改权重</b>。</li>
+</ol>
+<p><b>开关</b>：<code>config.yaml → model_panel.enabled</code> 或环境变量 <code>MODEL_PANEL_ENABLED=1</code>（默认关闭，避免自动计费）；<code>start_agent_worker.bat</code> 已设为 <code>1</code>。</p>
+<p><b>红线复核</b>：agent 只写 <code>data/runtime/agent/</code> ✓｜主干只在 daemon 侧消费队列时经引擎写模拟盘（单写者不破）✓｜面板结论只进 advisory 段，不参与任何执行判定 ✓｜无证据/模型元信息的结论无效 ✓。</p>
+<p><b>诚实边界</b>：面板是"降方差的研究投票"，<b>不保证盈利</b>；LLM 理由可能事后编造，故强制结构化字段并保守计票；仿真买入以实时价近似成交，非真实撮合；命中率需累积足量样本才可信。</p>
+<h3>ADR-24 · 自我进化学习闭环（2026-12-16 新增，P0）</h3>
+<p><b>动机</b>：把"会反省"接成"<b>受控的进化闭环</b>"。没有闭环，反思只是报表；有了闭环但无护栏，就会"自动过拟合近期噪声、越进化越亏"。所以先做"评估做成真的 + 受控回放验证"，不做自动改参。</p>
+<p><b>闭环（全部 agent 侧、不写主库、不改生产配置）</b>：</p>
+<pre>① 入库  decisions.jsonl + 真实 signal_log → fact_decision_log（agent 自有 DuckDB）
+② 回填  T+1/T+3/T+5 + MAE代理(min(t1,t3,t5)) + hit（与 outcome 同口径）
+③ 归因  按 strategy|regime|action 汇总 n / 胜率 / 均值
+④ 提案  胜率→乘法系数(55%→1.00,70%→1.15,45%→0.90)，guardrails.clamp_adjustment 夹逼±10%/次，
+        样本&lt;min_sample(默认20)不提案 → proposals.json（只建议）
+⑤ 影子  冠军(中性) vs 挑战者(提案) 反事实回放 + guardrails.should_promote → learning_state.json（只给结论）
+⑥ 漂移  整体基线 vs 最近窗口，掉超阈值→回滚/降级建议（guardrails.detect_drift），写事件审计</pre>
+<p><b>模块</b>：<code>decision_log_db.py</code>（自有 DuckDB <code>data/runtime/agent/decisions.duckdb</code> / 表 <code>fact_decision_log</code>，避开主库单写者）｜<code>proposal.py</code>（受控提案）｜<code>shadow_compare.py</code>（记录级反事实回放）｜<code>learning.py</code>（编排 <code>run_nightly</code>）。接入 worker <code>self_think_nightly</code>（21:05），<code>SELF_THINK_LEARN_ENABLED=0</code> 可关。</p>
+<p><b>纪律红线（为什么不能"全自动进化"）</b>：</p>
+<ul>
+<li><b>提案 ≠ 应用</b>：任何提权/降权都需人工签字 + 真实影子盘 ≥ 若干交易日无回归才落地；本版只产出"建议稿"。</li>
+<li><b>样本不足一律不动</b>：n &lt; min_sample 不提案；挑战者样本 &lt; MIN_CHALLENGER_SAMPLE 不晋级。</li>
+<li><b>幅度夹逼</b>：单次变体相对量 ≤ ±10%，防止一次大改带歪系统。</li>
+<li><b>可回滚</b>：漂移触发的是"建议回滚/降级"，事件全审计（<code>guardrails_events.jsonl</code>）。</li>
+<li><b>诚实边界</b>：影子对比是"记录级反事实回放"、非真实撮合；主指标暂为扣费前前瞻收益 + MAE 代理，<b>净超额/基准/成本/survivorship/多测纪律是更大的杠杆，尚未接入</b>（见第十三章）。"正确率单调上升"不可承诺——市场会变、边缘会衰减，目标是稳健、可回滚、不犯大错。</li>
+</ul>
+<p><b>实现增补（2026-12-16，P0-1/2/3 + 网页端）</b>：</p>
+<ul>
+<li><b>净超额/基准/成本</b>：<code>evaluate_outcomes</code> 增加 <code>cost_pct</code>（佣金~0.03%×2 + 印花~0.10% + 滑点(读 <code>slippage_ledger.avg_slip_pct</code>)，封顶1%）、<code>t3_net_ret</code>、<code>bench_t3_ret</code>（沪深300 <code>000300.SH</code> 前瞻，只读快照批量）、<code>excess_t3_ret</code>；<code>summary()/net_stats()</code> 出<b>净超额胜率</b>。这是"评估做成真的"的关键一步（仍未含 survivorship/多测纪律，见第十三章）。</li>
+<li><b>影子门禁（<code>shadow_gate.py</code>）</b>：每晚记一个影子日（净超额/胜率/样本）；<b>累计 ≥20 个交易日且近期净超额为正</b>才 <code>eligible</code>；真正落地需 <b>人工令牌</b>，且只写 <code>config_override.json</code>（覆盖文件），<b>绝不改 config.yaml / 不碰主库</b>。</li>
+<li><b>regime/仓位联动（<code>regime_link.py</code>）</b>：<code>regime_policy × 提案权重 × 影子门禁 → regime_advisory.json</code>（advisory）。</li>
+<li><b>网页端可视化与人工确认（<code>live_panel</code>）</b>：<code>GET /api/evolve</code> 只读展示"决策样本/净超额/影子门禁进度/提案/regime advisory"；<code>POST /api/evolve/apply</code> 是唯一写接口，严格受限（门禁+令牌，只写覆盖文件）；"自我进化"卡片带"人工确认并落 override"按钮。<b>查看随时、确认手动、写入严格</b>。</li>
+</ul>
+<p><b>工程化 · 单写者与 DB 健康（2026-12-16，不换库）</b>：DuckDB 是"单写进程"（非单线程）。系统维持"单写者 + 快照读 + 交接队列"，并在<b>唯一写入口</b>（<code>store.write_transaction</code> / <code>get_write_conn</code>）埋点量化：排队等待、事务时长、慢写次数、撞锁重试、连接打开时长（<code>data/db_core/_write_metrics.py</code> → <code>data/runtime/state/db_write_metrics.json</code>），网页 <code>GET /api/db</code> 只读展示，附主库/WAL/快照体积。判据：写等待/慢写长期近 0 即单写者绰绰有余；仅当出现持续慢写/写等待峰值，才考虑把写进一步收口（批量、短事务、热小表迁 SQLite WAL），<b>而非先换库</b>。</p>
+<h3>ADR-25 · 入场时序对照实验：四臂全负 → 只调买点救不了（2026-12-17，provisional）</h3>
+<p><b>问题</b>：ADR-19 已判定出场参数空间封存（出场无责），病灶指向入场。那么「买得晚一点 / 等回踩」能不能把负期望拉正？</p>
+<p><b>做法</b>：<code>core/stop_rule_backtest.py</code> 扩展入场模式（<code>next_close</code> / <code>pullback_next</code>），新增 <code>tools/replay_entry_timing.py</code>：同一套出场规则（ATR 阶梯 v3）、同一套成本口径，只换买入时点，四臂对照（A 信号价 / B 次日开盘 / C 次日收盘作为「延迟到 09:45」的日线代理 / D 次日回踩 1% 限价），每臂跑乐观与悲观（+0.49pp/边）两档，按 (代码, 信号日) 配对比较。</p>
+<p><b>结果</b>（n=768、34 个交易日）：四臂悲观期望全负（A −1.523% / B −1.231% / C −1.761% / D −1.093%），无一达到预注册门槛（PF≥1.2、期望≥+0.15%/笔、独立日≥60）。配对 vs B：D +0.538pp、A −0.451pp、C −0.409pp。D 臂 223 次 no_fill（成交率约 67%）。</p>
+<p><b>结论与纪律</b>：入场时序有边际改善，但幅度远不足以修正系统性负期望 → 不再沿「调买点」方向追加参数；下一步必须走结构级对照（U15 基线：低换手 + 资金净流入 + 不破 MA20），过不了 6/8 月正超额就转 fallback。本结论独立日 30–32 &lt; 60，只作 provisional，不得据此改实盘规则。产物：<code>docs/REPLAY_ENTRY_TIMING.md</code>。</p>
+<h3>ADR-26 · 战法体检判卷与「停用不删代码」纪律（2026-12-17）</h3>
+<p><b>动机</b>：3 个月实验的产出必须是「逐条战法有证据的保留/停用/删除」，而不是凭印象删代码；且删除前必须保证样本不被冻结、结论可复核。</p>
+<p><b>做法</b>：</p>
+<ul>
+<li><code>core/strategy_catalog.py</code>：从源码解析 69 条注册战法权威清单（自测断言 4/15/17/33=69），并提供 <code>disabled_ids()</code>（读 <code>config.yaml → strategies.disabled_ids</code>，fail-open）与 <code>match_disabled()</code>；</li>
+<li><code>tools/strategy_audit.py</code>：只读产出「触发诊断表」（69 条 × 触发次数/触发日数/最后触发日/被拦原因/字段健康 + P2、P3-01/04/07 专项诊断）与「逐战法体检表」（触发/已评估/胜率/净期望/PF/净超额/最大回撤/样本可信度/现状标签），判据<b>预注册冻结</b>；</li>
+<li>停用机制：引擎买入与 P5 入队双入口拦截 <code>DISABLED_STRATEGY:&lt;id&gt;</code>，<b><code>signal_log</code> 照常落库</b>（样本继续累积、归因与判卷不被冻结）；存量持仓照常出场。</li>
+</ul>
+<p><b>纪律（写死）</b>：</p>
+<ul>
+<li>样本先于结论：n&lt;20 只标「样本不足」，不参与存废裁决；≥60 才算可信；</li>
+<li>0 触发 ≠ 坏战法：先做四步诊断（是否排期 / 是否被 P1 前置闸收窄 / 是否缺字段 / 放行影子对照），确认后才进停用候选；</li>
+<li>停用 ≠ 删除：停用只拦新开仓；观察满一个 cohort 确认无副作用后才归档删除代码，删除前必须留最后一版判卷报告与样本可查；</li>
+<li>只读工具不自动改权重、不自动停用、不自动删；<b>停用清单只由人写 <code>config.yaml</code></b>。</li>
+</ul>
+<p><b>实测（2026-12-17）</b>：69 注册 / 45 有触发 / 24 从未触发；n≥20 仅 6 条；P4-06 判「保留（达标）」（n=27，T+2 净期望 +0.265%/笔，PF 1.49）；P2 四臂与 P3-01/04/07 的 0 触发均记「停用候选（待诊断）」。产物：<code>docs/STRATEGY_TRIGGER_DIAG.md</code>、<code>docs/STRATEGY_SCORECARD.md</code>、<code>docs/STRATEGY_AUDIT_RUNBOOK.md</code>。</p>
 </section>
 <section class="ch" id="sec13" style="--ch:#475569">
 <div class="ch-head" style="border-color:#475569">
@@ -2439,6 +2639,18 @@ breakeven_px = round(entry × (1+0.5%))  # 含费成本
 <tr><td>外盘行情（纳指/日韩/黄金）</td><td><code>data/global_market_quotes.py</code>（Yahoo 主源 + 腾讯/东财降级；纳指 = 期货 23h 实时 + 综合现货，2026-12-08 定版只留纳指）</td></tr>
 <tr><td>净值缺口补录</td><td><code>tools/backfill_equity_manual.py</code>（dry-run → <code>--apply</code>；已清仓仓位回滚 2026-12-07 修复）</td></tr>
 <tr><td>daemon 安全重启（应用需重启生效的变更）</td><td><code>restart_daemon_clean.bat</code> → <code>tools/restart_daemon_clean.ps1</code>（写人停标记→停栈→删标记→启动→50s 自检）</td></tr>
+<tr><td>agent 研究层（章程/角色/红线）</td><td><code>docs/WHITEPAPER.md → ADR-20</code></td></tr>
+<tr><td>agent LLM 网关（多后端路由/降级）</td><td><code>core/agent/gateway.py</code>（OpenAI-compatible；无配置=模板模式）</td></tr>
+<tr><td>agent 输出台账</td><td><code>data/runtime/agent/agent_ledger.jsonl</code>（一卡一行：model/prompt_version/evidence）</td></tr>
+<tr><td>个股审查卡（A2）</td><td><code>python tools/analyze_stock.py &lt;代码&gt; [--llm] [--json]</code> → <code>data/runtime/agent/cards/</code></td></tr>
+<tr><td>新闻/公告管道（A1）</td><td><code>core/agent/news_scout.py</code> → <code>data/runtime/agent/news.duckdb</code>（抓取/去重/实体/分级/日历）</td></tr>
+<tr><td>复盘师（A3）</td><td><code>core/agent/postmortem.py</code> → <code>data/runtime/agent/reports/</code>（日报/周判卷草稿）</td></tr>
+<tr><td>agent 调度器</td><td><code>agent_worker.py</code> + <code>start_agent_worker.bat</code>（幂等键 <code>worker_state.json</code>，与 daemon 并行）</td></tr>
+<tr><td>agent 预算闸与考卷</td><td><code>core/agent/governance.py</code> + <code>python tools/agent_golden_quiz.py [--apply]</code>（台账/状态/quiz）</td></tr>
+<tr><td>接 vibe 本机模型</td><td><code>config.yaml → agent_llm</code> 或环境变量 <code>AGENT_LLM_BASE_URL/MODEL/API_KEY</code>（OpenAI-compatible）</td></tr>
+<tr><td>T4 基线判卷重放</td><td><code>python tools/replay_t4_baseline.py</code> → <code>docs/REPLAY_T4_BASELINE.md</code>（预注册冻结于 <code>data/runtime/agent/t4_prereg.json</code>）</td></tr>
+<tr><td>全能源看板（模拟仓+市场+新闻+agent）</td><td><code>live_panel/start_panel.bat</code> → <code>http://127.0.0.1:8787</code>（VSS 快照，daemon 无感；7 板块：状态/指数/模拟仓/热度/新闻/成交/agent+判卷）</td></tr>
+<tr><td>看板资金流板块</td><td><b>数据源缺失披露</b>：<code>raw_daily_quotes.net_main_amount</code> 等字段全表为空，页面如实标注，不编造</td></tr>
 </table>
 <h3>附录 D · 判断「系统是否在正常工作」的三分钟检查</h3>
 <pre><span class="c"># 1. 启动门禁（daemon 停机窗口跑才有完整结论）</span>
@@ -2490,6 +2702,10 @@ python tools\config_snapshot.py --list</pre>
 <tr><td><a href="EXP_U1_FINAL_SCORE_GATE_20261201.md">EXP_U1</a> / <a href="EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md">EXP_U9</a></td><td>冻结实验结论页</td><td>决策者</td></tr>
 <tr><td><a href="VERDICT_TEMPLATE_U18_20261201.md">VERDICT_TEMPLATE_U18</a></td><td>预注册判卷模板</td><td>决策者</td></tr>
 <tr><td><a href="BIWEEKLY_CHECK_U19_20261201.md">BIWEEKLY_CHECK_U19</a></td><td>双周体检节律</td><td>决策者</td></tr>
+<tr><td><a href="REPLAY_ENTRY_TIMING.md">REPLAY_ENTRY_TIMING</a></td><td>入场时序对照实验（A 实验）结果页（2026-12-17）</td><td>决策者</td></tr>
+<tr><td><a href="STRATEGY_TRIGGER_DIAG.md">STRATEGY_TRIGGER_DIAG</a></td><td>69 条战法触发诊断表（含 P2/P3 0 触发专项诊断）</td><td>开发者 / 决策者</td></tr>
+<tr><td><a href="STRATEGY_SCORECARD.md">STRATEGY_SCORECARD</a></td><td>逐战法体检判卷表（预注册判据）</td><td>决策者</td></tr>
+<tr><td><a href="STRATEGY_AUDIT_RUNBOOK.md">STRATEGY_AUDIT_RUNBOOK</a></td><td>战法停用 → 观察 → 归档删除的纪律与操作</td><td>开发者</td></tr>
 <tr><td><a href="TRADER_DAILY_WORKFLOW.md">TRADER_DAILY_WORKFLOW</a></td><td>交易员每日人工清单</td><td>使用者</td></tr>
 <tr><td><a href="../DEPLOY_NEW_MACHINE.md">DEPLOY_NEW_MACHINE</a></td><td>换机部署</td><td>运维</td></tr>
 <tr><td><a href="../CHANGELOG.md">CHANGELOG</a></td><td>版本变更摘要</td><td>所有人</td></tr>

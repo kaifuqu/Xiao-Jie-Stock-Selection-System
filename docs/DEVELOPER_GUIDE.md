@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 开发指南
 
-> **文档版本**：V33.0-DG2（2026-12-02）
+> **文档版本**：V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）
 > **面向**：要修改本系统代码的人（包括三个月后的你自己）
 > **前置阅读**：[技术白皮书](WHITEPAPER.md) 的第一章（四条铁律）与第十二章（ADR）
 > **核心约定**：本文所有命令以项目根目录 `D:\xiaojie` 为前提；解释器一律用 `_pyenv\venv\Scripts\python.exe`
@@ -173,17 +173,19 @@ core/
 │   ├── honest_report.py       # 诚实体检（乐观/悲观/压力三口径）
 │   ├── attribution.py         # Trade 级归因
 │   ├── postmarket_attribution.py
-│   ├── reporting.py           # 只读快照 + 排行榜
+│   ├── reporting.py           # 只读快照 + 排行榜（含 today 块：三屏数据底座）
 │   ├── schema.py              # 六张表 DDL + 幂等迁移
 │   ├── store.py               # 读写封装（write_transaction / read_query）
 │   ├── twr.py                 # TWR（资金事件账唯一 flow）
 │   ├── reset.py               # 实验重置（confirm=True）
 │   └── daemon_hooks.py        # daemon 挂钩层（异常全吞）
 ├── notification/              # 网关 / 卡片模板 / 脱敏 / DeepSeek
+│                              # + paper_review.py（15:10 盘后复盘）/ daily_pulse.py（15:12 每日一句话）
 ├── pool_manager/              # P1 底仓（single_stock / pool_builder / thresholds / blacklists）
 ├── p1_front_gate.py           # ★ P1 底仓 vs P2–P5 准入解耦
 ├── strategy_intent.py         # ★ 战法意图登记表
 ├── strategy_generations.py    # ★ P5 编号代际（唯一映射）
+├── strategy_catalog.py        # ★ 69 条注册战法权威清单 + 停用清单（disabled_ids / match_disabled）
 ├── red_card_gate.py           # 红牌硬闸
 ├── sentiment_shadow.py        # H1 情绪影子 + entry_gate
 ├── go_live_gate.py            # 实盘放行门禁
@@ -249,6 +251,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 .\_pyenv\venv\Scripts\python.exe core\paper_trading\honest_report.py
 .\_pyenv\venv\Scripts\python.exe core\paper_trading\schema.py
 .\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py
+.\_pyenv\venv\Scripts\python.exe core\strategy_catalog.py
 ```
 
 > **约定**：核心模块的 `__main__` 里放 `_self_test()`。它不连库、不碰网络，只验证纯逻辑边界。这是「改完 10 秒内知道有没有炸」的最快手段。
@@ -283,6 +286,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 | 信号过滤器是否误杀 | `tools/replay_signal_filter.py --full` |
 | 出场规则改动 | `tools/run_stop_rule_backtest.py` + `tools/_test_exit_ladder_v3.py` |
 | 配置是否生效 | `python -c "from core.config_manager import get_p3_intraday_screener_config as g; print(g())"` |
+| 战法体检 / 淘汰判卷 | `python tools\strategy_audit.py` → `docs/STRATEGY_TRIGGER_DIAG.md` + `docs/STRATEGY_SCORECARD.md`（只读，不改权重） |
 
 **策略实验室的正确用法**：找「入池数 / 最高分变化平缓的连续区间（稳健平原）」，**不是**找最优点。最优值往往是个孤立尖峰（过拟合），稳健区间才是能实盘用的。
 
@@ -467,8 +471,10 @@ _P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
 
 | 位置 | 内容 |
 | --- | --- |
+| `core/strategy_catalog.py` 自测 | `python core\strategy_catalog.py`：断言 `4/15/17/33 = 69`（新增/删除战法后注册数不符会立刻报错） |
 | `docs/WHITEPAPER.md` 第五章 | 战法注册表总表（数字 + 编号范围） |
 | `docs/WHITEPAPER.md` 对应池的小节 | 新战法的条件行 |
+| `docs/STRATEGY_TRIGGER_DIAG.md` / `STRATEGY_SCORECARD.md` | 重跑 `python tools\strategy_audit.py` 刷新判卷材料 |
 | `CHANGELOG.md` | 新增条目 |
 
 > **「说明书与注册表脱节，是这套系统里最容易『看着有、其实没跑』的坑。」** —— 这句话已经写在系统说明书里了。
@@ -652,6 +658,7 @@ def decide_exit(...) -> Dict[str, Any]:
 | 战法榜 | `leaderboard[]` | 页面按 SELL 行聚合，精度低于 `attribution.py`（按仓位聚合 + Wilson CI）；页面必须标注「以归因报告为准」 |
 | 净值 | `equity[]` | `daily_pnl_pct` / `cum_return` 是 TWR 口径；`drawdown_pct` 是历史峰值回撤 |
 | 出场原因 | `trades[].exit_reason` | 映射表 `_EXIT_CN`；新增腿标签（`LEG1`/`TRAIL`/`BREAKER_EXIT`…）必须同步补进去 |
+| 今日该不该买 / 今日买卖明细 | `today{...}`（`gates` / `signals_today` / `orders_today` / `skip_reasons` / `pending` / `buys_today` / `sells_today`） | 由 `reporting._build_today()` 生成；缺状态文件按空态，不要自行读 JSON |
 
 **刷新缓存的两个坑（都真实踩过）**：
 
@@ -667,7 +674,7 @@ streamlit run ui/pages/1_模拟盘.py
 # ② 空态回归：停 daemon / 把账户表清空，确认页面走「未初始化」提示而不是红色报错
 ```
 
-> 页面段位与 §9.10 白皮书「八个栏目 × 数据契约 × 判读口径」严格对应；改页面先读那一节。
+> 页面段位与白皮书 §9.10「**三屏 Tab × 数据契约 × 判读口径**」严格对应（2026-12-17 起：🅰️ 今日该不该买 / 🅱️ 买了什么 / 🅲 错了没；原八栏目拆入对应 Tab）；改页面先读那一节。
 
 ---
 
@@ -740,6 +747,18 @@ my_gate_mode: enforce      # 回滚：改成 shadow 即恢复旧行为，无需�
 
 ---
 
+## 七·补、战法淘汰纪律（停用 → 观察 → 归档删除）
+
+3 个月实验的产出是「逐条战法有证据的保留 / 停用 / 删除」。删除代码是**最后一步**，且必须先走过停用观察期。完整剧本见 [STRATEGY_AUDIT_RUNBOOK](STRATEGY_AUDIT_RUNBOOK.md)，这里是开发者视角的五条纪律：
+
+1. **先出判卷材料，再谈处置**：`python tools\strategy_audit.py`（只读）产出 `docs/STRATEGY_TRIGGER_DIAG.md` + `docs/STRATEGY_SCORECARD.md`。判据预注册冻结（n≥20 才谈胜率；保留 = 净期望 ≥+0.15%/笔 且 PF ≥1.2 且胜率 ≥50%），**不得跑完数再改阈值**。
+2. **0 触发先诊断，不判死**：按 runbook 四步走（是否排期 / 是否被 P1 前置闸收窄 / 是否缺字段 / 放行影子对照）。当前已知：`block_on_p1_smooth_fail=true` 会大幅收窄 P2–P5 票源；竞价快照表 0 行会让 P2 类战法恒假。
+3. **停用只拦交易层，样本必须继续累积**：人工写 `config.yaml → strategies.disabled_ids`；引擎买入与 P5 入队双入口拦 `DISABLED_STRATEGY:<id>`，**`signal_log` 照常落库**。改完配置走 `restart_daemon_clean.bat` 生效（清单有 60s mtime 缓存）。
+4. **观察满一个 cohort 才可归档**：停用期间每周重跑 audit，确认无副作用、样本仍在增长；否则从清单移除恢复交易。
+5. **归档删除的顺序**：删注册表条目 → 在 `core/strategy_generations.py` 登记已删除编号（历史 signal_log 仍可折算）→ 重跑 `core\strategy_catalog.py`（断言 69 降为 68…）+ `pytest tests -q` → 单独一次 commit（写明依据报告与观察期）。
+
+---
+
 ## 八、测试体系与回归
 
 ### 8.1 四层测试
@@ -788,6 +807,8 @@ my_gate_mode: enforce      # 回滚：改成 shadow 即恢复旧行为，无需�
 | `_test_data_coverage.py` | 数据覆盖 |
 | `_test_shadow_mode.py` / `_test_pipeline_block.py` / `_test_field_extract.py` | 信号过滤器 shadow 语义 / 接入块 / 字段提取 |
 | `_test_no_side_effects.py` / `_test_no_signal_persist.py` | QA 副作用隔离（前后快照 0 变化） |
+| `strategy_audit.py` | 69 条战法触发诊断 + 逐战法体检判卷（只读；产出 `docs/STRATEGY_TRIGGER_DIAG.md` / `docs/STRATEGY_SCORECARD.md` + state JSON） |
+| `replay_entry_timing.py` | 入场时序四臂对照（只读；产出 `docs/REPLAY_ENTRY_TIMING.md`） |
 
 ### 8.5 隔离 QA 库（重要）
 

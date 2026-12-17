@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 开发指南</h2>
-<div class="sub">V33.0-DG2（2026-12-02）</div>
+<div class="sub">V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>一 · 第一天<span class="s">环境与心法</span></a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一·补、状态语义规范（三态 × 三个日期口径）</a>
@@ -128,26 +128,28 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <a href="#sec05"><span class="dot" style="background:#10b981"></span>五 · 加一条新战法（端到端剧本）</a>
 <a href="#sec06"><span class="dot" style="background:#0ea5e9"></span>六 · 改模拟盘 / 出场规则的纪律</a>
 <a href="#sec07"><span class="dot" style="background:#ef4444"></span>七 · 影子发布五步法（必须遵守）</a>
-<a href="#sec08"><span class="dot" style="background:#7c3aed"></span>八 · 测试体系与回归</a>
-<a href="#sec09"><span class="dot" style="background:#db2777"></span>九 · 数据库操作红线</a>
-<a href="#sec10"><span class="dot" style="background:#0369a1"></span>十 · 调试工具箱</a>
-<a href="#sec11"><span class="dot" style="background:#78350f"></span>十一 · 发布流程与版本管理</a>
-<a href="#sec12"><span class="dot" style="background:#dc2626"></span>十二 · 常见坑速查表</a>
-<a href="#sec13"><span class="dot" style="background:#475569"></span>十三 · 提交前自检清单</a>
-<a href="#sec14"><span class="dot" style="background:#2563eb"></span>十四 · 重写 / 移植这套系统（复刻剧本）</a>
-<a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十五 · 附录</a>
+<a href="#sec08"><span class="dot" style="background:#7c3aed"></span>七·补、战法淘汰纪律（停用 → 观察 → 归档删除）</a>
+<a href="#sec09"><span class="dot" style="background:#db2777"></span>八 · 测试体系与回归</a>
+<a href="#sec10"><span class="dot" style="background:#0369a1"></span>九 · 数据库操作红线</a>
+<a href="#sec11"><span class="dot" style="background:#78350f"></span>十 · 调试工具箱</a>
+<a href="#sec12"><span class="dot" style="background:#dc2626"></span>十一 · 发布流程与版本管理</a>
+<a href="#sec13"><span class="dot" style="background:#475569"></span>十二 · 常见坑速查表</a>
+<a href="#sec14"><span class="dot" style="background:#2563eb"></span>十三 · 提交前自检清单</a>
+<a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十四 · 重写 / 移植这套系统（复刻剧本）</a>
+<a href="#sec16"><span class="dot" style="background:#8b5cf6"></span>十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</a>
+<a href="#sec17"><span class="dot" style="background:#f59e0b"></span>十五 · 附录</a>
 </nav>
 <main>
 <header class="hero" id="cover"><div class="inner">
 <div class="kicker">DEVELOPER GUIDE</div>
 <h1>小杰AI选股系统 Pro<br><span>开发指南</span></h1>
 <p class="lead">怎么改 · 怎么测 · 怎么加战法 · 怎么发布 · 怎么回滚 —— 每个坑都标在前面。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.0-DG2（2026-12-02）</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">开发指南 ｜ V33.0-DG2（2026-12-02）</div>
+<div class="pt-sub">开发指南 ｜ V33.1-DG3（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">一</span><span class="t">第一天</span><span class="s">环境与心法</span></li>
 <li><span class="n" style="--c:#14b8a6">1</span><span class="t">一·补、状态语义规范（三态 × 三个日期口径）</span><span class="s"></span></li>
@@ -157,16 +159,18 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <li><span class="n" style="--c:#10b981">五</span><span class="t">加一条新战法（端到端剧本）</span><span class="s"></span></li>
 <li><span class="n" style="--c:#0ea5e9">六</span><span class="t">改模拟盘 / 出场规则的纪律</span><span class="s"></span></li>
 <li><span class="n" style="--c:#ef4444">七</span><span class="t">影子发布五步法（必须遵守）</span><span class="s"></span></li>
-<li><span class="n" style="--c:#7c3aed">八</span><span class="t">测试体系与回归</span><span class="s"></span></li>
-<li><span class="n" style="--c:#db2777">九</span><span class="t">数据库操作红线</span><span class="s"></span></li>
-<li><span class="n" style="--c:#0369a1">十</span><span class="t">调试工具箱</span><span class="s"></span></li>
-<li><span class="n" style="--c:#78350f">十一</span><span class="t">发布流程与版本管理</span><span class="s"></span></li>
-<li><span class="n" style="--c:#dc2626">十二</span><span class="t">常见坑速查表</span><span class="s"></span></li>
-<li><span class="n" style="--c:#475569">十三</span><span class="t">提交前自检清单</span><span class="s"></span></li>
-<li><span class="n" style="--c:#2563eb">十四</span><span class="t">重写 / 移植这套系统（复刻剧本）</span><span class="s"></span></li>
-<li><span class="n" style="--c:#14b8a6">十五</span><span class="t">附录</span><span class="s"></span></li>
+<li><span class="n" style="--c:#7c3aed">8</span><span class="t">七·补、战法淘汰纪律（停用 → 观察 → 归档删除）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#db2777">八</span><span class="t">测试体系与回归</span><span class="s"></span></li>
+<li><span class="n" style="--c:#0369a1">九</span><span class="t">数据库操作红线</span><span class="s"></span></li>
+<li><span class="n" style="--c:#78350f">十</span><span class="t">调试工具箱</span><span class="s"></span></li>
+<li><span class="n" style="--c:#dc2626">十一</span><span class="t">发布流程与版本管理</span><span class="s"></span></li>
+<li><span class="n" style="--c:#475569">十二</span><span class="t">常见坑速查表</span><span class="s"></span></li>
+<li><span class="n" style="--c:#2563eb">十三</span><span class="t">提交前自检清单</span><span class="s"></span></li>
+<li><span class="n" style="--c:#14b8a6">十四</span><span class="t">重写 / 移植这套系统（复刻剧本）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#8b5cf6">16</span><span class="t">十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#f59e0b">十五</span><span class="t">附录</span><span class="s"></span></li>
 </ol>
-<div class="foot">共 16 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+<div class="foot">共 18 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
 </div>
 <section class="ch" id="sec00" style="--ch:#2563eb">
 <div class="ch-head" style="border-color:#2563eb">
@@ -306,17 +310,19 @@ $env:PYTHONPATH = "D:\xiaojie"
 │   ├── honest_report.py       # 诚实体检（乐观/悲观/压力三口径）
 │   ├── attribution.py         # Trade 级归因
 │   ├── postmarket_attribution.py
-│   ├── reporting.py           # 只读快照 + 排行榜
+│   ├── reporting.py           # 只读快照 + 排行榜（含 today 块：三屏数据底座）
 │   ├── schema.py              # 六张表 DDL + 幂等迁移
 │   ├── store.py               # 读写封装（write_transaction / read_query）
 │   ├── twr.py                 # TWR（资金事件账唯一 flow）
 │   ├── reset.py               # 实验重置（confirm=True）
 │   └── daemon_hooks.py        # daemon 挂钩层（异常全吞）
 ├── notification/              # 网关 / 卡片模板 / 脱敏 / DeepSeek
+│                              # + paper_review.py（15:10 盘后复盘）/ daily_pulse.py（15:12 每日一句话）
 ├── pool_manager/              # P1 底仓（single_stock / pool_builder / thresholds / blacklists）
 ├── p1_front_gate.py           # ★ P1 底仓 vs P2–P5 准入解耦
 ├── strategy_intent.py         # ★ 战法意图登记表
 ├── strategy_generations.py    # ★ P5 编号代际（唯一映射）
+├── strategy_catalog.py        # ★ 69 条注册战法权威清单 + 停用清单（disabled_ids / match_disabled）
 ├── red_card_gate.py           # 红牌硬闸
 ├── sentiment_shadow.py        # H1 情绪影子 + entry_gate
 ├── go_live_gate.py            # 实盘放行门禁
@@ -386,7 +392,8 @@ $env:PYTHONPATH = "D:\xiaojie"
 .\_pyenv\venv\Scripts\python.exe core\paper_trading\risk_gate.py
 .\_pyenv\venv\Scripts\python.exe core\paper_trading\honest_report.py
 .\_pyenv\venv\Scripts\python.exe core\paper_trading\schema.py
-.\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py</pre>
+.\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py
+.\_pyenv\venv\Scripts\python.exe core\strategy_catalog.py</pre>
 <div class="box note">
 <b class="t">约定</b>
 <p>核心模块的 <code>__main__</code> 里放 <code>_self_test()</code>。它不连库、不碰网络，只验证纯逻辑边界。这是「改完 10 秒内知道有没有炸」的最快手段。</p>
@@ -410,6 +417,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 <tr><td>信号过滤器是否误杀</td><td><code>tools/replay_signal_filter.py --full</code></td></tr>
 <tr><td>出场规则改动</td><td><code>tools/run_stop_rule_backtest.py</code> + <code>tools/_test_exit_ladder_v3.py</code></td></tr>
 <tr><td>配置是否生效</td><td><code>python -c "from core.config_manager import get_p3_intraday_screener_config as g; print(g())"</code></td></tr>
+<tr><td>战法体检 / 淘汰判卷</td><td><code>python tools\strategy_audit.py</code> → <code>docs/STRATEGY_TRIGGER_DIAG.md</code> + <code>docs/STRATEGY_SCORECARD.md</code>（只读，不改权重）</td></tr>
 </table>
 <p><b>策略实验室的正确用法</b>：找「入池数 / 最高分变化平缓的连续区间（稳健平原）」，<b>不是</b>找最优点。最优值往往是个孤立尖峰（过拟合），稳健区间才是能实盘用的。</p>
 <hr class="sep">
@@ -560,8 +568,10 @@ obs_strats = [
 <h4>2.3 三处同步（很容易忘）</h4>
 <table class="tbl">
 <tr><th>位置</th><th>内容</th></tr>
+<tr><td><code>core/strategy_catalog.py</code> 自测</td><td><code>python core\strategy_catalog.py</code>：断言 <code>4/15/17/33 = 69</code>（新增/删除战法后注册数不符会立刻报错）</td></tr>
 <tr><td><code>docs/WHITEPAPER.md</code> 第五章</td><td>战法注册表总表（数字 + 编号范围）</td></tr>
 <tr><td><code>docs/WHITEPAPER.md</code> 对应池的小节</td><td>新战法的条件行</td></tr>
+<tr><td><code>docs/STRATEGY_TRIGGER_DIAG.md</code> / <code>STRATEGY_SCORECARD.md</code></td><td>重跑 <code>python tools\strategy_audit.py</code> 刷新判卷材料</td></tr>
 <tr><td><code>CHANGELOG.md</code></td><td>新增条目</td></tr>
 </table>
 <div class="box note">
@@ -708,6 +718,7 @@ def decide_exit(...) -&gt; Dict[str, Any]:
 <tr><td>战法榜</td><td><code>leaderboard[]</code></td><td>页面按 SELL 行聚合，精度低于 <code>attribution.py</code>（按仓位聚合 + Wilson CI）；页面必须标注「以归因报告为准」</td></tr>
 <tr><td>净值</td><td><code>equity[]</code></td><td><code>daily_pnl_pct</code> / <code>cum_return</code> 是 TWR 口径；<code>drawdown_pct</code> 是历史峰值回撤</td></tr>
 <tr><td>出场原因</td><td><code>trades[].exit_reason</code></td><td>映射表 <code>_EXIT_CN</code>；新增腿标签（<code>LEG1</code>/<code>TRAIL</code>/<code>BREAKER_EXIT</code>…）必须同步补进去</td></tr>
+<tr><td>今日该不该买 / 今日买卖明细</td><td><code>today{...}</code>（<code>gates</code> / <code>signals_today</code> / <code>orders_today</code> / <code>skip_reasons</code> / <code>pending</code> / <code>buys_today</code> / <code>sells_today</code>）</td><td>由 <code>reporting._build_today()</code> 生成；缺状态文件按空态，不要自行读 JSON</td></tr>
 </table>
 <p><b>刷新缓存的两个坑（都真实踩过）</b>：</p>
 <ul>
@@ -722,7 +733,7 @@ def decide_exit(...) -&gt; Dict[str, Any]:
 streamlit run ui/pages/1_模拟盘.py
 <span class="c"># ② 空态回归：停 daemon / 把账户表清空，确认页面走「未初始化」提示而不是红色报错</span></pre>
 <div class="box note">
-<p>页面段位与 §9.10 白皮书「八个栏目 × 数据契约 × 判读口径」严格对应；改页面先读那一节。</p>
+<p>页面段位与白皮书 §9.10「<b>三屏 Tab × 数据契约 × 判读口径</b>」严格对应（2026-12-17 起：🅰️ 今日该不该买 / 🅱️ 买了什么 / 🅲 错了没；原八栏目拆入对应 Tab）；改页面先读那一节。</p>
 </div>
 <hr class="sep">
 </section>
@@ -780,7 +791,22 @@ if _mode in ("shadow", "enforce"):
 </section>
 <section class="ch" id="sec08" style="--ch:#7c3aed">
 <div class="ch-head" style="border-color:#7c3aed">
-<div class="ch-num" style="background:linear-gradient(135deg,#7c3aed,#b692f5)">八</div>
+<div class="ch-num" style="background:linear-gradient(135deg,#7c3aed,#b692f5)">8</div>
+<div class="ch-title">七·补、战法淘汰纪律（停用 → 观察 → 归档删除）</div>
+</div>
+<p>3 个月实验的产出是「逐条战法有证据的保留 / 停用 / 删除」。删除代码是<b>最后一步</b>，且必须先走过停用观察期。完整剧本见 <a href="STRATEGY_AUDIT_RUNBOOK.md">STRATEGY_AUDIT_RUNBOOK</a>，这里是开发者视角的五条纪律：</p>
+<ol>
+<li><b>先出判卷材料，再谈处置</b>：<code>python tools\strategy_audit.py</code>（只读）产出 <code>docs/STRATEGY_TRIGGER_DIAG.md</code> + <code>docs/STRATEGY_SCORECARD.md</code>。判据预注册冻结（n≥20 才谈胜率；保留 = 净期望 ≥+0.15%/笔 且 PF ≥1.2 且胜率 ≥50%），<b>不得跑完数再改阈值</b>。</li>
+<li><b>0 触发先诊断，不判死</b>：按 runbook 四步走（是否排期 / 是否被 P1 前置闸收窄 / 是否缺字段 / 放行影子对照）。当前已知：<code>block_on_p1_smooth_fail=true</code> 会大幅收窄 P2–P5 票源；竞价快照表 0 行会让 P2 类战法恒假。</li>
+<li><b>停用只拦交易层，样本必须继续累积</b>：人工写 <code>config.yaml → strategies.disabled_ids</code>；引擎买入与 P5 入队双入口拦 <code>DISABLED_STRATEGY:&lt;id&gt;</code>，<b><code>signal_log</code> 照常落库</b>。改完配置走 <code>restart_daemon_clean.bat</code> 生效（清单有 60s mtime 缓存）。</li>
+<li><b>观察满一个 cohort 才可归档</b>：停用期间每周重跑 audit，确认无副作用、样本仍在增长；否则从清单移除恢复交易。</li>
+<li><b>归档删除的顺序</b>：删注册表条目 → 在 <code>core/strategy_generations.py</code> 登记已删除编号（历史 signal_log 仍可折算）→ 重跑 <code>core\strategy_catalog.py</code>（断言 69 降为 68…）+ <code>pytest tests -q</code> → 单独一次 commit（写明依据报告与观察期）。</li>
+</ol>
+<hr class="sep">
+</section>
+<section class="ch" id="sec09" style="--ch:#db2777">
+<div class="ch-head" style="border-color:#db2777">
+<div class="ch-num" style="background:linear-gradient(135deg,#db2777,#eb88b4)">八</div>
 <div class="ch-title">测试体系与回归</div>
 </div>
 <h3>8.1 四层测试</h3>
@@ -826,6 +852,8 @@ if _mode in ("shadow", "enforce"):
 <tr><td><code>_test_data_coverage.py</code></td><td>数据覆盖</td></tr>
 <tr><td><code>_test_shadow_mode.py</code> / <code>_test_pipeline_block.py</code> / <code>_test_field_extract.py</code></td><td>信号过滤器 shadow 语义 / 接入块 / 字段提取</td></tr>
 <tr><td><code>_test_no_side_effects.py</code> / <code>_test_no_signal_persist.py</code></td><td>QA 副作用隔离（前后快照 0 变化）</td></tr>
+<tr><td><code>strategy_audit.py</code></td><td>69 条战法触发诊断 + 逐战法体检判卷（只读；产出 <code>docs/STRATEGY_TRIGGER_DIAG.md</code> / <code>docs/STRATEGY_SCORECARD.md</code> + state JSON）</td></tr>
+<tr><td><code>replay_entry_timing.py</code></td><td>入场时序四臂对照（只读；产出 <code>docs/REPLAY_ENTRY_TIMING.md</code>）</td></tr>
 </table>
 <h3>8.5 隔离 QA 库（重要）</h3>
 <pre><span class="c"># 生成隔离库（不碰生产库）</span>
@@ -835,9 +863,9 @@ if _mode in ("shadow", "enforce"):
 <p><b>纪律</b>：任何会 <code>INSERT/UPDATE/DELETE</code> 的测试脚本，必须在隔离库上跑，并在跑前跑后各做一次只读快照比对（<code>tools/_test_no_side_effects.py</code> 就是干这个的）。</p>
 <hr class="sep">
 </section>
-<section class="ch" id="sec09" style="--ch:#db2777">
-<div class="ch-head" style="border-color:#db2777">
-<div class="ch-num" style="background:linear-gradient(135deg,#db2777,#eb88b4)">九</div>
+<section class="ch" id="sec10" style="--ch:#0369a1">
+<div class="ch-head" style="border-color:#0369a1">
+<div class="ch-num" style="background:linear-gradient(135deg,#0369a1,#74accb)">九</div>
 <div class="ch-title">数据库操作红线</div>
 </div>
 <h3>9.1 四条红线</h3>
@@ -890,9 +918,9 @@ f"WHERE {sql_date_norm('log_date')} &gt;= CAST(? AS DATE)"</pre>
 </ul>
 <hr class="sep">
 </section>
-<section class="ch" id="sec10" style="--ch:#0369a1">
-<div class="ch-head" style="border-color:#0369a1">
-<div class="ch-num" style="background:linear-gradient(135deg,#0369a1,#74accb)">十</div>
+<section class="ch" id="sec11" style="--ch:#78350f">
+<div class="ch-head" style="border-color:#78350f">
+<div class="ch-num" style="background:linear-gradient(135deg,#78350f,#b48f7b)">十</div>
 <div class="ch-title">调试工具箱</div>
 </div>
 <h3>10.1 症状 → 工具</h3>
@@ -953,9 +981,9 @@ Select-String -Path data\runtime\sniper.log -Pattern "signal_filter\[shadow\]" |
 </table>
 <hr class="sep">
 </section>
-<section class="ch" id="sec11" style="--ch:#78350f">
-<div class="ch-head" style="border-color:#78350f">
-<div class="ch-num" style="background:linear-gradient(135deg,#78350f,#b48f7b)">十一</div>
+<section class="ch" id="sec12" style="--ch:#dc2626">
+<div class="ch-head" style="border-color:#dc2626">
+<div class="ch-num" style="background:linear-gradient(135deg,#dc2626,#eb8787)">十一</div>
 <div class="ch-title">发布流程与版本管理</div>
 </div>
 <h3>11.1 版本号</h3>
@@ -1046,9 +1074,9 @@ python tools\config_snapshot.py --rollback &lt;hash8&gt;   # 从历史恢复（�
 </div>
 <hr class="sep">
 </section>
-<section class="ch" id="sec12" style="--ch:#dc2626">
-<div class="ch-head" style="border-color:#dc2626">
-<div class="ch-num" style="background:linear-gradient(135deg,#dc2626,#eb8787)">十二</div>
+<section class="ch" id="sec13" style="--ch:#475569">
+<div class="ch-head" style="border-color:#475569">
+<div class="ch-num" style="background:linear-gradient(135deg,#475569,#99a1ac)">十二</div>
 <div class="ch-title">常见坑速查表</div>
 </div>
 <div class="box note">
@@ -1137,9 +1165,9 @@ python tools\config_snapshot.py --rollback &lt;hash8&gt;   # 从历史恢复（�
 </table>
 <hr class="sep">
 </section>
-<section class="ch" id="sec13" style="--ch:#475569">
-<div class="ch-head" style="border-color:#475569">
-<div class="ch-num" style="background:linear-gradient(135deg,#475569,#99a1ac)">十三</div>
+<section class="ch" id="sec14" style="--ch:#2563eb">
+<div class="ch-head" style="border-color:#2563eb">
+<div class="ch-num" style="background:linear-gradient(135deg,#2563eb,#87a9f4)">十三</div>
 <div class="ch-title">提交前自检清单</div>
 </div>
 <p><b>复制这份清单，每次提交前走一遍。</b></p>
@@ -1190,9 +1218,9 @@ python tools\config_snapshot.py --rollback &lt;hash8&gt;   # 从历史恢复（�
 </ul>
 <hr class="sep">
 </section>
-<section class="ch" id="sec14" style="--ch:#2563eb">
-<div class="ch-head" style="border-color:#2563eb">
-<div class="ch-num" style="background:linear-gradient(135deg,#2563eb,#87a9f4)">十四</div>
+<section class="ch" id="sec15" style="--ch:#14b8a6">
+<div class="ch-head" style="border-color:#14b8a6">
+<div class="ch-num" style="background:linear-gradient(135deg,#14b8a6,#7dd7ce)">十四</div>
 <div class="ch-title">重写 / 移植这套系统（复刻剧本）</div>
 </div>
 <div class="box note">
@@ -1282,9 +1310,201 @@ for code in candidates:
 </div>
 <hr class="sep">
 </section>
-<section class="ch" id="sec15" style="--ch:#14b8a6">
-<div class="ch-head" style="border-color:#14b8a6">
-<div class="ch-num" style="background:linear-gradient(135deg,#14b8a6,#7dd7ce)">十五</div>
+<section class="ch" id="sec16" style="--ch:#8b5cf6">
+<div class="ch-head" style="border-color:#8b5cf6">
+<div class="ch-num" style="background:linear-gradient(135deg,#8b5cf6,#bfa5fa)">16</div>
+<div class="ch-title">十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</div>
+</div>
+<h3>14.补.1 它是什么、不是什么</h3>
+<ul>
+<li><b>是</b>：确定性主干旁边的只读研究层——3 个 agent（A1 情报侦察 / A2 个股分析师 / A3 复盘师）压缩「研究→验证→判卷」的周期。</li>
+<li><b>不是</b>：下单层、仓位层、止损层；不是扫描链路的替代品；不是第二个账本。输出一律 advisory，不改 gate 数值。</li>
+</ul>
+<h3>14.补.2 三条硬边界（违反即红牌）</h3>
+<ol>
+<li><b>永不写主库</b>：只读快照副本（<code>live_panel/cache/live.duckdb</code>，VSS 拷贝，与 daemon 无关）；自有账本写 <code>data/runtime/agent/</code>；</li>
+<li><b>永不进入交易判定</b>：卡片措辞只允许"仅研究"档；推送/简报里的 advisory 段不得被任何执行逻辑读取；</li>
+<li><b>单进程 + 一键关停</b>：<code>config.agent.enabled=false</code> 全量停；agent 代码不得被 daemon 主链路 import。</li>
+</ol>
+<h3>14.补.3 目录与文件</h3>
+<table class="tbl">
+<tr><th>位置</th><th>职责</th></tr>
+<tr><td><code>core/agent/gateway.py</code></td><td>LLM 网关：OpenAI-compatible 多后端按角色路由；无配置/失败 → 模板模式，绝不抛出</td></tr>
+<tr><td><code>core/agent/analyst.py</code></td><td>A2 审查卡：本地证据组装（技术位/信号/持仓/财报/同类交易类比/新闻）→ 判词（仅研究档）</td></tr>
+<tr><td><code>core/agent/ledger.py</code></td><td>台账：<code>data/runtime/agent/agent_ledger.jsonl</code>，一卡一行（model/prompt_version/evidence_count）</td></tr>
+<tr><td><code>tools/analyze_stock.py</code></td><td>A2 CLI：<code>python tools/analyze_stock.py &lt;代码&gt; [--llm] [--json] [--db X]</code></td></tr>
+<tr><td><code>tools/replay_t4_baseline.py</code></td><td>T4 基线判卷重放（预注册冻结 → 月度超额 → 判据）</td></tr>
+<tr><td><code>data/runtime/agent/cards/&lt;YYYYMMDD&gt;/&lt;code&gt;.json</code></td><td>审查卡落盘</td></tr>
+<tr><td><code>data/runtime/agent/t4_prereg.json</code></td><td>T4 预注册条款（跑数前冻结的时间戳证据）</td></tr>
+</table>
+<h3>14.补.4 模型配置（vibe / DeepSeek / 任意 OpenAI-compatible）</h3>
+<p>两种方式，<b>都在不重启 daemon、不碰 config hash 的前提下生效</b>（网关每次调用时解析）：</p>
+<pre><span class="c"># config.yaml（可选；不改也可用环境变量）</span>
+agent_llm:
+  review:    { base_url: "http://127.0.0.1:11434/v1", api_key: "local", model: "qwen2.5:14b" }   # A2 叙事
+  default:   { base_url: "https://api.deepseek.com", api_key: "sk-...", model: "deepseek-flash" }  # 兜底</pre>
+<pre><span class="c"># 或环境变量（优先级低于 config）</span>
+$env:AGENT_LLM_BASE_URL = "http://127.0.0.1:11434/v1"
+$env:AGENT_LLM_MODEL    = "qwen2.5:14b"
+$env:AGENT_LLM_API_KEY  = "local"</pre>
+<p>无配置 = 模板模式（卡片照常产出，<code>narrative_source=template</code>）；调用失败 = 降级模板，记 WARNING，不阻塞。<b>模型换代 = 新 cohort</b>，台账里旧记录不做横向比较。</p>
+<h3>14.补.5 日常使用</h3>
+<pre><span class="c"># 第一张卡（只读，秒级）</span>
+python tools\analyze_stock.py 600079
+
+<span class="c"># 带 LLM 叙事（无配置自动降级）</span>
+python tools\analyze_stock.py 600079 --llm
+
+<span class="c"># T4 判卷重放（预注册先冻结，再跑月度超额）</span>
+python tools\replay_t4_baseline.py</pre>
+<h3>14.补.6 agent 层验收纪律（与 U 系列同源）</h3>
+<ul>
+<li>每个 agent 上线前 shadow ≥20 个交易日；结论在样本 &lt;100 时只写 provisional；</li>
+<li>台账缺 <code>model</code> / <code>prompt_version</code> / <code>evidence_count</code> 任一项 = 审计失败；</li>
+<li>引用无法解析到本地行/本地新闻库 = 该条结论无效（幻觉护栏）；</li>
+<li>周判卷材料（A3）只由人签字；agent 产出<b>永远不自动进入任何决策</b>。</li>
+</ul>
+<h3>14.补.7 A1 新闻管道（<code>core/agent/news_scout.py</code>）</h3>
+<pre>python agent_worker.py --task news_poll      # 单轮抓取-去重-实体-分级-日历</pre>
+<ul>
+<li>数据落 <code>data/runtime/agent/news.duckdb</code>（与主库物理隔离）：<code>news_raw</code> / <code>news_links</code> / <code>news_events</code> / <code>ann_calendar</code>；</li>
+<li>去重是跨来源跨轮次的标题哈希唯一约束，稳态去重率应 ≈1.0；首次轮询去重率低是正常现象；</li>
+<li>实体对齐走双通道（6 位代码正则 + <code>dim_security</code> 名称 ≥3 字子串），链接都记录 method/confidence；</li>
+<li>影响分级是关键词规则（可审计），<b>未接 LLM 分级</b>（未来可用 <code>extract</code> 角色加 shadow 对比）；</li>
+<li>已知缺口（如实披露）：解禁/除权事件数据源缺失；候选票 5 日覆盖率需要多日轮询累积，不能用单日数据验收。</li>
+</ul>
+<h3>14.补.8 调度器（<code>agent_worker.py</code>）</h3>
+<table class="tbl">
+<tr><th>时间</th><th>任务</th><th>说明</th></tr>
+<tr><td>08:30–15:30 每 30 分 + 19:00</td><td><code>news_poll</code></td><td>A1 抓取轮询</td></tr>
+<tr><td>08:50</td><td><code>morning_brief</code></td><td>新闻简报 + P5 名单逐票审查卡（含面板结论）</td></tr>
+<tr><td>08:55</td><td><code>self_think_morning</code></td><td>自思考晨会（regime + P5 候选 → 当日论点/计划）</td></tr>
+<tr><td>08:58</td><td><code>self_think_decide</code></td><td>对 P5 候选跑自思考闭环 → 结构化决策台账</td></tr>
+<tr><td>20:12</td><td><code>self_think_panel</code></td><td>多模型共识面板（3 家表决，≥2 小仓位买入才模拟买入）</td></tr>
+<tr><td>20:30</td><td><code>cards_p5</code></td><td>P5 名单逐票出卡（回填面板 advisory）</td></tr>
+<tr><td>21:05</td><td><code>self_think_nightly</code></td><td>结果回流(T+1/T+3/T+5) + 回填案例记忆 + 晚间复盘</td></tr>
+<tr><td>15:06</td><td><code>daily_review</code></td><td>A3 日报</td></tr>
+<tr><td>周五 16:00</td><td><code>weekly_draft</code></td><td>A3 周判卷材料草稿</td></tr>
+<tr><td>19:01</td><td><code>calendar_refresh</code></td><td>公告日历刷新</td></tr>
+</table>
+<ul>
+<li>幂等键在 <code>data/runtime/agent/worker_state.json</code>；<code>--once</code> 用于测试时强制全跑，<code>--task NAME</code> 单任务；</li>
+<li>常驻模式 20 秒一查；与 daemon 并行运行、互不干扰（不 import 任何 daemon 模块、不写主库）。</li>
+<li><b>自思考任务默认开关</b>：<code>self_think_morning/decide/nightly</code> 由 <code>SELF_THINK_USE_LLM</code> 控制是否启用 LLM 审议（默认模板，零计费）；<code>self_think_panel</code> 由 <code>MODEL_PANEL_ENABLED</code> 或 <code>config.yaml → model_panel.enabled</code> 控制（默认关闭，避免自动产生模型调用/计费），<code>start_agent_worker.bat</code> 已设为 <code>1</code>。</li>
+</ul>
+<h3>14.补.8a 多模型共识面板（<code>core/agent/model_panel.py</code>）</h3>
+<p><b>是什么</b>：对一只票，向 <b>3 家不同厂商的顶尖模型</b>（默认 <code>claude-opus-5-5-xhigh</code> / <code>gpt-6.2-sol</code> / <code>gemini-4-neon</code>，走本机 vibe 网关，强制流式 SSE）独立发起结构化裁决 <code>{"action":"buy|watch|avoid","position_pct":0-100,"confidence":0-100,"reason":"..."}</code>；<b>≥2 家判定「小仓位买入」（buy 且仓位≤<code>small_max</code>，默认 40%）</b> 才记为一次「模拟买入」。解析失败/超时/占位一律弃权（不参与买入票数）；给 buy 但没给仓位也不计入（保守）。</p>
+<p><b>三段表决</b>：<code>panel_decision</code> 并行调用 3 模型 → <code>parse_verdict</code>（JSON 优先、中文关键词兜底）→ 票数统计（保守取同意者最小仓位）。</p>
+<p><b>接入四处（全部 advisory，不改 gate/不改仓位/不改止损）</b>：</p>
+<ol>
+<li><b>P5 推送</b>：daemon 的 <code>_push_top_scores("p5", …)</code> 只读当日面板结果缓存（<code>data/runtime/agent/panel_results_latest.json</code>，<b>不 import agent</b>），在正文追加 <code>多模型共识(advisory)：…</code> 行（<code>core/notification/format.py</code> 渲染 <code>panel_advisory</code> 字段）；面板独立摘要经 <code>push_system_alert_async</code> 推送一条 advisory（受通知总闸/企微总控/演练旁路三重约束）。</li>
+<li><b>审查卡</b>：<code>cards_p5</code>/<code>morning_brief</code> 把当日 advisory 文案写入卡片 JSON 与简报（<code>panel_advisory</code> 字段）。</li>
+<li><b>模拟买入接入模拟盘（长期跟踪）</b>：<code>simulate_panel_buy</code> 记纸面账本；<code>enqueue_paper_buy</code> 写「交接队列」<code>data/runtime/agent/panel_paper_queue.jsonl</code>（<b>agent 不写主库</b>）；daemon 在 09:26 结算挂钩 <code>paper_settle_pending_safe</code> 中经 <code>core/paper_trading/panel_bridge.py</code> 消费队列、用实时价近似成交、调用 <code>engine.on_signals("panel", rows)</code> 进 <code>paper_order/paper_position</code>，<b>复用现有出场阶梯与净值跟踪</b>（引擎池白名单新增 <code>panel</code>）。</li>
+<li><b>命中率观察</b>：<code>evaluate_panel_paper</code>（T+1/T+3/T+5）+ <code>record_observation</code> 写 <code>data/runtime/agent/panel_observation.json</code>，给出 <code>observing / candidate_for_weight_up / below_threshold</code> 建议；<b>样本≥30 且 T+3 胜率≥55% 才建议人工复核后小幅提权，绝不自动改权重</b>。</li>
+</ol>
+<p><b>开关与配置</b>（优先 <code>config.yaml → model_panel</code>，其次环境变量）：</p>
+<pre>model_panel:
+  enabled: true            # 或环境变量 MODEL_PANEL_ENABLED=1
+  models: [claude-opus-5-5-xhigh, gpt-6.2-sol, gemini-4-neon]
+  min_buy_votes: 2
+  small_max: 40
+  max_candidates: 5
+  timeout_seconds: 90</pre>
+<p>环境变量：<code>MODEL_PANEL_ENABLED / MODEL_PANEL_MODELS / MODEL_PANEL_MIN_BUY / MODEL_PANEL_SMALL_MAX / MODEL_PANEL_TIMEOUT / MODEL_PANEL_MAX_CANDIDATES</code>。</p>
+<p><b>手动运行</b>：</p>
+<pre>python tools\model_panel_run.py --code 600801          # 单只
+python tools\model_panel_run.py --all-p5               # 今日 P5 名单
+python tools\model_panel_run.py --all-p5 --dry         # 不联网、确定性桩</pre>
+<p><b>红线复核</b>：agent 层只写 <code>data/runtime/agent/</code>（结果缓存/纸面账本/交接队列），<b>不写主库</b>；主干只在 daemon 侧消费队列时经引擎写模拟盘（单写者铁律不破）；面板结论只进 advisory 段，<b>不参与任何执行判定</b>；LLM 不可用整面板判 <code>no_buy</code>（绝不盲目买入）。</p>
+<h3>14.补.8b 自我进化学习闭环（<code>core/agent/learning.py</code>）</h3>
+<p><b>一句话</b>：把"反思"接成<b>受控的进化闭环</b>——入库 → 回填结果 → 归因 → 受控提案 → 影子对比 → 漂移建议；<b>全程只出建议、绝不自动改生产配置</b>，改动必须人工复核 + 影子验证。</p>
+<p><b>四块 + 编排</b>：</p>
+<table class="tbl">
+<tr><th>模块</th><th>职责</th></tr>
+<tr><td><code>core/agent/decision_log_db.py</code></td><td>Agent 自有 DuckDB <code>data/runtime/agent/decisions.duckdb</code>（表 <code>fact_decision_log</code>，<b>不写主库、避开单写者</b>）。① 把 <code>decisions.jsonl</code> upsert 入库；② 从只读快照的 <code>signal_log</code> 派生"真实扫描"决策样本；③ 回填 T+1/T+3/T+5 + MAE 代理 + hit；④ 按 `strategy\</td></tr>
+<tr><td><code>core/agent/proposal.py</code></td><td>归因 → <b>受控变体提案</b>：胜率映射乘法系数（55%→1.00、70%→1.15、45%→0.90），再经 <code>guardrails.clamp_adjustment</code> 夹逼（默认 ±10%/次）；样本 &lt; min_sample（默认 20）<b>不提案</b>；写 <code>proposals.json</code>（只建议）</td></tr>
+<tr><td><code>core/agent/shadow_compare.py</code></td><td><b>冠军(中性) vs 挑战者(来自提案)</b> 反事实回放：同一批已评估样本，按两套口径决定"出手集 + 加权收益"，复用 <code>guardrails.should_promote</code> 判"是否够格晋级"（只给结论），写 <code>learning_state.json</code></td></tr>
+<tr><td><code>core/agent/learning.py</code></td><td>编排 <code>run_nightly</code>：串起上面四块 + 漂移检查（整体基线 vs 最近窗口，掉超过阈值给回滚建议）；事件写 <code>guardrails_events.jsonl</code></td></tr>
+</table>
+<p><b>接入</b>：worker <code>self_think_nightly</code>（21:05）在结果回流后自动跑一次 <code>learning.run_nightly</code>；设 <code>SELF_THINK_LEARN_ENABLED=0</code> 可关闭。产物：<code>decisions.duckdb</code>、<code>proposals.json</code>、<code>learning_state.json</code>。</p>
+<p><b>口径与诚实边界</b>：</p>
+<ul>
+<li>主指标用<b>扣费前的前瞻收益 + MAE 代理</b>（<code>min(t1,t3,t5)</code> 近似最大不利偏移）与对错；<b>净超额/基准需另配数据</b>，暂未接入，避免"看着对其实不赚钱"的错觉；</li>
+<li><code>shadow_compare</code> 是<b>记录级反事实回放</b>，不是真实撮合；晋级结论仍需真实影子盘验证；</li>
+<li><b>提案 ≠ 应用</b>：任何"提权/降权"都要人工签字 + 影子盘 ≥ 若干交易日无回归才落地；漂移触发的是"建议回滚/降级"，同样不自动执行。</li>
+</ul>
+<p><b>手动跑一次</b>：</p>
+<pre>python -c "from core.agent import learning; import json; print(json.dumps(learning.run_nightly(), ensure_ascii=False, indent=1, default=str))"</pre>
+<p><b>与"评估做成真的"的关系</b>：这是"第 1、2 步"——先让决策有样本、结果可回填、归因可量化、提案受控、验证可回放。真正的"评估地基"(lookahead/survivorship/成本/多测)与"风控资金管理"仍是更大的杠杆，见白皮书 ADR-24 与第十三章诚实条款。</p>
+<h3>14.补.8c 自我进化（净超额 / 影子门禁 / regime 联动 / 网页端）</h3>
+<ul>
+<li><b>净超额（<code>decision_log_db.py</code>）</b>：<code>evaluate_outcomes</code> 除 T+1/3/5、MAE 代理、hit 外，还计 <b>成本</b>（<code>_est_cost_pct</code> = 佣金~0.03%×2 + 印花~0.10% + 滑点(读 <code>slippage_ledger</code> 的 <code>avg_slip_pct</code>)，封顶1%）与 <b>基准推进</b>（沪深300 <code>000300.SH</code> 前瞻收益，<code>_bench_from_con</code> 一次只读快照批量算），产出 <code>cost_pct / t3_net_ret / bench_t3_ret / excess_t3_ret</code>；<code>summary()</code>/<code>net_stats()</code> 给出扣费净均值与<b>净超额胜率</b>。</li>
+<li><b>影子门禁（<code>shadow_gate.py</code>）</b>：每晚把当日净超额记入 <code>shadow_gate_state.json</code>（按日期幂等）；<b>累计 ≥20 个交易日且近期净超额为正</b>才 <code>eligible</code>；<code>apply(patch, confirm=令牌)</code> 在门禁通过 + 令牌正确时，把"策略权重乘数"写 <b><code>config_override.json</code></b>（覆盖文件），<b>绝不改 config.yaml、不碰主库</b>。令牌由 <code>expected_token()</code> 生成（网页展示）。</li>
+<li><b>regime/仓位联动（<code>regime_link.py</code>）</b>：<code>policy_for_regime()</code>（仓位上限/是否可买/置信度门槛）× 提案权重乘数 × 影子门禁 → <code>regime_advisory.json</code>（advisory，需门禁+人工确认才可落 override）。</li>
+<li><b>接入</b>：<code>learning.run_nightly</code> 增加 ⑦记录影子日、⑧生成 regime advisory；产物 <code>shadow_gate_state.json</code> / <code>regime_advisory.json</code> / <code>config_override.json</code>。</li>
+<li><b>网页端（<code>live_panel</code>）</b>：<code>queries.evolve_view()</code> + <code>GET /api/evolve</code> 展示全貌（决策样本/净超额/影子门禁进度/提案/regime advisory）；<code>POST /api/evolve/apply</code> 是<b>唯一写接口</b>，严格受限——只写 agent 覆盖文件、需门禁 eligible + 人工令牌，<b>不写主库/不改 config.yaml/不进交易判定</b>；网页"自我进化"卡片含"人工确认并落 override"按钮（点按会要求输入令牌）。</li>
+<li><b>手动</b>：<code>python -c "from core.agent import learning; learning.run_nightly()"</code>；网页打开 <code>http://127.0.0.1:8787</code> 看"自我进化"卡片。</li>
+</ul>
+<h3>14.补.8d 单写者工程化 + DB 健康监控（不换库，把单写者做扎实）</h3>
+<p><b>背景</b>：DuckDB 是"单写进程"（不是单线程）。本系统已用"单写者 + 快照读 + 交接队列"绕开约束；本节把这条<b>单写者模式</b>工程化并<b>可量化</b>，用来回答"写到底会不会拖慢盘中"，而不是凭感觉换库。</p>
+<ul>
+<li><b>唯一写入口</b>：所有写都收敛到 <code>store.write_transaction</code>（进程内 <code>_write_lock</code> + 写连接）与 <code>data/db_core.get_write_conn</code>（跨进程写连接 + 撞锁退避 <code>_duckdb_write_with_lock_retry</code>）。不要在任何别处新开写连接（否则触发 <code>another program is using the database</code> 双写）。</li>
+<li><b>写路径指标（<code>data/db_core/_write_metrics.py</code>）</b>：在唯一写路径埋点——<b>排队等待</b>（<code>lock_wait</code>: count/avg/max/pending）、<b>事务时长</b>（<code>tx</code>: count/avg/max/slow_count）、<b>连接打开时长</b>（<code>conn_open</code>，反映撞锁/占库）、<b>撞锁重试</b>（<code>lock_retry</code>）。线程安全、零重依赖、<b>永不抛异常</b>（内部全 try/except），可无脑插热路径。指标节流（默认 5s）落盘 <code>data/runtime/state/db_write_metrics.json</code>。</li>
+<li><b>慢写护栏</b>：事务时长 ≥ <code>DB_SLOW_TX_MS</code>（默认 3000ms）记为慢写并计入 <code>slow_count</code>（不改业务，只计数）。</li>
+<li><b>维护</b>：daemon 已有晚间 <code>CHECKPOINT+VACUUM</code>（<code>_evening_vacuum_pipeline</code>，停 daemon 做 EXPORT/IMPORT 强压缩）；写连接设 <code>wal_autocheckpoint='64 MB'</code>。本节另在网页展示主库/WAL/快照体积，便于及早发现膨胀。</li>
+<li><b>网页端（<code>live_panel</code>）</b>：<code>queries.db_health()</code> + <code>GET /api/db</code> 只读展示"写等待均值/峰值、排队中、事务均值/峰值、慢写次数、撞锁重试、主库/WAL/快照体积"；<code>index.html</code> 新增"DB 健康 · 单写者"卡片。<b>只观测，不写库</b>。</li>
+<li><b>判读</b>：写等待均值长期 ~0、无慢写/无撞锁 → 单写者绰绰有余；若 <b>写等待峰值/慢写频繁</b>出现 → 再考虑把"写"进一步收口（批量、短事务、把热小表拆到 SQLite WAL），而<b>不是一上来就换库</b>。</li>
+</ul>
+<h3>14.补.9 P5 治理：预算闸 + golden quiz</h3>
+<ul>
+<li>预算：<code>AGENT_BUDGET_CALLS_PER_DAY</code>（默认 200）、<code>AGENT_BUDGET_TOKENS_PER_DAY</code>（默认 200 万）；超限拒答（对 agent fail-closed），用量写 <code>data/runtime/agent/gateway_usage.jsonl</code>；</li>
+<li>季度考卷：<code>python tools/agent_golden_quiz.py [--apply]</code></li>
+<ul>
+<li>A2：100 笔已平仓交易的历史切片判词 → 命中率 ≥55% 且 n≥60 才 pass（不足只标 provisional）；</li>
+<li>A1：稳态去重率 ≥95% + 链接自洽 100%（人工抽检 20 条另导出，不计分）；</li>
+<li>A3：草稿 <code>self_check</code> 数字与库内重算 100% 一致；</li>
+<li><code>--apply</code> 把结论写 <code>data/runtime/agent/agent_status.json</code>（active / provisional / downgraded）。</li>
+</ul>
+</ul>
+<h3>14.补.10 接 vibe（本机 OpenAI-compatible 端点）</h3>
+<pre><span class="c"># 方式一：环境变量（临时生效）</span>
+$env:AGENT_LLM_BASE_URL = "http://127.0.0.1:9182/v1"
+$env:AGENT_LLM_MODEL    = "&lt;你在 vibe 里选的模型 id&gt;"
+$env:AGENT_LLM_API_KEY  = "local"
+
+<span class="c"># 方式二：config.yaml 的 agent_llm 段（长期生效，结构见 14.补.4）</span></pre>
+<p>联调注意（都踩过的坑）：</p>
+<ul>
+<li>网关载荷必须显式 <code>stream: false</code>——本机端点默认流式 SSE，不关会 JSON 解析失败静默降级；</li>
+<li>端点若返回占位内容（如只有 "hi"），说明选中的是默认/占位模型，换真实模型 id 即可；</li>
+<li>冷启动首次调用接近 5 秒超时线，偶发降级属正常，重跑即成。</li>
+</ul>
+<h3>14.补.11 全能源看板（<code>live_panel/</code>，7 个板块）</h3>
+<pre>live_panel\start_panel.bat          # http://127.0.0.1:8787（VSS 快照，daemon 无感）</pre>
+<table class="tbl">
+<tr><th>板块</th><th>数据源</th><th>诚实口径</th></tr>
+<tr><td>状态条（5 芯）</td><td>daemon 心跳 / H1 / 熔断 / 闸门 / 学费熔断</td><td>与主系统同源 JSON</td></tr>
+<tr><td>指数条</td><td><code>index_daily</code>（上证/沪深300/深成/创业板）</td><td>最新交易日收盘 + 当日涨跌 + 5 日涨幅</td></tr>
+<tr><td>外盘指数条</td><td><code>data/cache/global_board.json</code>（<code>data/global_market_quotes.fetch_global_board</code> 产出：纳指期货23h / 纳指综合 / 日经225 / KOSPI / COMEX金 / WTI原油）</td><td>共 <b>10 项（4 国内 + 6 外盘），每行 5 个</b>；数据源定版——新浪期货 <code>hf_NQ/hf_GC/hf_CL/hf_NK</code>（纳指期货/黄金/原油/日经225，真实时+北京时间戳）＋ 新浪全球指数 <code>int_nasdaq</code>/<code>b_KOSPI</code>（纳指综合/KOSPI）＋ 东财 <code>ulist</code> 作备源 ＋ Yahoo 仅兜底。<b>2026-12-15 实测</b>：东财在密集请求下会触发限流（<code>RemoteDisconnected</code>），故降级为备源；单项取数失败用上一份快照兜底（保留各自 quote_ts，卡片不消失）。面板只读缓存不发网络；worker <code>global_quotes</code> 盘中每 <b>5 分钟</b>刷新（timeout 放宽 20s）。</td></tr>
+<tr><td>模拟仓（大数+曲线+持仓）</td><td><code>paper_account</code> / <code>paper_equity_daily</code> / <code>paper_position</code></td><td>已实现日频口径，红涨绿跌</td></tr>
+<tr><td>市场热度</td><td><code>daily_data × dim_security</code> 当日现算</td><td>板块=行业市值加权涨幅；热股=成交额前 10；<b>资金流字段全空，页面如实披露"数据源缺失"，不编造</b></td></tr>
+<tr><td>新闻流 + 公告日历</td><td><code>news.duckdb</code>（A1 产物）</td><td>规则分级（重大/一般/噪音）；覆盖率为候选口径、随轮询累积</td></tr>
+<tr><td>成交/被拦/隔夜名单</td><td><code>paper_order</code> / <code>signal_log</code> / P5 JSON</td><td>原有板块不变</td></tr>
+<tr><td>Agent 角落</td><td><code>agent_status.json</code> / <code>gateway_usage.jsonl</code> / cards / quiz</td><td>advisory only；样本 &lt;100 只写 provisional</td></tr>
+</table>
+<ul>
+<li>接口：<code>/api/status /api/overview /api/activity /api/market /api/heat /api/news /api/agent /api/judge</code>（全部只读、防御式降级）；</li>
+<li>陈旧数据不硬上：<code>sw_sector_daily</code> 只到 11-20、<code>hithink</code> 热股榜脏（snapshot_time/heat_score 全空）→ 两处均未采用，页脚有披露；</li>
+<li>排查：接口全 200 但页面空白 → 先开 F12 看 JS 错误，再跑 <code>python tools\analyze_stock.py &lt;代码&gt;</code> 确认快照库本身可读。</li>
+</ul>
+<div class="box note">
+<p>章程与落地记录：白皮书 ADR-20 / ADR-22。</p>
+</div>
+<hr class="sep">
+</section>
+<section class="ch" id="sec17" style="--ch:#f59e0b">
+<div class="ch-head" style="border-color:#f59e0b">
+<div class="ch-num" style="background:linear-gradient(135deg,#f59e0b,#f9c978)">十五</div>
 <div class="ch-title">附录</div>
 </div>
 <h3>附录 A · 常用命令速查</h3>

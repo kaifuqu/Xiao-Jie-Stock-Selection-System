@@ -1,7 +1,7 @@
 # 小杰AI选股系统 Pro · 技术白皮书
 
-> **文档版本**：V33.0-WP1（2026-12-01 定稿）
-> **对应系统版本**：V33.0（`CHANGELOG.md` 基线，出场阶梯 v3 + Cohort C 切换）
+> **文档版本**：V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）
+> **对应系统版本**：V33.0（`CHANGELOG.md` 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）
 > **运行口径**：`config.yaml`（唯一事实源）+ `data/quant_data.duckdb`（唯一数据源）
 > **适用范围**：Windows 10/11 单机、Python 3.11（项目内置 `_pyenv/venv`）、DuckDB 单文件库
 > **同族文档**：[开发指南](DEVELOPER_GUIDE.md) · [使用说明书](USER_MANUAL.md) · [系统说明书](SYSTEM_OVERVIEW.md) · [模拟盘设计](PAPER_TRADING_DESIGN.md) · [出场阶梯 v3](PLAN_EXIT_LADDER_V3_20261127.md)
@@ -27,7 +27,8 @@
 | 原子战法 | **69 条**（P2 4 / P3 15 / P4 17 / P5 33）+ P1 综合评分 + P5-00 防伪 mask |
 | 守护进程 | 24×7 单实例，京东自调度链 + 错过整分自动补跑 |
 | 模拟盘 | ATR 阶梯 v3 已上线（`exit_mode: atr`），`rule_version: v2026-12-01A` |
-| 实盘放行 | **未放行**（`go_live_gate.json`：349 笔 / 悲观期望 −2.82%/笔 / PF 0.18 / 5 张红牌） |
+| 实盘放行 | **未放行**（`go_live_gate.json`：619 笔 / 悲观期望 −0.62%/笔 / PF 0.72，2026-12-16 18:30 口径） |
+| 战法体检 | **69 条注册 / 45 条有触发 / 24 条从未触发**（2026-12-17；`python tools\strategy_audit.py`，详见 §10.4c） |
 | 项目停机条件 | 学费回撤 12% / 反证判卷日 2027-01-25（写死在 `core/paper_trading/governance.py`） |
 
 > **一句话**：这是一套**负期望期的自我证伪机器**。它当前最重要的工作不是「多赚钱」，而是每天如实告诉你「现在还不能上真钱，因为我还没有足够证据」。
@@ -575,6 +576,8 @@ p5_hits_are_actionable(names)  # 只有「所有命中都落在观察档」才�
 | P4 | **17** | P4-01 ~ P4-17（15 正选 + 2 观察） | `core/strategies/p4_tail_screener.py` |
 | P5 | **33** | P5-01 ~ P5-33（+ P5-00 防伪 mask，不计） | `core/strategies/p5_postmarket_screener.py` |
 | **合计** | **69** | — | — |
+
+> **机器校验（2026-12-17 新增）**：本表的权威清单已由 `core/strategy_catalog.py` 从源码解析并在自测中**断言 `4/15/17/33 = 69`**；配套判卷工具 `tools/strategy_audit.py`（只读）会同时输出触发诊断表与逐战法体检表。任何新增/删除战法若未同步注册表，自测与体检表会立刻暴露（注册数 ≠ 69）。
 
 ### 5.2 P3 分档映射（代码里的 `_p3_hit_tier_cn`）
 
@@ -1141,11 +1144,21 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 **三条链路的样本会重叠，胜率不可直接相加或做差。**
 实践建议：**先看链路 2**（口径最诚实，悲观口径直接决定能否上真钱）→ 再看链路 3（离真金白银最近，整手/T+1/涨跌停/费用全算了）→ 链路 1 适合做大样本、跨池、跨时段的横向对比。
 
-### 9.10 模拟盘页面：八个栏目 × 数据契约 × 判读口径
+### 9.10 模拟盘页面：三屏 Tab × 数据契约 × 判读口径（2026-12-17 改版）
 
 页面入口 `ui/pages/1_模拟盘.py`（multipage），渲染逻辑全部在 `ui/paper_trading_panel.py`。**页面本身零业务判断**：不写库、不下单、不触发回填，唯一数据源是 `core.paper_trading.reporting.build_snapshot()`（只读 DuckDB）。打开时先检查 `DAEMON_LOCK_FILE`，daemon 在跑则整页 `st.stop()`（DuckDB 单写者保护）。
 
-自上而下八个栏目，每个栏目回答一个问题：
+**2026-12-17 起页面改为三个 Tab**（同一份快照，不新增任何读库调用）：
+
+| Tab | 回答的问题 | 数据来源 |
+| --- | --- | --- |
+| 🅰️ 今日该不该买 | 「今天闸门让不让开新仓？出了几个信号、被拦在哪？」 | `snapshot.today`（新增块：`gates` / `signals_today` / `orders_today` / `skip_reasons` / `pending` / `buys_today` / `sells_today`） |
+| 🅱️ 买了什么 | 「今天买了什么、现在持仓怎样？」 | `account` + `today.buys_today` + `positions` |
+| 🅲 错了没 | 「今天卖飞/挨刀在哪、历史战绩如何？」 | `account` + `today.sells_today` + `trades` + `leaderboard` + `equity` + `fee_summary` |
+
+`today` 块由 `reporting._build_today()` 生成：闸门六个状态文件（实盘门禁 / 学费回撤 / 止血阀 / H1 情绪 / 盘中熔断 / 总控）+ 今日 `signal_log`/`paper_order` 计数 + SKIP 原因 top8 + P5 待执行队列 + 今日买入/卖出明细；全部独立 `try/except`，缺文件按空态（不报红）。
+
+下面是三个 Tab 里**逐段渲染的明细栏目（原八栏目拆入对应 Tab）**，每个栏目回答一个问题：
 
 | # | 栏目 | 回答的问题 | 数据契约（snapshot 键 → 字段） |
 | --- | --- | --- | --- |
@@ -1352,6 +1365,29 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 | T4 简单动量基线 | **正式反证 → 分支 C**（ADR-21；月度正超额 4/8 < 6/8，n=9847） |
 | agent 研究层 | A2 审查卡已上线（ADR-20）；A1/A3 按分期推进 |
 
+### 10.4c 当前实验状态（2026-12-17 更新：A 实验 + 战法体检）
+
+**A · 入场时序对照实验（provisional，ADR-25）**
+
+同一套出场/费用口径（ATR 阶梯 v3 + 悲观滑点 +0.49pp/边），只换「买入时点」，n=768 条信号、34 个交易日：
+
+| 臂 | 悲观 n | 悲观 PF | 悲观期望/笔 | 独立日 | 判定 |
+| --- | --- | --- | --- | --- | --- |
+| A 信号价（P3/P4 现口径） | 607 | 0.43 | −1.523% | 32 | 未达标 |
+| B 次日开盘（门禁主口径） | 599 | 0.52 | −1.231% | 31 | 未达标 |
+| C 次日收盘（延迟代理） | 562 | 0.37 | −1.761% | 31 | 未达标 |
+| D 回踩 1% 限价（no_fill 223） | 454 | 0.55 | −1.093% | 30 | 未达标 |
+
+配对（vs B，乐观口径）：D **+0.538pp** / A −0.451pp / C −0.409pp。**四臂悲观期望全负、无一跨过预注册门槛（PF≥1.2 / 期望≥+0.15% / 独立日≥60）→ 只调入场时点不足以把期望拉正**；D 臂成交率约 67%，高收益伴随空仓机会成本。产物：`docs/REPLAY_ENTRY_TIMING.md` + `tools/replay_entry_timing.py`。
+
+**战法体检与淘汰判卷（ADR-26）**
+
+- 69 条注册 / 45 条有触发 / **24 条从未触发**；已评估 n≥20 的仅 6 条（P5-07 82、P5-09 79、P5-08 59、P5-17 57、P5-18 40、P4-06 27）；
+- 按预注册判据（净期望 ≥+0.15%/笔 且 PF ≥1.2 且胜率 ≥50% → 保留），当前仅 **P4-06 判「保留（达标）」**（n=27，T+2 净期望 +0.265%/笔，PF 1.49）；其余为观察/样本不足；
+- **P2 四臂全 0 与 P3-01/04/07 0 触发**：均为「停用候选（待诊断）」，不是判死——数据侧证据指向「票源被 P1 前置闸收窄（`block_on_p1_smooth_fail=true`）+ 竞价快照表 0 行 / 扫描窗口有限」，需先做放行影子对照（诊断四步见 runbook）；
+- 停用机制：`config.yaml → strategies.disabled_ids`（只拦新开仓、`signal_log` 照常落库保样本），引擎买入/P5 入队双入口拦截；
+- 产物：`docs/STRATEGY_TRIGGER_DIAG.md`、`docs/STRATEGY_SCORECARD.md`、`docs/STRATEGY_AUDIT_RUNBOOK.md`、`tools/strategy_audit.py`；`pytest` 332 passed。
+
 ---
 
 ## 十一、运维、健康门禁与自愈
@@ -1373,6 +1409,8 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 | 每 150 秒 | P3 盘中扫描（09:30–11:30、13:00–14:30） | — |
 | 14:31 / 36 / 41 / 46 / 51 | **P4 盘尾五拍** | `wait_for_lock_sec=900` |
 | 15:05 | 模拟盘收盘结算 | 90 min |
+| 15:10 | 盘后复盘（人话复盘 + 可选 LLM 点评）推送 | 120 min |
+| 15:12 | 每日一句话（负期望止血 + 数据健康）推送 | 120 min |
 | 18:30 | **信号 T+N 回填**（三步链） | 120 min |
 | 18:45 | 战法效果榜推送 | 120 min |
 | 19:45 | 晚间日线增量同步（含补洞 + 指数同步 + 估值同步） | 60 min |
@@ -1927,6 +1965,33 @@ xiaojie/
 - **网页端可视化与人工确认（`live_panel`）**：`GET /api/evolve` 只读展示"决策样本/净超额/影子门禁进度/提案/regime advisory"；`POST /api/evolve/apply` 是唯一写接口，严格受限（门禁+令牌，只写覆盖文件）；"自我进化"卡片带"人工确认并落 override"按钮。**查看随时、确认手动、写入严格**。
 
 **工程化 · 单写者与 DB 健康（2026-12-16，不换库）**：DuckDB 是"单写进程"（非单线程）。系统维持"单写者 + 快照读 + 交接队列"，并在**唯一写入口**（`store.write_transaction` / `get_write_conn`）埋点量化：排队等待、事务时长、慢写次数、撞锁重试、连接打开时长（`data/db_core/_write_metrics.py` → `data/runtime/state/db_write_metrics.json`），网页 `GET /api/db` 只读展示，附主库/WAL/快照体积。判据：写等待/慢写长期近 0 即单写者绰绰有余；仅当出现持续慢写/写等待峰值，才考虑把写进一步收口（批量、短事务、热小表迁 SQLite WAL），**而非先换库**。
+
+### ADR-25 · 入场时序对照实验：四臂全负 → 只调买点救不了（2026-12-17，provisional）
+
+**问题**：ADR-19 已判定出场参数空间封存（出场无责），病灶指向入场。那么「买得晚一点 / 等回踩」能不能把负期望拉正？
+
+**做法**：`core/stop_rule_backtest.py` 扩展入场模式（`next_close` / `pullback_next`），新增 `tools/replay_entry_timing.py`：同一套出场规则（ATR 阶梯 v3）、同一套成本口径，只换买入时点，四臂对照（A 信号价 / B 次日开盘 / C 次日收盘作为「延迟到 09:45」的日线代理 / D 次日回踩 1% 限价），每臂跑乐观与悲观（+0.49pp/边）两档，按 (代码, 信号日) 配对比较。
+
+**结果**（n=768、34 个交易日）：四臂悲观期望全负（A −1.523% / B −1.231% / C −1.761% / D −1.093%），无一达到预注册门槛（PF≥1.2、期望≥+0.15%/笔、独立日≥60）。配对 vs B：D +0.538pp、A −0.451pp、C −0.409pp。D 臂 223 次 no_fill（成交率约 67%）。
+
+**结论与纪律**：入场时序有边际改善，但幅度远不足以修正系统性负期望 → 不再沿「调买点」方向追加参数；下一步必须走结构级对照（U15 基线：低换手 + 资金净流入 + 不破 MA20），过不了 6/8 月正超额就转 fallback。本结论独立日 30–32 < 60，只作 provisional，不得据此改实盘规则。产物：`docs/REPLAY_ENTRY_TIMING.md`。
+
+### ADR-26 · 战法体检判卷与「停用不删代码」纪律（2026-12-17）
+
+**动机**：3 个月实验的产出必须是「逐条战法有证据的保留/停用/删除」，而不是凭印象删代码；且删除前必须保证样本不被冻结、结论可复核。
+
+**做法**：
+- `core/strategy_catalog.py`：从源码解析 69 条注册战法权威清单（自测断言 4/15/17/33=69），并提供 `disabled_ids()`（读 `config.yaml → strategies.disabled_ids`，fail-open）与 `match_disabled()`；
+- `tools/strategy_audit.py`：只读产出「触发诊断表」（69 条 × 触发次数/触发日数/最后触发日/被拦原因/字段健康 + P2、P3-01/04/07 专项诊断）与「逐战法体检表」（触发/已评估/胜率/净期望/PF/净超额/最大回撤/样本可信度/现状标签），判据**预注册冻结**；
+- 停用机制：引擎买入与 P5 入队双入口拦截 `DISABLED_STRATEGY:<id>`，**`signal_log` 照常落库**（样本继续累积、归因与判卷不被冻结）；存量持仓照常出场。
+
+**纪律（写死）**：
+- 样本先于结论：n<20 只标「样本不足」，不参与存废裁决；≥60 才算可信；
+- 0 触发 ≠ 坏战法：先做四步诊断（是否排期 / 是否被 P1 前置闸收窄 / 是否缺字段 / 放行影子对照），确认后才进停用候选；
+- 停用 ≠ 删除：停用只拦新开仓；观察满一个 cohort 确认无副作用后才归档删除代码，删除前必须留最后一版判卷报告与样本可查；
+- 只读工具不自动改权重、不自动停用、不自动删；**停用清单只由人写 `config.yaml`**。
+
+**实测（2026-12-17）**：69 注册 / 45 有触发 / 24 从未触发；n≥20 仅 6 条；P4-06 判「保留（达标）」（n=27，T+2 净期望 +0.265%/笔，PF 1.49）；P2 四臂与 P3-01/04/07 的 0 触发均记「停用候选（待诊断）」。产物：`docs/STRATEGY_TRIGGER_DIAG.md`、`docs/STRATEGY_SCORECARD.md`、`docs/STRATEGY_AUDIT_RUNBOOK.md`。
 
 ## 十三、已知限制与诚实条款
 
@@ -2939,6 +3004,10 @@ python tools\config_snapshot.py --list
 | [EXP_U1](EXP_U1_FINAL_SCORE_GATE_20261201.md) / [EXP_U9](EXP_U9_STOP_GAP_ATTRIBUTION_20261201.md) | 冻结实验结论页 | 决策者 |
 | [VERDICT_TEMPLATE_U18](VERDICT_TEMPLATE_U18_20261201.md) | 预注册判卷模板 | 决策者 |
 | [BIWEEKLY_CHECK_U19](BIWEEKLY_CHECK_U19_20261201.md) | 双周体检节律 | 决策者 |
+| [REPLAY_ENTRY_TIMING](REPLAY_ENTRY_TIMING.md) | 入场时序对照实验（A 实验）结果页（2026-12-17） | 决策者 |
+| [STRATEGY_TRIGGER_DIAG](STRATEGY_TRIGGER_DIAG.md) | 69 条战法触发诊断表（含 P2/P3 0 触发专项诊断） | 开发者 / 决策者 |
+| [STRATEGY_SCORECARD](STRATEGY_SCORECARD.md) | 逐战法体检判卷表（预注册判据） | 决策者 |
+| [STRATEGY_AUDIT_RUNBOOK](STRATEGY_AUDIT_RUNBOOK.md) | 战法停用 → 观察 → 归档删除的纪律与操作 | 开发者 |
 | [TRADER_DAILY_WORKFLOW](TRADER_DAILY_WORKFLOW.md) | 交易员每日人工清单 | 使用者 |
 | [DEPLOY_NEW_MACHINE](../DEPLOY_NEW_MACHINE.md) | 换机部署 | 运维 |
 | [CHANGELOG](../CHANGELOG.md) | 版本变更摘要 | 所有人 |
