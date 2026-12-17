@@ -1827,6 +1827,13 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                 )
                             except (TypeError, ValueError):
                                 _p4_phase_bar = 0.0
+                        # 【2026-12-17 对齐展示口径】P4「建议最低分」展示字段 = 真实交易门槛(min_pass+尾盘阶段增量)，
+                        # 让 UI 上『综合分 < 建议最低分』直观表明「未达交易门槛」（而非仅入池门槛）。
+                        if pool_key == "p4" and not p4_observation_only and not _is_rescue_item:
+                            try:
+                                normalized_row["建议最低分"] = f"{min_pass + _p4_phase_bar:.1f}"
+                            except Exception:  # noqa: BLE001
+                                pass
                         if final_score >= (min_pass + _p4_phase_bar) and not p4_observation_only and not _is_rescue_item:
                             # 【2026-12-01 P0-1 票源统一】官方行（与 signal_log 同一集合）才允许进入模拟盘买入；
                             # 影子/观察/救援/注入票无此标记，由 daemon 侧按 paper_source_unify_mode 过滤。
@@ -1878,6 +1885,9 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                 normalized_row["__paper_ok__"] = True
                             else:
                                 normalized_row["__paper_persist_failed__"] = True
+                        elif (not p4_observation_only) and (not _is_rescue_item):
+                            # 【2026-12-17 对齐展示口径】主池展示但未达真实交易门槛：仅打展示标记（不落库、不买入）
+                            normalized_row["__paper_below_official__"] = True
 
             # 未命中任何战法时仍要进入禁买表
             if scan_vwap_fish and (not is_danger_buy_added) and _danger_buy_estimate_vwap_from_rt is not None:
