@@ -1767,6 +1767,14 @@ except Exception as _e_xj_theme:
         unsafe_allow_html=True
     )
 
+# 首屏已渲染：明示数据来源（主库被 daemon 独占时自动回退到 live_panel 快照库）
+try:
+    from ui import theme as _xj_read_banner
+
+    _xj_read_banner.read_source_banner()
+except Exception:  # noqa: BLE001
+    pass
+
 # 首屏已渲染，现在补建 6 张 HiThink 特色表（懒执行；一次会话只跑一次；失败仅 debug）
 try:
     _ensure_a_share_tables_lazy()

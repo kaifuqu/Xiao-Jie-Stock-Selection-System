@@ -364,6 +364,40 @@ def note(text: str) -> None:
         pass
 
 
+def read_source_banner() -> None:
+    """数据来源提示条：当只读数据回退到 live_panel 快照库时，在页面顶部明示。
+
+    安全性：只读展示用，任何异常静默；不参与业务判断。
+    """
+    try:
+        from data.db_core import get_read_source
+
+        info = get_read_source() or {}
+        src = str(info.get("source") or "")
+        if src == "snapshot":
+            age = info.get("age_sec")
+            age_txt = f"≈{int(age)}s 前" if age is not None else "未知时间"
+            st.markdown(
+                "<div class='xj-note' style='border-left-color:rgba(251,191,36,.7);"
+                "background:rgba(251,191,36,.08);color:#ecc76a;'>"
+                f"⚠️ 数据来源：live_panel 快照库（{_esc(age_txt)}，每 60 秒刷新；当前 daemon 独占主库）。"
+                "只读视图，最多约 60s 旧；扫描/洗盘等写操作请先停 daemon。"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+        elif src == "none" and info.get("fallback_enabled"):
+            st.markdown(
+                "<div class='xj-note' style='border-left-color:rgba(239,68,68,.6);"
+                "background:rgba(239,68,68,.07);color:#ff9d9d;'>"
+                "⚠️ 主库当前被外部进程（daemon）独占，且快照库不可用/已过期——本页暂无可读数据。"
+                "请启动 live_panel 刷新快照，或停 daemon 后重试。"
+                "</div>",
+                unsafe_allow_html=True,
+            )
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def skeleton(placeholder: Any = None, kpis: int = 4, blocks: int = 1) -> None:
     """首屏骨架屏：先出框架、后填数据。
 
@@ -392,6 +426,6 @@ def skeleton(placeholder: Any = None, kpis: int = 4, blocks: int = 1) -> None:
 
 __all__ = [
     "inject_theme", "hero", "kpi_row", "kpi_card_html", "metric_card_html",
-    "section_header", "pill_row", "note", "skeleton", "tone_of",
+    "section_header", "pill_row", "note", "skeleton", "tone_of", "read_source_banner",
     "C_UP", "C_DOWN", "C_WARN", "C_ACCENT", "C_ACCENT2", "C_FG", "C_MUTED", "C_DIM",
 ]

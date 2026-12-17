@@ -39,6 +39,7 @@ from data.db_core._connection import (
     init_tushare_pro,
     get_conn,
     get_read_conn_singleton,
+    get_read_source,
     get_write_conn,
     get_read_conn,
     table_exists,
@@ -185,7 +186,7 @@ __all__ = [
     "config",  # V26.88+ shim 修复：regime_analyzer 等仍依赖 from data.db_core import config
     # _connection.py
     "db_path", "get_duckdb_path", "duckdb_checkpoint", "duckdb_disk_bytes_total",
-    "probe_duckdb_lock", "init_tushare_pro", "get_conn", "get_read_conn_singleton",
+    "probe_duckdb_lock", "init_tushare_pro", "get_conn", "get_read_conn_singleton", "get_read_source",
     "get_write_conn", "get_read_conn", "table_exists", "duckdb_resolve_table_sql_id",
     "duckdb_drop_table_if_exists_resolved", "close_db", "release_write_conn_for_yield",
     "get_project_root",     "force_close_read_singleton",  # V26.88+ shim

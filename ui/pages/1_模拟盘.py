@@ -53,6 +53,7 @@ try:
     _xj_theme.inject_theme()
     _xj_theme.hero("模拟盘持仓", "P3 / P4 信号自动买卖 · 只读视图",
                    badges=[("只读", ""), ("买入口径", "P3/P4 信号现价 +0.1% 滑点"), ("P5", "盘后入队 · 次日竞价成交")])
+    _xj_theme.read_source_banner()
 except Exception:  # noqa: BLE001
     st.markdown("## 📈 模拟盘持仓（P3 / P4 信号自动买卖 · 只读）")
 st.caption(

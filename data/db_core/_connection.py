@@ -178,6 +178,158 @@ def _note_read_lock_blocked(err: BaseException) -> None:
 _write_con_last_ok_monotonic: float = 0.0
 _WRITE_CON_PING_COOLDOWN_SEC: float = 30.0
 
+# =====================================================================================
+# 【2026-12-17】主库被外部进程独占时，只读回退到 live_panel 的 VSS 快照库
+# -------------------------------------------------------------------------------------
+# 背景：daemon 以独占锁持有 data/quant_data.duckdb，任何进程（含只读）在 daemon 运行时
+# 都无法打开主库。live_panel 每 60s 用 VSS 卷影副本把主库导出为 live_panel/cache/live.duckdb
+# （与 8787 看板同源）。这里让 data 层在「主库只读连接失败（另一进程占库）」时自动回退到该
+# 快照库，使 Streamlit UI 在 daemon 运行时也能读到（最多约 60s 旧的）只读数据。
+#
+# 安全设计（关键）：
+#   1. 只读：快照库一律 read_only=True 打开，绝不写入；
+#   2. 不长期持句柄：快照连接按「空闲 N 秒释放 + 每 M 秒轮换」管理，避免长期占用句柄
+#      导致 live_panel 每 60s 的 os.replace 反复失败（Windows 下打开的文件无法被替换）；
+#   3. 陈旧保护：快照文件 mtime 超过上限（默认 600s）则判定不可用，回退为「无数据」；
+#   4. 可一键关闭：XJ_READ_SNAPSHOT_FALLBACK=0；
+#   5. 可观测：get_read_source() 暴露当前读源（main/snapshot/none）与快照年龄，供 UI 明示。
+# =====================================================================================
+
+
+def _env_flag(name: str, default: bool = True) -> bool:
+    raw = os.environ.get(name, "")
+    if raw == "":
+        return default
+    return str(raw).strip().lower() not in ("0", "false", "off", "no", "disabled")
+
+
+_READ_SNAPSHOT_FALLBACK = _env_flag("XJ_READ_SNAPSHOT_FALLBACK", True)
+_SNAPSHOT_MAX_AGE_SEC = max(0.0, _env_float("XJ_SNAPSHOT_MAX_AGE_SEC", 600.0))
+_SNAPSHOT_IDLE_CLOSE_SEC = max(0.0, _env_float("XJ_SNAPSHOT_IDLE_CLOSE_SEC", 5.0))
+_SNAPSHOT_ROTATE_SEC = max(0.0, _env_float("XJ_SNAPSHOT_ROTATE_SEC", 8.0))
+_SNAPSHOT_MAIN_PROBE_SEC = max(0.0, _env_float("XJ_SNAPSHOT_MAIN_PROBE_SEC", 30.0))
+
+_SNAPSHOT_DB = (
+    os.environ.get("XJ_SNAPSHOT_DB")
+    or os.path.abspath(os.path.join(_PROJECT_ROOT, "live_panel", "cache", "live.duckdb"))
+)
+
+_snapshot_con = None
+_snapshot_open_mono = 0.0
+_snapshot_last_use_mono = 0.0
+_snapshot_last_warn_mono = 0.0
+_read_source = "main"  # "main" | "snapshot" | "none"
+
+
+def snapshot_db_path() -> str:
+    """当前配置的回退快照库路径。"""
+    return _SNAPSHOT_DB
+
+
+def _snapshot_age_sec() -> Optional[float]:
+    try:
+        return max(0.0, time.time() - os.path.getmtime(_SNAPSHOT_DB))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _close_snapshot_con(reason: str = "") -> None:
+    global _snapshot_con, _snapshot_open_mono, _snapshot_last_use_mono
+    if _snapshot_con is not None:
+        try:
+            _snapshot_con.close()
+        except Exception:  # noqa: BLE001
+            pass
+    _snapshot_con = None
+    _snapshot_open_mono = 0.0
+    _snapshot_last_use_mono = 0.0
+    if reason:
+        logging.debug("[snapshot] closed (%s)", reason)
+
+
+def _acquire_snapshot_con(*_args, **_kwargs):
+    """在 _conn_lock 持有下调用：取（或按空闲/轮换策略重建）快照只读连接。
+
+    返回连接或 None（不可用/过期/被关闭）。绝不抛异常。
+    """
+    global _snapshot_con, _snapshot_open_mono, _snapshot_last_use_mono, _snapshot_last_warn_mono, _read_source
+
+    if not _READ_SNAPSHOT_FALLBACK:
+        return None
+    now = time.monotonic()
+    if not os.path.exists(_SNAPSHOT_DB):
+        _read_source = "none"
+        return None
+    age = _snapshot_age_sec()
+    if age is None:
+        _read_source = "none"
+        return None
+    if _SNAPSHOT_MAX_AGE_SEC > 0 and age > _SNAPSHOT_MAX_AGE_SEC:
+        _close_snapshot_con("stale")
+        _read_source = "none"
+        if (now - float(_snapshot_last_warn_mono or 0.0)) >= 60.0:
+            _snapshot_last_warn_mono = now
+            logging.warning(
+                "[snapshot] 快照库陈旧（%.0fs > %.0fs 上限），不用于只读回退；请确认 live_panel 在运行",
+                age, _SNAPSHOT_MAX_AGE_SEC,
+            )
+        return None
+
+    # 轮换/空闲检查：长期持句柄会阻塞 live_panel 的 os.replace
+    if _snapshot_con is not None:
+        open_for = now - float(_snapshot_open_mono or 0.0)
+        idle_for = now - float(_snapshot_last_use_mono or 0.0)
+        if (_SNAPSHOT_ROTATE_SEC > 0 and open_for > _SNAPSHOT_ROTATE_SEC) or (
+            _SNAPSHOT_IDLE_CLOSE_SEC > 0 and idle_for > _SNAPSHOT_IDLE_CLOSE_SEC
+        ):
+            _close_snapshot_con("rotate_idle")
+
+    if _snapshot_con is not None:
+        _snapshot_last_use_mono = now
+        _read_source = "snapshot"
+        return _snapshot_con
+
+    try:
+        con = duckdb.connect(_SNAPSHOT_DB, read_only=True)
+        con.execute("SELECT 1").fetchall()
+        _snapshot_con = con
+        _snapshot_open_mono = now
+        _snapshot_last_use_mono = now
+        _read_source = "snapshot"
+        logging.info(
+            "[snapshot] 只读回退到 live_panel 快照库：%s（age=%.0fs）",
+            _SNAPSHOT_DB, age,
+        )
+        return con
+    except Exception as e:  # noqa: BLE001
+        _read_source = "none"
+        if (now - float(_snapshot_last_warn_mono or 0.0)) >= 60.0:
+            _snapshot_last_warn_mono = now
+            logging.warning("[snapshot] 打开快照库失败，暂不可用: %s", str(e)[:160])
+        return None
+
+
+def get_read_source() -> Dict[str, Any]:
+    """当前只读数据来源（供 UI 明示：「主库」还是「快照」，以及快照年龄）。
+
+    返回 dict：{source, path, age_sec, fallback_enabled}
+    """
+    try:
+        src = _read_source
+        # 实际以连接是否存在为准，避免状态陈旧
+        if _snapshot_con is not None:
+            src = "snapshot"
+        elif _read_con is not None or _write_con is not None:
+            src = "main" if src == "main" else src
+        return {
+            "source": src,
+            "path": _SNAPSHOT_DB if src == "snapshot" else db_path,
+            "age_sec": _snapshot_age_sec(),
+            "fallback_enabled": bool(_READ_SNAPSHOT_FALLBACK),
+        }
+    except Exception as e:  # noqa: BLE001
+        return {"source": "none", "path": "", "age_sec": None, "fallback_enabled": False, "error": str(e)[:120]}
+
 
 def _duckdb_connect_write():
     """统一写连接创建入口，便于后续收口连接策略。
@@ -514,8 +666,8 @@ def get_conn(read_only: bool = False):
 
 
 def get_read_conn_singleton(*, max_wait_sec: float = 0.0):
-    """只读查询用连接（进程内单例）。"""
-    global _read_con, _write_con, _READ_LOCK_BLOCK_UNTIL_MONO
+    """只读查询用连接（进程内单例；主库被独占时回退到 live_panel 快照库）。"""
+    global _read_con, _write_con, _READ_LOCK_BLOCK_UNTIL_MONO, _read_source
     budget = float(max_wait_sec) if float(max_wait_sec) > 0 else 18.0
     deadline = time.time() + budget
     last_err: Optional[BaseException] = None
@@ -531,30 +683,46 @@ def get_read_conn_singleton(*, max_wait_sec: float = 0.0):
                 except Exception:
                     _invalidate_write_con("read_path_defensive_ping")
             elif _write_con is not None:
+                _read_source = "main"
                 return _write_con
             if _read_con is not None:
+                _read_source = "main"
                 return _read_con
-            # 【首屏提速 2026-12-17】跨进程占库冷却：窗口内直接走退路（不重连、不刷 warning）
+            # 【首屏提速 2026-12-17】跨进程占库冷却：窗口内不重连、不刷 warning，
+            # 优先回退到 live_panel 快照库（只读、近似实时），否则走退路。
             if _READ_LOCK_COOLDOWN_SEC > 0 and time.monotonic() < _READ_LOCK_BLOCK_UNTIL_MONO:
+                _snap = _acquire_snapshot_con()
+                if _snap is not None:
+                    return _snap
                 return _write_con if _write_con is not None else None
             if not os.path.exists(db_path):
                 return get_conn()
             try:
                 _read_con = _duckdb_connect_readonly()
                 _READ_LOCK_BLOCK_UNTIL_MONO = 0.0
+                _read_source = "main"
+                _close_snapshot_con("main_recovered")
                 logging.info(f"DuckDB 只读连接已创建: {db_path}")
                 return _read_con
             except Exception as e:
                 last_err = e
                 if _read_lock_error_text(last_err):
                     _note_read_lock_blocked(last_err)
+                    # 主库被外部进程独占 → 回退到 live_panel 快照库（只读）
+                    _snap = _acquire_snapshot_con()
+                    if _snap is not None:
+                        return _snap
                     if _write_con is not None:
+                        _read_source = "main"
                         return _write_con
+                    _read_source = "none"
                     return None
                 if _duckdb_recover_from_corrupt_wal_connect_error(e):
                     try:
                         _read_con = _duckdb_connect_readonly()
                         _READ_LOCK_BLOCK_UNTIL_MONO = 0.0
+                        _read_source = "main"
+                        _close_snapshot_con("main_recovered")
                         logging.info(f"DuckDB 只读连接已恢复: {db_path}")
                         return _read_con
                     except Exception as e2:
