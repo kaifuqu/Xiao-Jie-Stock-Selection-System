@@ -1684,6 +1684,12 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
         from core.red_card_gate import match_red_card as _rc_match_fn
     except Exception:  # noqa: BLE001
         _rc_match_fn = None
+    # 【2026-12-17 淘汰纪律】人工停用清单（config.yaml → strategies.disabled_ids）：
+    # 停用只拦「新开仓」，signal_log 照常落库 → 样本继续累积，判卷照常可算。
+    try:
+        from core.strategy_catalog import match_disabled as _dis_match_fn
+    except Exception:  # noqa: BLE001
+        _dis_match_fn = None
     h1_gate: Dict[str, Any] = {"level": "ok", "score": None, "state": "", "reason": ""}
     try:
         from core.sentiment_shadow import entry_gate as _h1_entry_gate
@@ -1801,6 +1807,22 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             if _rc_hit:
                 _record_skip(
                     con, sig, reason=f"RED_CARD:{_rc_hit}",
+                    pool=pool_key, trade_date=trade_date, order_ts=order_ts,
+                )
+                skipped += 1
+                continue
+        # ---- 【2026-12-17 淘汰纪律】人工停用战法硬闸（config strategies.disabled_ids）----
+        # 只拦新开仓；signal_log 照常落库（样本保留，判卷不被冻结）。
+        if _dis_match_fn is not None:
+            try:
+                _dis_hit = _dis_match_fn(
+                    list(sig.get("strategy_ids") or []) + list(sig.get("strategy_names") or [])
+                )
+            except Exception:  # noqa: BLE001
+                _dis_hit = None
+            if _dis_hit:
+                _record_skip(
+                    con, sig, reason=f"DISABLED_STRATEGY:{_dis_hit}",
                     pool=pool_key, trade_date=trade_date, order_ts=order_ts,
                 )
                 skipped += 1
@@ -2219,11 +2241,17 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
     # 次日竞价执行时 _on_signals_tx 还会再拦一次（双保险：防队列在闸门收紧前就已埋单）。
     blocked_red = 0
     blocked_h1 = 0
+    blocked_disabled = 0
     _keep: List[Dict[str, Any]] = []
     try:
         from core.red_card_gate import match_red_card as _rc_match_fn
     except Exception:  # noqa: BLE001
         _rc_match_fn = None
+    # 【2026-12-17 淘汰纪律】人工停用清单：P5 入队前同样拦截（样本已在 signal_log 保留）
+    try:
+        from core.strategy_catalog import match_disabled as _dis_match_fn
+    except Exception:  # noqa: BLE001
+        _dis_match_fn = None
     _h1_level = "ok"
     try:
         from core.sentiment_shadow import entry_gate as _h1_entry_gate
@@ -2244,20 +2272,32 @@ def _queue_pending_p5(sigs: List[Dict[str, Any]], cfg: PaperTradingConfig) -> Di
             blocked_red += 1
             _log.info("[模拟盘][p5] 入队红牌拦截 %s（战法=%s）", sig.get("code"), _rc_hit)
             continue
+        if _dis_match_fn is not None:
+            try:
+                _dis_hit = _dis_match_fn(
+                    list(sig.get("strategy_ids") or []) + list(sig.get("strategy_names") or [])
+                )
+            except Exception:  # noqa: BLE001
+                _dis_hit = None
+            if _dis_hit:
+                blocked_disabled += 1
+                _log.info("[模拟盘][p5] 入队停用战法拦截 %s（战法=%s）", sig.get("code"), _dis_hit)
+                continue
         if _h1_level in ("all_block", "p5_block"):
             blocked_h1 += 1
             continue
         _keep.append(sig)
-    if blocked_red or blocked_h1:
+    if blocked_red or blocked_h1 or blocked_disabled:
         _log.warning(
-            "[模拟盘][p5] 入队硬闸：红牌拦截=%d 情绪拦截=%d（level=%s）",
-            blocked_red, blocked_h1, _h1_level,
+            "[模拟盘][p5] 入队硬闸：红牌拦截=%d 停用拦截=%d 情绪拦截=%d（level=%s）",
+            blocked_red, blocked_disabled, blocked_h1, _h1_level,
         )
     sigs = _keep
     if not sigs:
         return {
             "pool": "p5", "bought": 0, "skipped": 0, "pending": 0,
             "blocked_red": blocked_red, "blocked_h1": blocked_h1,
+            "blocked_disabled": blocked_disabled,
             "reason": "HARD_GATE_BLOCKED",
         }
 
