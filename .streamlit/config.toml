@@ -1,0 +1,17 @@
+# Streamlit 主题（与 live_panel 看板同一套视觉语言：深空底色 + 玻璃卡片 + 电蓝/青色强调）
+# 说明：此文件控制 Streamlit 自带控件的底层配色（dataframe / input / tabs 等）；
+# 更细的卡片与标题样式在 ui/theme.py 的 inject_theme() 里注入。
+
+[theme]
+base = "dark"
+primaryColor = "#5b9dff"
+backgroundColor = "#060a11"
+secondaryBackgroundColor = "#0b1220"
+textColor = "#e9eff9"
+font = "sans serif"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false

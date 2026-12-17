@@ -41,7 +41,14 @@ try:
 except Exception:
     _daemon_alive = False
 
-st.markdown("## 🔥 题材热度榜（只读）")
+try:
+    from ui import theme as _xj_theme
+
+    _xj_theme.inject_theme()
+    _xj_theme.hero("题材热度榜", "KPL 涨停题材归类 · 只读看板",
+                   badges=[("只读", ""), ("数据源", "fact_limit_theme"), ("不参与选股", "")])
+except Exception:  # noqa: BLE001
+    st.markdown("## 🔥 题材热度榜（只读）")
 st.caption(
     "数据源：fact_limit_theme（KPL 涨停原因归类）。"
     "只展示「涨停家数 / 晋级率 / 代表个股」，不参与选股、不改任何阈值。"

@@ -28,12 +28,27 @@ _pyarrow_compat.disable_pyarrow()  # 受 XIAOJIE_DISABLE_PYARROW=1 控制；star
 # 同步任务）。_TABLES_READY 标志在模块内只生效一次，重启 Streamlit 不会重复建表。
 # F2-12 的 _LAST_P1_WASH_ADAPTIVE.data_freshness_xxx 提示「HiThink 同步 6 张表不存在」时，
 # 至少表 schema 会先落地，再触发 sync_all_a_share_extras(days=10) 才有目标。
-try:
-    from data.a_share_extra_sync import init_or_ensure_tables
-    init_or_ensure_tables()
-except Exception as _e_a_share_init:
-    import logging as _logging
-    _logging.getLogger(__name__).debug("[a_share_extra_sync] init_or_ensure_tables 失败: %s", _e_a_share_init)
+#
+# 【首屏提速 2026-12-17】这段改成「懒执行」：原先在 import 阶段就跑，DB 被写单例占住时
+# 会连试 5 次（约 5s）才放弃，直接拖慢首屏。现在只在首屏渲染之后调用一次（见页内调用点），
+# 且仍然在「任何洗盘/扫描动作」之前完成，不改变业务时序。
+_A_SHARE_TABLES_READY = False
+
+
+def _ensure_a_share_tables_lazy() -> None:
+    """首屏之后才建表（幂等，失败仅 debug，不阻塞 UI）。"""
+    global _A_SHARE_TABLES_READY
+    if _A_SHARE_TABLES_READY:
+        return
+    try:
+        from data.a_share_extra_sync import init_or_ensure_tables
+
+        init_or_ensure_tables()
+        _A_SHARE_TABLES_READY = True
+    except Exception as _e_a_share_init:  # noqa: BLE001
+        import logging as _logging
+
+        _logging.getLogger(__name__).debug("[a_share_extra_sync] init_or_ensure_tables 失败: %s", _e_a_share_init)
 
 # 【V26.88+ 10-14】进程互斥 sentinel：在 ui/app.py 真正 import 时由 Streamlit 工作进程
 # 写文件锁，让 start_daemon_24x7.bat 启动 daemon 前能拒绝（避免 DuckDB 跨进程锁冲突）。
@@ -224,6 +239,16 @@ except ImportError as e:
     st.stop()
 
 ui_components.inject_custom_css()
+
+# 【首屏提速 2026-12-17】先出框架、后填数据：注入主题后立刻渲染骨架屏，
+# 让首屏在「唤醒 P1/P0 缓存 + 回填指标」之前就有反馈；真实内容开始渲染前清掉骨架。
+try:
+    from ui import theme as _xj_boot_theme
+
+    _boot_ph = st.empty()
+    _xj_boot_theme.skeleton(_boot_ph, kpis=4, blocks=1)
+except Exception:  # noqa: BLE001
+    _boot_ph = None
 
 
 def _normalize_score_details(raw: Any) -> Optional[Dict[str, Any]]:
@@ -493,7 +518,7 @@ def render_wash_daily_card(mode):
 
     st.markdown(
         f"""
-<div style='background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px;margin:6px 0 12px 0;line-height:1.65;'>
+<div style='background:rgba(255,255,255,.05);border:1px solid rgba(148,163,184,.16);border-radius:10px;padding:12px 14px;margin:6px 0 12px 0;line-height:1.65;'>
   <div style='font-weight:700;color:#1e293b;'>📘 洗盘结果日报（{mode}）</div>
   <div style='color:#475569;'>对比基准：{("昨日/最近一次" if prev_metrics else "无历史可比")}</div>
   <div>1) 入池数量：<b>{today_metrics.get("pool_count", 0)}</b> <span style='color:#64748b;'>({pool_delta})</span></div>
@@ -647,7 +672,7 @@ def _render_scan_funnel_wide_14col_scan_compare(row_pairs: List[tuple]) -> None:
     )
     _th_base = (
         "text-align:center;padding:4px 6px;border:1px solid #e5e7eb;"
-        "background:#f8fafc;font-weight:600;font-size:11px;"
+        "background:rgba(255,255,255,.045);font-weight:600;font-size:11px;"
         "overflow-wrap:anywhere;word-break:break-word;vertical-align:middle"
     )
     th_cells = []
@@ -1105,7 +1130,7 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
                     or '高风险备选' in strategy
                     or '仅供观察' in strategy
                 ):
-                    color_str = 'background-color: #fff7ed; color: #c2410c; font-weight: 600; border-left: 4px solid #fb923c;'
+                    color_str = 'background-color: rgba(251,146,60,.14); color: #fbbf24; font-weight: 600; border-left: 4px solid rgba(251,146,60,.6);'
                 elif '短共振' in strategy or '短狙击' in strategy:
                     color_str = 'background-color: #8E24AA; color: #FFA726; font-weight: bold;'
                 elif '月共振' in strategy:
@@ -1135,7 +1160,7 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
                 def color_sector_trend(v):
                     s = str(v or "")
                     if s.startswith("+"):
-                        return 'background-color: #dcfce7; color: #166534; font-weight: 800;'
+                        return 'background-color: rgba(16,185,129,.16); color: #5be0a8; font-weight: 800;'
                     return 'color: #94a3b8;'
                 if hasattr(styled_df, 'map'):
                     styled_df = styled_df.map(color_sector_trend, subset=['板块趋势'])
@@ -1150,10 +1175,10 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
                     if "🌋🌋" in s:
                         return 'background-color: #7f1d1d; color: #fde047; font-weight: 800; border-radius: 4px;'
                     if "🌋" in s:
-                        return 'background-color: #fed7aa; color: #9a3412; font-weight: 700; border-radius: 4px;'
+                        return 'background-color: rgba(251,146,60,.2); color: #fbbf24; font-weight: 700; border-radius: 4px;'
                     if "❄️" in s:
-                        return 'background-color: #dbeafe; color: #1e3a8a; font-weight: 700; border-radius: 4px;'
-                    return 'background-color: #f1f5f9; color: #334155;'
+                        return 'background-color: rgba(91,157,255,.18); color: #a8c6ff; font-weight: 700; border-radius: 4px;'
+                    return 'background-color: rgba(148,163,184,.12); color: #c7d3e4;'
                 if hasattr(styled_df, 'map'):
                     styled_df = styled_df.map(color_volume_zscore, subset=['量能爆能'])
                 else:
@@ -1252,9 +1277,9 @@ def _render_weekly_buff_panel(data_list, pool_id: str):
                 if f >= 3.0:
                     return "background-color: #7f1d1d; color: #fde047; font-weight: 800; border-radius: 4px;"
                 if f >= 1.5:
-                    return "background-color: #fed7aa; color: #9a3412; font-weight: 700; border-radius: 4px;"
+                    return "background-color: rgba(251,146,60,.2); color: #fbbf24; font-weight: 700; border-radius: 4px;"
                 if f > 0:
-                    return "background-color: #dcfce7; color: #166534;"
+                    return "background-color: rgba(16,185,129,.16); color: #5be0a8;"
                 return "color: #94a3b8;"
 
             def _color_double(v):
@@ -1698,14 +1723,37 @@ if (not active_items) and _p1_fallback_date:
     latest_trade_date = f"{_p1_fallback_date[:4]}-{_p1_fallback_date[4:6]}-{_p1_fallback_date[6:]}"
 
 # ==================== 📡 最高指挥部：双轨行情雷达 ====================
-title_col, title_btn_col = st.columns([5, 2])
-with title_col:
+# 首屏骨架屏收尾：真实内容即将渲染 → 清掉骨架占位（避免上下重复）
+try:
+    if "_boot_ph" in dir() and _boot_ph is not None:
+        _boot_ph.empty()
+except Exception:  # noqa: BLE001
+    pass
+try:
+    from ui import theme as _xj_theme
+
+    _xj_theme.inject_theme()
+    _xj_theme.hero(
+        f"小杰选股系统 Pro {constants.APP_VERSION}",
+        "航母指挥舱 · 五池扫描 / 模拟盘 / 判卷角 — 一屏读完今天该不该动手",
+        badges=[
+            ("版本", f" {constants.APP_VERSION}"),
+            ("行情日", f" {latest_trade_date}"),
+            ("P1 底仓", f" {p1_size} 只"),
+            ("只读视图", ""),
+        ],
+    )
+except Exception as _e_xj_theme:
     st.markdown(
         f"<h2 style='margin: 0.35rem 0 0.15rem 0;'>🛡️ 小杰选股系统 Pro {constants.APP_VERSION} | 航母指挥舱</h2>",
         unsafe_allow_html=True
     )
-with title_btn_col:
-    st.markdown("")
+
+# 首屏已渲染，现在补建 6 张 HiThink 特色表（懒执行；一次会话只跑一次；失败仅 debug）
+try:
+    _ensure_a_share_tables_lazy()
+except Exception:  # noqa: BLE001
+    pass
 
 # [V26.88+10-8] get_market_regime() 内部已有 try/except 降级, 这里直接调即可
 # (早期版本在这里写过 app 层 try/except, 但 get_market_regime 内部已统一处理, 重复冗余)
@@ -1718,15 +1766,15 @@ st.session_state["market_sentiment"] = str(regime_data.get("sentiment_key") or "
 col_r1, col_r2 = st.columns(2)
 with col_r1:
     st.markdown(f"""
-    <div style="padding: 18px; border-left: 6px solid {prim['color']}; background-color: #f8fafc; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
-        <h3 style="margin:0; color: #1e293b; font-size: 20px;">🎯 主 Regime (战略方向): <span style="color: {prim['color']};">{prim['status']}</span></h3>
-        <p style="margin: 8px 0 0 0; color: #475569; font-size: 15px; font-weight: 500;">🔒 纪律防线: {prim['advice']}</p>
+    <div style="padding: 18px; border-left: 6px solid {prim['color']}; background-color: rgba(255,255,255,.045); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+        <h3 style="margin:0; color: #e9eff9; font-size: 20px;">🎯 主 Regime (战略方向): <span style="color: {prim['color']};">{prim['status']}</span></h3>
+        <p style="margin: 8px 0 0 0; color: #94a3b8; font-size: 15px; font-weight: 500;">🔒 纪律防线: {prim['advice']}</p>
     </div>
     """, unsafe_allow_html=True)
 with col_r2:
     st.markdown(
         f"""
-    <div style="padding: 18px; border-left: 6px solid #3b82f6; background-color: #f8fafc; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+    <div style="padding: 18px; border-left: 6px solid #3b82f6; background-color: rgba(255,255,255,.045); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
         <h3 style="margin:0; color: #1e293b; font-size: 20px;">⚡ 副 Regime (情绪前瞻): <span style="color: #3b82f6;">{html_escape.escape(str(sec.get('status', '')))}</span></h3>
         <p style="margin: 8px 0 0 0; color: #475569; font-size: 15px; font-weight: 500;">🔭 前线观察: {html_escape.escape(str(sec.get('desc', '')))}</p>
     </div>
@@ -1738,7 +1786,7 @@ st.caption(
     "💡 策略指南：主状态定仓位与大方向，副状态示警今日短期极端情绪（二者不一致时以主状态定战略，副状态作战术提示）。"
 )
 
-st.markdown("<hr style='margin: 1.2em 0; border: 0; border-top: 1px solid #e2e8f0;'>", unsafe_allow_html=True)
+st.markdown("<hr style='margin: 1.2em 0; border: 0; border-top: 1px solid rgba(148,163,184,.16);'>", unsafe_allow_html=True)
 
 raw_status = prim['status']
 if "主升" in raw_status:
@@ -1816,7 +1864,7 @@ progress_bar = st.empty()
 st.markdown("""
 <style>
     div[data-testid="column"]:nth-of-type(1) button { background-color: #ef4444; color: white; font-weight: bold; border: none; }
-    div[data-testid="column"]:nth-of-type(2) button { background-color: white; color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; }
+    div[data-testid="column"]:nth-of-type(2) button { background-color: rgba(255,255,255,.06); color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; }
     div[data-testid="column"]:nth-of-type(3) button { background-color: white; color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; }
 </style>
 """, unsafe_allow_html=True)
@@ -1893,7 +1941,7 @@ if search_query:
         else:
             st.info(f"⚠️ 未找到 【{search_q}】 的扫描记录。可能原因：1. 今日系统未执行洗盘； 2. 该股上市时间过短； 3. 输入有误。")
             
-    st.markdown("<hr style='margin: 1.0em 0; border: 0; border-top: 1px dashed #e2e8f0;'>", unsafe_allow_html=True)
+    st.markdown("<hr style='margin: 1.0em 0; border: 0; border-top: 1px dashed rgba(148,163,184,.16);'>", unsafe_allow_html=True)
 
 # ==================== 引擎调度逻辑 ====================
 def _release_large_session_caches_before_heavy_job():
@@ -2674,7 +2722,7 @@ if danger_buy_data or danger_sell_data:
     st.markdown("""
     <style>
         div[data-testid="stExpander"] details summary {
-            background-color: #fef2f2;
+            background-color: rgba(239,68,68,.08);
             color: #dc2626;
             border: 1px solid #f87171;
             border-radius: 6px;
@@ -2730,9 +2778,9 @@ st.markdown("<br>", unsafe_allow_html=True)
 
 # ==================== 🔥 交易铁律 (必执行) ====================
 st.markdown("""
-<div style='background-color: #f8fafc; padding: 18px; border-radius: 8px; border-left: 6px solid #8b5cf6; margin-bottom: 20px;'>
+<div style='background-color: rgba(255,255,255,.045); padding: 18px; border-radius: 8px; border-left: 6px solid rgba(139,92,246,.6); margin-bottom: 20px;'>
     <h4 style='color: #4c1d95; margin-top: 0;'>🔥 交易铁律与验尸法则（交易纪律基石）</h4>
-    <div style='color: #334155; font-size: 13px; line-height: 1.45; margin-bottom: 0;'>
+    <div style='color: #c7d3e4; font-size: 13px; line-height: 1.45; margin-bottom: 0;'>
         <div style='margin: 4px 0;'>🎯 <b>【P4 盘尾池】</b>：14:31–14:55 瞎子摸象，只要系统通过，不触及风控即可买入建立先手底仓。</div>
         <div style='margin: 4px 0;'>👑 <b>【P5 真龙池】验真</b>：19:30 盘后扫描若【P4票】平移到了【P5池】且分数暴涨，说明有超级机构真实建仓！次日死拿甚至做T加仓。</div>
         <div style='margin: 4px 0;'>🩸 <b>【P5 真龙池】现原形</b>：19:30 盘后扫描若【P4票】在【P5池】彻底消失，说明尾盘遭砸盘或主力纯诱多，<b>次日开盘5分钟内无条件清仓止损！</b></div>

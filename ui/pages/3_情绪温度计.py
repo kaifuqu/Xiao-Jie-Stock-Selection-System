@@ -35,7 +35,14 @@ import streamlit as st
 
 st.set_page_config(page_title="情绪温度计 · 小杰AI选股系统", page_icon="🌡️", layout="wide")
 
-st.markdown("## 🌡️ 情绪温度计（Shadow 只读）")
+try:
+    from ui import theme as _xj_theme
+
+    _xj_theme.inject_theme()
+    _xj_theme.hero("情绪温度计", "H1 Shadow · 系数方向 vs 后续信号质量 · 只读",
+                   badges=[("只读", ""), ("接线门槛", "≥20 交易日吻合度"), ("不拦截", "")])
+except Exception:  # noqa: BLE001
+    st.markdown("## 🌡️ 情绪温度计（Shadow 只读）")
 st.caption(
     "H1 Shadow：每次扫描记录「若把情绪系数接进 pass_line 会是什么状态」——"
     "**只记录，不拦截**。攒满 ≥20 个交易日后，用「系数方向 vs 后续信号质量」的吻合度"

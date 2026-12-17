@@ -888,7 +888,7 @@ def render_data_foundation_expander():
         hint_text = db_snap.get("quality_hint", "") if db_ok else ""
         st.markdown(
             f"""
-<div style='background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
+<div style='background:rgba(255,255,255,.045);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
   <div style='margin:2px 0;'>📁 {size_text} · 📊 {rows_text} · 🎯 {codes_text} · 🧪 {tag_text}{(' · ' + hint_text) if hint_text else ''}</div>
 </div>
 """,
@@ -1459,7 +1459,7 @@ def render_sidebar(p1_size="--", latest_trade_date="未同步", sector_ranks=Non
         tag_color = "#10b981" if tag == "优" else ("#f59e0b" if tag in ["中", "锁冲突"] else "#ef4444")
         st.markdown(
             f"""
-<div style='background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
+<div style='background:rgba(255,255,255,.045);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
   <div style='margin:2px 0;'>📁 物理体积: <b>{size_text}</b> <span style='color:#64748b;'>(防暴涨锁死)</span></div>
   <div style='margin:2px 0;'>📊 载弹总数: <b>{rows_text}</b> 条 K 线记录</div>
   <div style='margin:2px 0;'>🎯 标的数量: <b>{codes_text}</b> 只 <span style='color:#64748b;'>(全市场样本覆盖)</span></div>
@@ -1496,7 +1496,7 @@ def render_sidebar(p1_size="--", latest_trade_date="未同步", sector_ranks=Non
                     parts.append(f"DB备份：{len(backups)} 份（最新 `{latest.get('timestamp', '-')}`）")
                 if parts:
                     st.markdown(
-                        "<div style='background:#f1f5f9;border:1px dashed #cbd5e1;border-radius:8px;padding:6px 10px;line-height:1.5;font-size:11px;'>"
+                        "<div style='background:rgba(148,163,184,.12);border:1px dashed rgba(148,163,184,.3);border-radius:8px;padding:6px 10px;line-height:1.5;font-size:11px;'>"
                         + "<br/>".join(parts)
                         + "</div>",
                         unsafe_allow_html=True,
@@ -1604,7 +1604,7 @@ section[data-testid="stSidebar"] div[data-baseweb="radio"] label {
         st.markdown("---")
         st.markdown("### ⚠️ 机构实盘铁纪律")
         st.markdown("""
-        <div style='background-color: #fce8e8; padding: 18px; border-radius: 8px; color: #a94442; line-height: 1.8; font-size: 14px;'>
+        <div style='background-color: rgba(239,68,68,.12); padding: 18px; border-radius: 8px; color: #ff9d9d; line-height: 1.8; font-size: 14px;'>
             <span style='color:#d9534f; font-weight:bold;'>1. 仓位底线：</span>单票≤8%，总仓≤40%。<br>
             <span style='color:#d9534f; font-weight:bold;'>2. 止损铁律：</span>浮亏5%无条件斩仓。<br>
             <span style='color:#d9534f; font-weight:bold;'>3. 情绪过滤：</span>大盘处于【冰点/退潮】时，P3 全忽略。<br>

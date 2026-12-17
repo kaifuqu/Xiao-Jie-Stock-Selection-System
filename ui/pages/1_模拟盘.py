@@ -47,7 +47,14 @@ try:
 except Exception:
     _daemon_alive = False
 
-st.markdown("## 📈 模拟盘持仓（P3 / P4 信号自动买卖 · 只读）")
+try:
+    from ui import theme as _xj_theme
+
+    _xj_theme.inject_theme()
+    _xj_theme.hero("模拟盘持仓", "P3 / P4 信号自动买卖 · 只读视图",
+                   badges=[("只读", ""), ("买入口径", "P3/P4 信号现价 +0.1% 滑点"), ("P5", "盘后入队 · 次日竞价成交")])
+except Exception:  # noqa: BLE001
+    st.markdown("## 📈 模拟盘持仓（P3 / P4 信号自动买卖 · 只读）")
 st.caption(
     "买入：P3 / P4 正式信号按信号现价（+滑点 0.1%）成交；P5 盘后信号入队，次日竞价价成交。"
     "卖出（ATR 阶梯仓位）：硬止损 = 入场价 − max(1.2×ATR14, 结构位)（宽度上限 4.5%），"

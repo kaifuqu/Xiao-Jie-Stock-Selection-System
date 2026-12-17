@@ -27,23 +27,26 @@ except Exception as e:
         return None
 
 def inject_custom_css():
-    st.markdown("""
-    <style>
-        .stApp {background-color: #f8fafc; color: #1e293b;} 
-        .metric-card {border-radius: 8px; padding: 12px; color: white; text-align: center; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); min-height: 85px; display: flex; flex-direction: column; justify-content: center;} 
-        .metric-title { font-size: 0.9em; opacity: 0.9; margin-bottom: 6px; font-weight: 600; text-transform: uppercase;}
-        .metric-value { font-size: 1.5em; font-weight: 700; margin-bottom: 2px; }
-        
-        .stButton > button { padding: 0.4rem 0.2rem; }
-        .stButton > button p { 
-            font-size: 14px !important; 
-            font-weight: 600 !important; 
-            white-space: nowrap !important; 
-            overflow: hidden !important; 
-            text-overflow: ellipsis !important;
-        }
-    </style>
-    """, unsafe_allow_html=True)
+    """全局样式入口：统一交给 ui.theme 注入（深色玻璃主题，与 live_panel 看板同源）。
+
+    保留旧类名 metric-card / metric-title / metric-value，其深色实现由 ui.theme 定义，
+    这样历史页面里已有的 metric-card 标记会自动跟随新主题，无需逐处改写。
+    """
+    try:
+        from ui import theme
+
+        theme.inject_theme()
+    except Exception as e:  # noqa: BLE001
+        logging.warning("ui.theme 注入失败，回退最小深色兜底: %s", e)
+        st.markdown(
+            """
+        <style>
+            .stApp {background-color: #060a11; color: #e9eff9;}
+            .stButton > button {padding: 0.4rem 0.2rem;}
+        </style>
+        """,
+            unsafe_allow_html=True,
+        )
 
 def _fetch_tencent_indices_sync():
     """
@@ -156,14 +159,14 @@ def _global_card_html(title, badge, items):
         src_note = " <span style='font-size:0.75em; color:#f59e0b;'>现货</span>" if src == "eastmoney_spot" else ""
         rows.append(
             f"<div style='display:flex; justify-content:space-between; align-items:baseline; margin-top:2px;'>"
-            f"<span style='color:#64748b; font-size:0.82em;'>{it.get('label', '')}{src_note}</span>"
-            f"<span style='font-weight:700; font-size:1.02em; color:#0f172a;'>{cv} {_fmt_pct_html(it.get('pct_chg'))}</span></div>"
+            f"<span style='color:#94a3b8; font-size:0.82em;'>{it.get('label', '')}{src_note}</span>"
+            f"<span style='font-weight:700; font-size:1.02em; color:#e9eff9;'>{cv} {_fmt_pct_html(it.get('pct_chg'))}</span></div>"
         )
     if not rows:
         rows.append("<div style='color:#94a3b8; font-size:0.85em; margin-top:6px;'>行情不可达</div>")
     return (
-        "<div class='metric-card' style='background:white; border-left:4px solid #e2e8f0; color:#1e293b;'>"
-        f"<div class='metric-title' style='color:#64748b;'>{title}"
+        "<div class='metric-card' style='border-left:4px solid rgba(91,157,255,.35); color:#e9eff9;'>"
+        f"<div class='metric-title' style='color:#94a3b8;'>{title}"
         f"<span style='margin-left:6px; font-size:0.85em;'>{badge}</span></div>"
         f"{''.join(rows)}</div>"
     )
@@ -174,10 +177,10 @@ def _sentiment_banner_html(sent):
     lv = (sent or {}).get("level") or "unknown"
     text = (sent or {}).get("text") or "外围情绪待获取"
     palette = {
-        "warm":    ("#fef2f2", "#fecaca", "#dc2626"),
-        "cold":    ("#f0fdf4", "#bbf7d0", "#16a34a"),
-        "neutral": ("#f8fafc", "#e2e8f0", "#64748b"),
-        "unknown": ("#f8fafc", "#e2e8f0", "#94a3b8"),
+        "warm":    ("rgba(239,68,68,.10)", "rgba(239,68,68,.30)", "#ff8f8f"),
+        "cold":    ("rgba(16,185,129,.10)", "rgba(16,185,129,.30)", "#5be0a8"),
+        "neutral": ("rgba(255,255,255,.045)", "rgba(148,163,184,.22)", "#94a3b8"),
+        "unknown": ("rgba(255,255,255,.045)", "rgba(148,163,184,.18)", "#7f8ea3"),
     }
     bg, bd, fg = palette.get(lv, palette["unknown"])
     hint = {
@@ -221,9 +224,9 @@ def render_top_dashboard(p1_count, p1_fallback_date=None):
     sz_val, sz_pct = format_idx(sz)
     cy_val, cy_pct = format_idx(cy)
 
-    def _simple_card(col, title, val, pct, accent="#e2e8f0"):
+    def _simple_card(col, title, val, pct, accent="#5b9dff"):
         with col:
-            st.markdown(f"<div class='metric-card' style='background:white; border-left:4px solid {accent}; color:#1e293b;'><div class='metric-title' style='color:#64748b;'>{title}</div><div class='metric-value'>{val} <span style='font-size:0.6em'>{pct}</span></div></div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='metric-card' style='border-left:4px solid {accent}; color:#e9eff9;'><div class='metric-title' style='color:#94a3b8;'>{title}</div><div class='metric-value'>{val} <span style='font-size:0.6em'>{pct}</span></div></div>", unsafe_allow_html=True)
 
     def _board_group(key):
         if not gboard:
@@ -253,7 +256,7 @@ def render_top_dashboard(p1_count, p1_fallback_date=None):
     with col5:
         st.markdown(_global_card_html("黄金", _badge(gold_g.get("open")), gold_g.get("items")), unsafe_allow_html=True)
     with col6:
-        st.markdown(f"<div class='metric-card' style='background:white; border-left:4px solid #3b82f6; color:#1e293b;'><div class='metric-title' style='color:#64748b;'>底仓锁定数量 (P1)</div><div class='metric-value' style='color:#3b82f6;'>{safe_p1_count} 只{_fb_note}</div></div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='metric-card' style='border-left:4px solid #3b82f6; color:#e9eff9;'><div class='metric-title' style='color:#94a3b8;'>底仓锁定数量 (P1)</div><div class='metric-value' style='color:#5b9dff;'>{safe_p1_count} 只{_fb_note}</div></div>", unsafe_allow_html=True)
     if gboard:
         st.markdown(_sentiment_banner_html(gboard.get("sentiment")), unsafe_allow_html=True)
         if gboard.get("stale"):
