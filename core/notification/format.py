@@ -23,6 +23,7 @@ from typing import Any, Dict
 
 from core.notification.core import (
     _MAX_MARKDOWN_CONTENT_LEN,
+    _truncate_markdown_bytes,
     _POOL_ALERT_TITLES,
     _bj_now_str,
     _esc,
@@ -372,8 +373,7 @@ def format_wechat_markdown(pool_key: str, stock_dict: Dict[str, Any]) -> str:
         lines.append(_render_risk_card(stock_dict))
 
         body = "\n".join(lines)
-        if len(body) > _MAX_MARKDOWN_CONTENT_LEN:
-            body = body[: _MAX_MARKDOWN_CONTENT_LEN - 20] + "\n…(已截断)"
+        body = _truncate_markdown_bytes(body)
         return body
     except Exception as e:
         # 最后防线：仍返回一条可读的极简消息，避免调用方完全无内容可发

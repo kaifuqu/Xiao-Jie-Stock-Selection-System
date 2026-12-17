@@ -26,6 +26,9 @@ from core.notification.core import (
     _SPAM_WINDOW_SEC,
     _SYSTEM_ALERT_DEDUP_DEFAULT_SEC,
     _MAX_MARKDOWN_CONTENT_LEN,
+    _MAX_MARKDOWN_CONTENT_BYTES,
+    _truncate_markdown_bytes,
+    split_markdown_utf8,
     _REQUEST_TIMEOUT,
     _WEBHOOK_MAX_ATTEMPTS,
     _WEBHOOK_RETRY_SLEEP_SEC,
@@ -95,6 +98,7 @@ from core.notification.notifiers import (
 __all__ = [
     # 常量
     "_SPAM_WINDOW_SEC", "_SYSTEM_ALERT_DEDUP_DEFAULT_SEC", "_MAX_MARKDOWN_CONTENT_LEN",
+    "_MAX_MARKDOWN_CONTENT_BYTES", "_truncate_markdown_bytes", "split_markdown_utf8",
     "_REQUEST_TIMEOUT", "_WEBHOOK_MAX_ATTEMPTS", "_WEBHOOK_RETRY_SLEEP_SEC",
     "_WEBHOOK_CIRCUIT_FAILURE_THRESHOLD", "_WEBHOOK_CIRCUIT_OPEN_SEC",
     "_SPAM_RECORDS_HARD_CAP",

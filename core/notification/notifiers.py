@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Union
 
 from core.notification.core import (
     _MAX_MARKDOWN_CONTENT_LEN,
+    _truncate_markdown_bytes,
     _bj_now_str,
     _esc,
     _finite_float_or_none,
@@ -539,8 +540,7 @@ def format_p1_high_score_pool_markdown(
             "> 温馨提示：炒股有风险，决策需谨慎；本消息仅作策略信号参考，不构成投资建议。"
         )
     body = "\n".join(lines)
-    if len(body) > _MAX_MARKDOWN_CONTENT_LEN:
-        body = body[: _MAX_MARKDOWN_CONTENT_LEN - 20] + "\n…(已截断)"
+    body = _truncate_markdown_bytes(body)
     return body
 
 

@@ -32,6 +32,7 @@ from typing import Any, Dict, Optional
 
 from core.notification.core import (
     _MAX_MARKDOWN_CONTENT_LEN,
+    _truncate_markdown_bytes,
     _REQUEST_TIMEOUT,
     _SPAM_RECORDS_HARD_CAP,
     _SPAM_WINDOW_SEC,
@@ -268,8 +269,7 @@ class WechatNotificationGateway:
         extra = status_dict.get("extra_lines")
         if isinstance(extra, list) and extra:
             body = body + "\n" + "\n".join(str(x) for x in extra if str(x).strip())
-        if len(body) > _MAX_MARKDOWN_CONTENT_LEN:
-            body = body[: _MAX_MARKDOWN_CONTENT_LEN - 20] + "\n…(已截断)"
+        body = _truncate_markdown_bytes(body)
         self.push_markdown_async(body)
 
     def _reserve_push_slot(self, pool_key: str, ts_code: str, strategy_raw: Any) -> bool:
@@ -435,6 +435,9 @@ class WechatNotificationGateway:
             logger.error("未安装 requests，无法发送企微 webhook")
             return
 
+        # 【2026-12-17 修复 40058】企微 markdown 上限 4096 字节——在真实发送层做最后保险，
+        # 任何调用方传入超长正文都会被按 UTF-8 字节截断（中文按字节计，不会超限）。
+        content = _truncate_markdown_bytes(content)
         payload = {"msgtype": "markdown", "markdown": {"content": str(content)}}
         last_err: Optional[BaseException] = None
 
@@ -561,6 +564,8 @@ class WechatNotificationGateway:
             logger.error("未安装 requests，无法发送企微系统告警")
             return
 
+        # 【2026-12-17 修复 40058】同 _send_markdown_sync：按 UTF-8 字节兜底截断再发。
+        content = _truncate_markdown_bytes(content)
         payload = {"msgtype": "markdown", "markdown": {"content": str(content)}}
         last_err: Optional[BaseException] = None
 

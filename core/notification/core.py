@@ -58,6 +58,11 @@ _SYSTEM_ALERT_DEDUP_DEFAULT_SEC = 12 * 3600
 # 企微 markdown 单条长度上限（官方约 4096）；留出余量截断
 _MAX_MARKDOWN_CONTENT_LEN = 3800
 
+# 【2026-12-17 修复 40058】企微 markdown 实际上限是 **4096 字节**（不是字符）；
+# 中文 1 字≈3 字节，按「字符数 3800」截断的中文正文可达 ~11KB，必然超限。
+# 这里以字节预算为准，统一用 _truncate_markdown_bytes() 截断（留 ~96 字节安全余量）。
+_MAX_MARKDOWN_CONTENT_BYTES = 4000
+
 # HTTP：连接超时 + 读取超时（秒），避免套接字永久挂死
 _REQUEST_TIMEOUT = (5.0, 15.0)
 
@@ -255,9 +260,80 @@ def _format_system_alert_body(title: str, detail: str, category: str) -> str:
     for ln in d.split("\n"):
         lines.append(_esc(ln))
     body = "\n".join(lines)
-    if len(body) > _MAX_MARKDOWN_CONTENT_LEN:
-        body = body[: _MAX_MARKDOWN_CONTENT_LEN - 20] + "\n…(已截断)"
+    body = _truncate_markdown_bytes(body)
     return body
+
+
+def _truncate_markdown_bytes(body: Any, max_bytes: int = _MAX_MARKDOWN_CONTENT_BYTES) -> str:
+    """按 UTF-8 **字节数**截断 markdown 正文（修复企微 40058 content exceed max length 4096）。
+
+    - 以字节预算为准（中文 1 字≈3 字节，字符数截断会严重超限）；
+    - 截断点若落在多字节字符中间，回退到最近的安全边界（不会出半个汉字）；
+    - 追加「…(已截断)」后缀；
+    - 任何异常返回原文，绝不因截断抛错。
+    """
+    try:
+        s = "" if body is None else str(body)
+        limit = int(max_bytes) if int(max_bytes or 0) > 0 else _MAX_MARKDOWN_CONTENT_BYTES
+        if len(s.encode("utf-8")) <= limit:
+            return s
+        suffix = "\n…(已截断)"
+        budget = max(1, limit - len(suffix.encode("utf-8")))
+        head = s.encode("utf-8")[:budget].decode("utf-8", errors="ignore")
+        return head + suffix
+    except Exception:  # noqa: BLE001
+        try:
+            return str(body)
+        except Exception:  # noqa: BLE001
+            return ""
+
+
+def split_markdown_utf8(body: Any, max_bytes: int = _MAX_MARKDOWN_CONTENT_BYTES,
+                        max_chunks: int = 6) -> list[str]:
+    """按 UTF-8 **字节数**把长 markdown 切成多段（每段 ≤ max_bytes），避免企微 40058。
+
+    - 优先按换行切分；单行超长时按字节硬切（不会出半个汉字）；
+    - 段数超过 max_chunks 时，把多余段合并并截断，避免一次推送几十条刷屏；
+    - 短正文直接返回 [原文]；空内容返回 []。
+    """
+    try:
+        s = "" if body is None else str(body)
+        limit = int(max_bytes) if int(max_bytes or 0) > 0 else _MAX_MARKDOWN_CONTENT_BYTES
+        limit = max(64, limit)
+        if len(s.encode("utf-8")) <= limit:
+            return [s] if s.strip() else []
+        chunks: list[str] = []
+        cur: list[str] = []
+        cur_bytes = 0
+        for line in s.split("\n"):
+            lb = len(line.encode("utf-8")) + 1  # +1 为换行符
+            if lb > limit:
+                if cur:
+                    chunks.append("\n".join(cur))
+                    cur, cur_bytes = [], 0
+                enc = line.encode("utf-8")
+                while enc:
+                    chunks.append(enc[:limit].decode("utf-8", errors="ignore"))
+                    enc = enc[limit:]
+                continue
+            if cur and cur_bytes + lb > limit:
+                chunks.append("\n".join(cur))
+                cur, cur_bytes = [], 0
+            cur.append(line)
+            cur_bytes += lb
+        if cur:
+            chunks.append("\n".join(cur))
+        if max_chunks and len(chunks) > max_chunks:
+            head = chunks[: max_chunks - 1]
+            tail = "\n".join(chunks[max_chunks - 1:])
+            head.append(_truncate_markdown_bytes(tail, limit))
+            chunks = head
+        return [c for c in chunks if c.strip()]
+    except Exception:  # noqa: BLE001
+        try:
+            return [str(body)] if str(body).strip() else []
+        except Exception:  # noqa: BLE001
+            return []
 
 
 def _esc(s: Any) -> str:
@@ -275,7 +351,7 @@ def _esc(s: Any) -> str:
 __all__ = [
     "_WECHAT_WEBHOOK_EXECUTOR", "_shutdown_wechat_executor",
     "_SPAM_WINDOW_SEC", "_SYSTEM_ALERT_DEDUP_DEFAULT_SEC",
-    "_MAX_MARKDOWN_CONTENT_LEN", "_REQUEST_TIMEOUT",
+    "_MAX_MARKDOWN_CONTENT_LEN", "_MAX_MARKDOWN_CONTENT_BYTES", "_truncate_markdown_bytes", "split_markdown_utf8", "_REQUEST_TIMEOUT",
     "_path_alert_dedup_cache_file", "_file_reserve_system_alert_slot",
     "_POOL_ALERT_TITLES",
     "_gateway_singleton", "_gateway_secondary_singleton", "_gateway_lock",

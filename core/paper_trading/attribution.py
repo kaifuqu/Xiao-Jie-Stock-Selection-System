@@ -723,10 +723,17 @@ def notify_attribution_report(
             return False
         body = format_attribution_markdown(attr)
         from core.notification.gateway import get_wechat_gateway
+        from core.notification.core import split_markdown_utf8
 
-        get_wechat_gateway(url).push_markdown_async(body)
+        # 【2026-12-17 修复 40058】战法归因报告常超 4096 字节（实测 ~6.4KB），
+        # 按 UTF-8 字节分片发送，既避免企微 "content exceed max length"，又不丢内容。
+        chunks = split_markdown_utf8(body)
+        gw = get_wechat_gateway(url)
+        for chunk in chunks:
+            gw.push_markdown_async(chunk)
         _log.info(
-            "[模拟盘归因] 已推送战法归因报告（已平仓 %d 笔）",
+            "[模拟盘归因] 已提交战法归因报告（异步投递 %d 段，已平仓 %d 笔）",
+            len(chunks),
             int(attr.get("total_closed") or 0),
         )
         return True
