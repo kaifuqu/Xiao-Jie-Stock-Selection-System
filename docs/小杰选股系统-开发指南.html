@@ -319,6 +319,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 │   ├── store.py               # 读写封装（write_transaction / read_query）
 │   ├── twr.py                 # TWR（资金事件账唯一 flow）
 │   ├── reset.py               # 实验重置（confirm=True）
+│   ├── p6_bridge.py           # ★ P6 中线池→模拟盘买入桥接（产物→中式信号行→on_signals("p6_midterm")）
 │   └── daemon_hooks.py        # daemon 挂钩层（异常全吞）
 ├── notification/              # 网关 / 卡片模板 / 脱敏 / DeepSeek
 │                              # + paper_review.py（15:10 盘后复盘）/ daily_pulse.py（15:12 每日一句话）

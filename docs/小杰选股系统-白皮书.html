@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 技术白皮书</h2>
-<div class="sub">V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="sub">V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>0 · 一页读懂</a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一 · 设计哲学<span class="s">四条铁律</span></a>
@@ -142,12 +142,12 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div class="kicker">TECHNICAL WHITEPAPER</div>
 <h1>小杰AI选股系统 Pro<br><span>技术白皮书</span></h1>
 <p class="lead">为什么这样设计 · 当前状态 · 已知限制 —— 每个数字可追溯，每个样本够不够都明说。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">技术白皮书 ｜ V33.1-WP1（2026-12-17 更新：A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="pt-sub">技术白皮书 ｜ V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">0</span><span class="t">一页读懂</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">一</span><span class="t">设计哲学</span><span class="s">四条铁律</span></li>
@@ -657,6 +657,23 @@ obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 →
 <li><b>防飞刀</b>：换手 &gt; 8% 且涨幅 &lt; 1% → 疑似出货直接拦；板块 beta &lt; 0.9 → 逆势票拦。</li>
 </ol>
 <p><b>P5-21（高位旗形蓄势）值得单独说</b>：它的注释记录参数是扫了 94 日底池内 6808 个样本定出来的（1.3 / 1.25 / 缩量 0.7 → 5 日 +0.92%、10 日 +1.29% 超额，日均约 5 只）。它和 P5-15（箱体突破）的区别是：P5-15 要求<b>昨日已突破</b>、当日回踩；P5-21 要求<b>尚未突破</b>、当日缩量。这是标准的「突破前蓄势」形态。</p>
+<h3>4.8 P6 中线池（持久持仓，已接入模拟盘）</h3>
+<p>P6 是<b>独立于 P1–P5</b>的「中线/波段持仓池」：日线级、可解释、参数少。它把 midterm 包的纯函数串成一条候选清单：</p>
+<pre>温斯坦阶段(S2 家族 + 3 日确认) → 利弗莫尔关键点突破 + 六维质量分(A/B/C/D)
+  → 回踩 MA(5/10/20) 入场（不追高）→ 四合一止损/止盈 → 量能异动风险提示</pre>
+<p>产物是<b>只读 JSON</b>（<code>data/runtime/p6_midterm/YYYY-MM-DD.json</code>），由只读页面 <code>ui/pages/4_中线池.py</code> 渲染。</p>
+<p><b>接入模拟盘（买入 / 卖出 / 命中率）</b>：</p>
+<table class="tbl">
+<tr><th>环节</th><th>做法</th></tr>
+<tr><td>买入</td><td><code>core/paper_trading/p6_bridge.py</code> 把 P6 产物映射成模拟盘信号行，喂给 <code>on_signals("p6_midterm", rows)</code>（与 P2–P5 同一买入/门禁/风控链路）</td></tr>
+<tr><td>战法 id</td><td>按质量档 A/B/C 记为 <code>P6-01</code> / <code>P6-02</code> / <code>P6-03</code>（<code>strategy_id_registry</code> 已扩展支持 P6），<code>attribution</code> 按 <code>P6-xx</code> 聚合胜率/期望/CI</td></tr>
+<tr><td>卖出</td><td>沿用模拟盘既有出场引擎（止损/止盈/时间/均线）；P6 自身的成本/ATR/平台止损在候选产物 <code>stops</code> 里记录供参考</td></tr>
+<tr><td>一键喂入</td><td><code>python tools\p6_to_paper.py</code>（<code>--dry-run</code> 预览、<code>--build</code> 现生成产物再喂入）</td></tr>
+<tr><td>命中率</td><td>正确率与 P2–P5 走同一套归因口径（<code>core/paper_trading/attribution.py</code>），不另起炉灶</td></tr>
+</table>
+<div class="box note">
+<p>红线不变：P6 桥接只读产物、不改评分/扫描/下单主链路；是否真成交由模拟盘 <code>enabled</code> 与既有门禁决定（关掉则空跑）。</p>
+</div>
 <hr class="sep">
 </section>
 <section class="ch" id="sec05" style="--ch:#10b981">
