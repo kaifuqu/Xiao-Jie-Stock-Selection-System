@@ -92,11 +92,50 @@ def split_walkforward_dates(dates: Sequence[str], n_folds: int = 4, train_frac: 
     return out
 
 
+def _excess_of(trade: Any) -> Optional[float]:
+    """交易的相对基准超额（百分点）；无则 None。"""
+    names = ("excess_pct", "net_excess_pct")
+    v = None
+    if isinstance(trade, dict):
+        for n in names:
+            if trade.get(n) is not None:
+                v = trade.get(n)
+                break
+    else:
+        for n in names:
+            if getattr(trade, n, None) is not None:
+                v = getattr(trade, n)
+                break
+    try:
+        return float(v) if v is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _trade_seq_drawdown_pct(pcts: Sequence[float]) -> float:
+    """按交易序列累计收益计算最大回撤（百分点）。"""
+    cum = 0.0
+    peak = 0.0
+    mdd = 0.0
+    for p in pcts:
+        cum += float(p)
+        peak = max(peak, cum)
+        mdd = max(mdd, peak - cum)
+    return round(mdd, 4)
+
+
 def walk_forward_stability(trades: List[Any], cfg: Optional[ValidationConfig] = None, *,
                                n_folds: int = 4, min_per_fold: int = 5,
-                               required_positive_ratio: float = 0.6) -> Dict[str, Any]:
-    """把真实成交按建仓时间切 n_folds 个连续窗口，逐窗算悲观期望，判「多数窗口为正」。"""
+                               required_positive_ratio: Optional[float] = None) -> Dict[str, Any]:
+    """把真实成交按建仓时间切 n_folds 个连续窗口，逐窗算悲观期望，判「多数窗口为正」。
+
+    借鉴更新后的 xiaozhu-quant-core：折级增加 最大回撤 / 基准超额 / 正期望折比例 / 最差折回撤；
+    正期望折比例门槛取 cfg.min_oos_positive_fold_ratio（可被 required_positive_ratio 覆盖），
+    折均基准超额门槛仅在 cfg.require_oos_benchmark_excess=True 时强制（默认不强制，兼容旧数据）。
+    """
     cfg = cfg or ValidationConfig()
+    ratio_thr = (float(required_positive_ratio) if required_positive_ratio is not None
+                 else float(getattr(cfg, "min_oos_positive_fold_ratio", 0.6)))
     rows = [(tr, _pct_of(tr)) for tr in (trades or [])]
     rows = [(tr, p) for tr, p in rows if p is not None and _date_of(tr)]
     if not rows:
@@ -112,30 +151,52 @@ def walk_forward_stability(trades: List[Any], cfg: Optional[ValidationConfig] = 
     positive = 0
     used = 0
     oos_trades = 0
+    worst_dd = 0.0
+    excess_vals: List[float] = []
     for fm in folds_meta:
         lo, hi = fm["test_start"], fm["test_end"]
-        vals = [p for tr, p in rows if lo <= _date_of(tr) <= hi]
-        if not vals:
+        hit = [(tr, p) for tr, p in rows if lo <= _date_of(tr) <= hi]
+        if not hit:
             folds.append({"fold": fm["fold"], "trades": 0, "expectancy": None, "positive": False})
             continue
         used += 1
-        oos_trades += len(vals)
+        oos_trades += len(hit)
+        vals = [p for _, p in hit]
         ex = sum(vals) / len(vals)
         pess = ex - float(cfg.pessimistic_extra_cost_pct)
         pos = bool(pess > 0.0 and len(vals) >= int(min_per_fold))
         if pos:
             positive += 1
+        dd = _trade_seq_drawdown_pct(vals)
+        worst_dd = max(worst_dd, dd)
+        exs = [e for e in (_excess_of(tr) for tr, _ in hit) if e is not None]
+        fold_excess = (sum(exs) / len(exs)) if exs else None
+        if fold_excess is not None:
+            excess_vals.append(fold_excess)
         folds.append({
             "fold": fm["fold"], "window": f"{lo}-{hi}", "trades": len(vals),
             "expectancy": round(ex, 4), "positive": pos,
+            "drawdown_pct": round(dd, 4),
+            "benchmark_excess_pct": (round(fold_excess, 4) if fold_excess is not None else None),
         })
 
     ratio = (positive / used) if used else 0.0
-    passed = bool(used >= 2 and ratio >= float(required_positive_ratio) and oos_trades >= int(cfg.min_oos_trades))
-    detail = (f"{used} 个时间窗中 {positive} 个悲观期望为正（门槛≥{required_positive_ratio:.0%}）；"
-              f"样本外成交 {oos_trades} 笔")
+    min_positive = max(1, int(math.ceil(used * ratio_thr))) if used else 0
+    avg_excess = (sum(excess_vals) / len(excess_vals)) if excess_vals else 0.0
+    require_excess = bool(getattr(cfg, "require_oos_benchmark_excess", False))
+    max_dd = float(getattr(cfg, "max_drawdown_pct", 25.0))
+    passed = bool(
+        used >= 2
+        and positive >= min_positive
+        and oos_trades >= int(cfg.min_oos_trades)
+        and worst_dd <= max_dd
+        and (avg_excess > 0.0 or not require_excess)
+    )
+    detail = (f"{used} 个时间窗中 {positive} 个悲观期望为正（门槛≥{ratio_thr:.0%}，需≥{min_positive}）；"
+              f"样本外成交 {oos_trades} 笔；最差折回撤 {worst_dd:.2f}pp；折均超额 {avg_excess:.2f}pp")
     return {"passed": passed, "oos_trades": oos_trades, "folds": folds,
-            "positive_ratio": round(ratio, 4), "detail": detail}
+            "positive_ratio": round(ratio, 4), "worst_drawdown_pct": round(worst_dd, 4),
+            "benchmark_excess_avg_pct": round(avg_excess, 4), "detail": detail}
 
 
 def evaluate_oos(oos_trade_lists: List[List[Any]], cfg: Optional[ValidationConfig] = None) -> Dict[str, Any]:

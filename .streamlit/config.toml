@@ -1,13 +1,13 @@
-# Streamlit 主题（与 live_panel 看板同一套视觉语言：深空底色 + 玻璃卡片 + 电蓝/青色强调）
+# Streamlit 主题（跟随「A股跟踪分析平台」截图：橙白浅色、白色卡片、橙色强调）
 # 说明：此文件控制 Streamlit 自带控件的底层配色（dataframe / input / tabs 等）；
 # 更细的卡片与标题样式在 ui/theme.py 的 inject_theme() 里注入。
 
 [theme]
-base = "dark"
-primaryColor = "#5b9dff"
-backgroundColor = "#060a11"
-secondaryBackgroundColor = "#0b1220"
-textColor = "#e9eff9"
+base = "light"
+primaryColor = "#ef8422"
+backgroundColor = "#f6f7f9"
+secondaryBackgroundColor = "#ffffff"
+textColor = "#1f2733"
 font = "sans serif"
 
 [server]

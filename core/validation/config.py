@@ -30,6 +30,8 @@ class ValidationConfig:
     require_benchmark_excess: bool = True
     require_param_robust: bool = True
     min_oos_trades: int = 40
+    min_oos_positive_fold_ratio: float = 0.6
+    require_oos_benchmark_excess: bool = False
     require_preregistration: bool = True
 
     def to_dict(self) -> Dict[str, Any]:

@@ -275,3 +275,85 @@ def test_event_extraction_rule_and_validation():
                  '"source":"eastmoney_724","event_time":"2026-01-01"}\n```')
     obj2, errs4 = event_extraction.parse_llm_extraction(good_text)
     assert obj2 is not None and errs4 == []
+
+
+# ---------------- P0/P1: 借鉴点新增测试 ----------------
+
+
+def test_preregistration_count_family(tmp_path):
+    ledger = str(tmp_path / "prereg.jsonl")
+    for i in range(2):
+        pr.register(f"hyp{i}", {"min_trades": 80}, strategy="P4-06", rule_version="v1",
+                    sample_start="2026-09-01", sample_end="2026-12-17", path=ledger)
+    pr.register("other", {"min_trades": 80}, strategy="P5-33", sample_start="2026-09-01",
+                sample_end="2026-12-17", path=ledger)
+    assert pr.count_family(strategy="P4-06", rule_version="v1",
+                           sample_start="2026-09-01", sample_end="2026-12-17", path=ledger) == 2
+    assert pr.count_family(strategy="P5-33", sample_start="2026-09-01",
+                           sample_end="2026-12-17", path=ledger) == 1
+
+
+def test_walkforward_fold_metrics():
+    from core.validation.walkforward import walk_forward_stability
+    from core.validation.config import ValidationConfig
+
+    trades = []
+    base = datetime(2025, 1, 1)
+    outs = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, -5.0, -5.0]
+    for i, p in enumerate(outs):
+        d = (base + timedelta(days=10 * i)).strftime("%Y%m%d")
+        trades.append({"entry_date": d, "pnl_pct": p, "excess_pct": 0.5})
+    cfg = ValidationConfig()
+    cfg.min_oos_trades = 5
+    cfg.max_drawdown_pct = 100.0
+    res = walk_forward_stability(trades, cfg, n_folds=3, min_per_fold=2, required_positive_ratio=0.8)
+    assert "folds" in res and "worst_drawdown_pct" in res and "benchmark_excess_avg_pct" in res
+    assert res["passed"] is False
+    res2 = walk_forward_stability(trades, cfg, n_folds=3, min_per_fold=2, required_positive_ratio=0.6)
+    assert res2["passed"] is True
+    assert res2["benchmark_excess_avg_pct"] == 0.5
+
+
+def test_data_contract_warnings(tmp_path):
+    import duckdb
+
+    snap = str(tmp_path / "snap2.duckdb")
+    con = duckdb.connect(snap)
+    con.execute("CREATE TABLE dim_security(symbol VARCHAR, industry VARCHAR)")
+    con.execute("INSERT INTO dim_security VALUES ('600000','银行'),('600001','')")
+    con.close()
+    ind = dc.check_industry(snap)
+    assert ind["passed"] is True
+    assert any("非历史时点" in w for w in ind.get("warnings", []))
+
+    news_db = str(tmp_path / "news2.duckdb")
+    con = duckdb.connect(news_db)
+    con.execute("CREATE TABLE news_raw(news_id VARCHAR, title_hash VARCHAR, fetched_at VARCHAR)")
+    con.execute("CREATE TABLE news_events(news_id VARCHAR, code VARCHAR, title VARCHAR, published_at VARCHAR)")
+    con.execute("INSERT INTO news_raw VALUES ('n1','h1','2026-12-17 15:00:00')")
+    con.execute("INSERT INTO news_events VALUES ('n1','600000','t','2026-12-17 15:00:00')")
+    con.close()
+    rs = str(tmp_path / "rs.jsonl")
+    with open(rs, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"ts": "2026-12-17 15:00:00", "dedup_rate": 0.95}, ensure_ascii=False) + "\n")
+    now = datetime(2026, 12, 17, 15, 30, tzinfo=BJ)
+    res = dc.check_news(news_db, rs, now=now)
+    assert res["passed"] is True, res["issues"]
+    assert any("first_seen_at" in w for w in res.get("warnings", []))
+
+    comp = dc.compute_data_contract(snapshot_db=snap, news_db=news_db, run_summary=rs,
+                                    required=("news",), now=now)
+    assert comp["passed"] is True
+    assert any(("非历史时点" in w) or ("first_seen_at" in w) for w in comp.get("warnings", []))
+
+
+def test_gates_data_contract_warnings_detail():
+    from core.validation.gates import evaluate_gates
+    from core.validation.config import ValidationConfig
+
+    trades = [{"entry_date": "20250102", "pnl_pct": 1.0}]
+    dc_payload = {"passed": True, "issues": [], "warnings": ["行业分类来自 dim_security（非历史时点 PIT）"]}
+    report = evaluate_gates(trades, ValidationConfig(), data_contract=dc_payload)
+    item = [c for c in report.checks if c.name == "data_contract"][0]
+    assert item.passed is True
+    assert "warnings" in item.detail

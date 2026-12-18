@@ -3,33 +3,33 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="color-scheme" content="dark">
-<meta name="theme-color" content="#070b12">
+<meta name="color-scheme" content="light">
+<meta name="theme-color" content="#ef8422">
 <title>小杰 · 模拟仓看板</title>
 <style>
   /* ===================== design tokens ===================== */
   :root{
-    --bg:#060a11;
-    --bg-elev:#0b1220;
-    --card-a:rgba(255,255,255,.045);
-    --card-b:rgba(255,255,255,.018);
-    --line:rgba(148,163,184,.14);
-    --line-strong:rgba(148,163,184,.28);
-    --fg:#e9eff9;
-    --fg-2:#c7d3e4;
-    --muted:#94a3b8;
-    --dim:#5f6f85;
-    --accent:#5b9dff;
-    --accent-2:#22d3ee;
-    --up:#ff5d6c;        /* A股：红涨 */
-    --down:#2fd37a;      /* A股：绿跌 */
-    --warn:#fbbf24;
-    --danger:#ff6b6b;
-    --ok:#22d3ee;
+    --bg:#f6f7f9;
+    --bg-elev:#ffffff;
+    --card-a:#ffffff;
+    --card-b:#ffffff;
+    --line:rgba(15,23,42,.08);
+    --line-strong:rgba(15,23,42,.16);
+    --fg:#1f2733;
+    --fg-2:#3b4350;
+    --muted:#7c8494;
+    --dim:#aab2bd;
+    --accent:#ef8422;
+    --accent-2:#ffb45c;
+    --up:#e5483f;        /* A股：红涨 */
+    --down:#1f9d63;      /* A股：绿跌 */
+    --warn:#d9822b;
+    --danger:#d9534f;
+    --ok:#1f9d63;
     --radius:18px;
     --radius-sm:12px;
-    --shadow:0 10px 30px -14px rgba(0,0,0,.6), 0 2px 8px -4px rgba(0,0,0,.4);
-    --inset:inset 0 1px 0 rgba(255,255,255,.05);
+    --shadow:0 1px 2px rgba(16,24,40,.06), 0 14px 34px -20px rgba(16,24,40,.40);
+    --inset:inset 0 1px 0 rgba(255,255,255,.8);
     --font:"Segoe UI Variable","Segoe UI","SF Pro Text",-apple-system,"PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
     --font-num:"SF Mono","Cascadia Mono",Consolas,"Roboto Mono",ui-monospace,monospace;
   }
@@ -46,7 +46,7 @@
     text-rendering:optimizeLegibility;
     overflow-x:hidden;
   }
-  ::selection{background:rgba(91,157,255,.35);color:#fff}
+  ::selection{background:rgba(239,132,34,.35);color:#fff}
 
   /* ===================== ambient background ===================== */
   .aurora{position:fixed;inset:0;pointer-events:none;z-index:0;overflow:hidden}
@@ -54,7 +54,7 @@
   .aurora::before{width:760px;height:520px;left:-160px;top:-220px;
     background:radial-gradient(circle at 40% 40%, rgba(37,99,235,.42), transparent 70%)}
   .aurora::after{width:680px;height:480px;right:-200px;top:-160px;
-    background:radial-gradient(circle at 60% 40%, rgba(34,211,238,.22), transparent 70%)}
+    background:radial-gradient(circle at 60% 40%, rgba(255,180,92,.22), transparent 70%)}
   .aurora i{position:absolute;left:35%;bottom:-260px;width:820px;height:520px;border-radius:50%;
     background:radial-gradient(circle, rgba(124,58,237,.16), transparent 70%);filter:blur(110px)}
 
@@ -66,7 +66,7 @@
   .topbar{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:8px 2px 20px}
   .brand{display:flex;align-items:center;gap:12px;min-width:0}
   .logo{width:38px;height:38px;border-radius:12px;flex:0 0 auto;
-    background:linear-gradient(135deg,#2563eb 0%,#22d3ee 100%);
+    background:linear-gradient(135deg,#f5933b 0%,#ffb45c 100%);
     display:grid;place-items:center;font-weight:800;font-size:18px;color:#fff;letter-spacing:.5px;
     box-shadow:0 8px 20px -8px rgba(34,211,238,.55), inset 0 1px 0 rgba(255,255,255,.35)}
   .brand-txt h1{font-size:18px;font-weight:700;letter-spacing:.2px;line-height:1.25}
@@ -84,7 +84,7 @@
   .btn-ghost{display:inline-grid;place-items:center;width:38px;height:38px;border-radius:12px;
     background:var(--card-a);border:1px solid var(--line);color:var(--fg-2);cursor:pointer;
     transition:transform .25s,border-color .2s,background .2s}
-  .btn-ghost:hover{border-color:var(--line-strong);background:rgba(255,255,255,.07);transform:translateY(-1px)}
+  .btn-ghost:hover{border-color:var(--line-strong);background:#fff7ef;transform:translateY(-1px)}
   .btn-ghost svg{width:18px;height:18px}
   .btn-ghost.spin svg{animation:spin .8s linear}
   @keyframes spin{to{transform:rotate(360deg)}}
@@ -129,7 +129,7 @@
   .dot{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:2px;vertical-align:0}
   .d-ok{background:var(--down);box-shadow:0 0 10px rgba(47,211,122,.65)}
   .d-bad{background:var(--danger);box-shadow:0 0 10px rgba(255,107,107,.65)}
-  .d-warn{background:var(--warn);box-shadow:0 0 10px rgba(251,191,36,.6)}
+  .d-warn{background:var(--warn);box-shadow:0 0 10px rgba(217,130,43,.6)}
   .d-off{background:#475569}
 
   /* ===================== KPI hero ===================== */
@@ -148,7 +148,7 @@
   .kpi-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
   .kpi .k{color:var(--muted);font-size:11.5px;letter-spacing:.5px}
   .kpi-ic{width:30px;height:30px;border-radius:9px;display:grid;place-items:center;
-    background:rgba(255,255,255,.06);border:1px solid var(--line);color:var(--kpi-accent,var(--accent))}
+    background:#ffffff;border:1px solid var(--line);color:var(--kpi-accent,var(--accent))}
   .kpi-ic svg{width:15px;height:15px}
   .kpi .v{font-family:var(--font-num);font-size:27px;font-weight:800;letter-spacing:-.6px;line-height:1.2;margin-top:8px}
   .kpi .s{color:var(--muted);font-size:11.5px;margin-top:3px}
@@ -159,7 +159,7 @@
   @media(max-width:1000px){.strip{grid-template-columns:repeat(3,minmax(0,1fr))}}
   @media(max-width:560px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .idx{border:1px solid var(--line);border-radius:var(--radius-sm);padding:12px 14px;
-    background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.015));
+    background:linear-gradient(180deg,#ffffff,rgba(255,255,255,.015));
     transition:border-color .2s,transform .2s}
   .idx:hover{border-color:var(--line-strong);transform:translateY(-1px)}
   .idx .n{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -179,7 +179,7 @@
   th{position:sticky;top:0;z-index:2;color:var(--muted);font-weight:500;font-size:11px;text-align:right;
      padding:9px 10px;background:rgba(10,16,27,.92);backdrop-filter:blur(6px);
      border-bottom:1px solid var(--line);white-space:nowrap}
-  td{padding:9px 10px;text-align:right;border-bottom:1px solid rgba(148,163,184,.08);white-space:nowrap}
+  td{padding:9px 10px;text-align:right;border-bottom:1px solid rgba(15,23,42,.08);white-space:nowrap}
   tbody tr{transition:background .15s}
   tbody tr:hover{background:rgba(91,157,255,.055)}
   th:first-child,td:first-child{text-align:left}
@@ -201,7 +201,7 @@
   .stockcell .nm{font-weight:600;font-size:13.5px;color:#f1f6fd;line-height:1.3}
   .stockcell .cd{font-size:10.5px;color:var(--muted);display:flex;align-items:center;gap:6px;margin-top:2px}
   .pooltag{display:inline-block;padding:0 6px;border-radius:5px;font-size:9.5px;line-height:15px;
-    background:rgba(148,163,184,.14);color:#9fb2c9;letter-spacing:.3px}
+    background:rgba(148,163,184,.14);color:#3b4350;letter-spacing:.3px}
   .pooltag.p-p3{background:rgba(34,211,238,.13);color:#6fe0ea}
   .pooltag.p-p4{background:rgba(251,191,36,.13);color:#ecc76a}
   .pooltag.p-p5{background:rgba(91,157,255,.16);color:#8db8ff}
@@ -216,7 +216,7 @@
   /* ===================== pills / notices ===================== */
   .pills{display:flex;flex-wrap:wrap;gap:8px}
   .pill{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:999px;
-    background:rgba(255,255,255,.045);border:1px solid var(--line);font-size:11.5px;color:#a9bcd4;
+    background:rgba(255,255,255,.045);border:1px solid var(--line);font-size:11.5px;color:#3b4350;
     transition:border-color .2s,background .2s}
   .pill:hover{border-color:var(--line-strong);background:rgba(255,255,255,.07)}
   .pill b{color:var(--fg);font-weight:600;font-variant-numeric:tabular-nums}
@@ -246,7 +246,7 @@
   .impactB{display:inline-block;font-size:9.5px;padding:0 5px;border-radius:4px;line-height:16px;margin-right:5px;letter-spacing:.3px}
   .impactB.major{background:rgba(255,107,107,.16);color:#ff9d9d}
   .impactB.normal{background:rgba(251,191,36,.14);color:#e6c069}
-  .impactB.noise{background:rgba(148,163,184,.12);color:#93a8c0}
+  .impactB.noise{background:rgba(148,163,184,.12);color:#7c8494}
   .newslist{max-height:320px;overflow:auto;padding-right:4px}
   .newslist::-webkit-scrollbar{width:7px;height:7px}
   .newslist::-webkit-scrollbar-thumb{background:rgba(148,163,184,.25);border-radius:4px}
@@ -328,7 +328,7 @@
 
   <!-- ===== KPIs ===== -->
   <section class="kpis">
-    <div class="kpi" style="--kpi-accent:#5b9dff;--kpi-glow:rgba(91,157,255,.22)">
+    <div class="kpi" style="--kpi-accent:#ef8422;--kpi-glow:rgba(91,157,255,.22)">
       <div class="kpi-head">
         <div class="k">总资产</div>
         <div class="kpi-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="6" width="18" height="13" rx="3"/><path d="M16 12.5h3"/></svg></div>
@@ -352,7 +352,7 @@
       <div class="v num" id="bToday">—</div>
       <div class="s" id="bTodayS">—</div>
     </div>
-    <div class="kpi" style="--kpi-accent:#fbbf24;--kpi-glow:rgba(251,191,36,.16)">
+    <div class="kpi" style="--kpi-accent:#d9822b;--kpi-glow:rgba(251,191,36,.16)">
       <div class="kpi-head">
         <div class="k">最大回撤</div>
         <div class="kpi-ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 3l7.5 4.5v6c0 4.5-3.2 7.4-7.5 8.5-4.3-1.1-7.5-4-7.5-8.5v-6L12 3z"/></svg></div>
@@ -665,7 +665,7 @@ function renderChart(eq){
                " L" + x(0).toFixed(1) + " " + y(Math.max(lo, 0)).toFixed(1) + " Z";
   const zeroY = y(0).toFixed(1);
   const lastV = vals[vals.length-1];
-  const stroke = lastV >= 0 ? "#ff5d6c" : "#2fd37a";
+  const stroke = lastV >= 0 ? "#e5483f" : "#1f9d63";
 
   let ticks = "";
   const ticksN = 4;
@@ -673,7 +673,7 @@ function renderChart(eq){
     const v = lo + span * t / ticksN;
     const yy = y(v).toFixed(1);
     ticks += `<line x1="${padL}" y1="${yy}" x2="${W-padR}" y2="${yy}" stroke="rgba(148,163,184,.10)" stroke-width="1"/>` +
-             `<text x="${W-padR}" y="${Number(yy)-4}" text-anchor="end" fill="#5f6f85" font-size="10">${v.toFixed(2)}%</text>`;
+             `<text x="${W-padR}" y="${Number(yy)-4}" text-anchor="end" fill="#7c8494" font-size="10">${v.toFixed(2)}%</text>`;
   }
   const first = eq[0].date, last = eq[eq.length-1].date;
   const gid = "gradEq";
@@ -690,7 +690,7 @@ function renderChart(eq){
     <path d="${line(dds)}" fill="none" stroke="rgba(251,191,36,.6)" stroke-width="1.3"/>
     <path d="${area}" fill="url(#${gid})" stroke="none"/>
     <path d="${line(vals)}" fill="none" stroke="${stroke}" stroke-width="2.2" stroke-linejoin="round"/>
-    <circle cx="${x(eq.length-1)}" cy="${y(lastV)}" r="4" fill="${stroke}" stroke="#0b1220" stroke-width="1.5"/>
+    <circle cx="${x(eq.length-1)}" cy="${y(lastV)}" r="4" fill="${stroke}" stroke="#ffffff" stroke-width="1.5"/>
     <text x="${padL}" y="${H-6}" fill="#5f6f85" font-size="10">${esc(first)}</text>
     <text x="${W-padR}" y="${H-6}" text-anchor="end" fill="#5f6f85" font-size="10">${esc(last)}</text>
   </svg>`;

@@ -518,7 +518,7 @@ def render_wash_daily_card(mode):
 
     st.markdown(
         f"""
-<div style='background:rgba(255,255,255,.05);border:1px solid rgba(148,163,184,.16);border-radius:10px;padding:12px 14px;margin:6px 0 12px 0;line-height:1.65;'>
+<div style='background:#ffffff;border:1px solid rgba(15,23,42,.08);border-radius:10px;padding:12px 14px;margin:6px 0 12px 0;line-height:1.65;'>
   <div style='font-weight:700;color:#1e293b;'>📘 洗盘结果日报（{mode}）</div>
   <div style='color:#475569;'>对比基准：{("昨日/最近一次" if prev_metrics else "无历史可比")}</div>
   <div>1) 入池数量：<b>{today_metrics.get("pool_count", 0)}</b> <span style='color:#64748b;'>({pool_delta})</span></div>
@@ -672,7 +672,7 @@ def _render_scan_funnel_wide_14col_scan_compare(row_pairs: List[tuple]) -> None:
     )
     _th_base = (
         "text-align:center;padding:4px 6px;border:1px solid #e5e7eb;"
-        "background:rgba(255,255,255,.045);font-weight:600;font-size:11px;"
+        "background:#ffffff;font-weight:600;font-size:11px;"
         "overflow-wrap:anywhere;word-break:break-word;vertical-align:middle"
     )
     th_cells = []
@@ -1160,8 +1160,8 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
                 def color_sector_trend(v):
                     s = str(v or "")
                     if s.startswith("+"):
-                        return 'background-color: rgba(16,185,129,.16); color: #5be0a8; font-weight: 800;'
-                    return 'color: #94a3b8;'
+                        return 'background-color: #e8f6ee; color: #1f9d63; font-weight: 800;'
+                    return 'color: #7c8494;'
                 if hasattr(styled_df, 'map'):
                     styled_df = styled_df.map(color_sector_trend, subset=['板块趋势'])
                 else:
@@ -1178,7 +1178,7 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
                         return 'background-color: rgba(251,146,60,.2); color: #fbbf24; font-weight: 700; border-radius: 4px;'
                     if "❄️" in s:
                         return 'background-color: rgba(91,157,255,.18); color: #a8c6ff; font-weight: 700; border-radius: 4px;'
-                    return 'background-color: rgba(148,163,184,.12); color: #c7d3e4;'
+                    return 'background-color: rgba(15,23,42,.06); color: #3b4350;'
                 if hasattr(styled_df, 'map'):
                     styled_df = styled_df.map(color_volume_zscore, subset=['量能爆能'])
                 else:
@@ -1279,8 +1279,8 @@ def _render_weekly_buff_panel(data_list, pool_id: str):
                 if f >= 1.5:
                     return "background-color: rgba(251,146,60,.2); color: #fbbf24; font-weight: 700; border-radius: 4px;"
                 if f > 0:
-                    return "background-color: rgba(16,185,129,.16); color: #5be0a8;"
-                return "color: #94a3b8;"
+                    return "background-color: #e8f6ee; color: #1f9d63;"
+                return "color: #7c8494;"
 
             def _color_double(v):
                 return "background-color: #7f1d1d; color: #fde047; font-weight: 800;" if "🪐" in str(v) else ""
@@ -1792,15 +1792,15 @@ st.session_state["market_sentiment"] = str(regime_data.get("sentiment_key") or "
 col_r1, col_r2 = st.columns(2)
 with col_r1:
     st.markdown(f"""
-    <div style="padding: 18px; border-left: 6px solid {prim['color']}; background-color: rgba(255,255,255,.045); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
-        <h3 style="margin:0; color: #e9eff9; font-size: 20px;">🎯 主 Regime (战略方向): <span style="color: {prim['color']};">{prim['status']}</span></h3>
+    <div style="padding: 18px; border-left: 6px solid {prim['color']}; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+        <h3 style="margin:0; color: #1f2733; font-size: 20px;">🎯 主 Regime (战略方向): <span style="color: {prim['color']};">{prim['status']}</span></h3>
         <p style="margin: 8px 0 0 0; color: #94a3b8; font-size: 15px; font-weight: 500;">🔒 纪律防线: {prim['advice']}</p>
     </div>
     """, unsafe_allow_html=True)
 with col_r2:
     st.markdown(
         f"""
-    <div style="padding: 18px; border-left: 6px solid #3b82f6; background-color: rgba(255,255,255,.045); border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
+    <div style="padding: 18px; border-left: 6px solid #3b82f6; background-color: #ffffff; border-radius: 8px; box-shadow: 0 1px 3px rgba(0,0,0,0.1);">
         <h3 style="margin:0; color: #1e293b; font-size: 20px;">⚡ 副 Regime (情绪前瞻): <span style="color: #3b82f6;">{html_escape.escape(str(sec.get('status', '')))}</span></h3>
         <p style="margin: 8px 0 0 0; color: #475569; font-size: 15px; font-weight: 500;">🔭 前线观察: {html_escape.escape(str(sec.get('desc', '')))}</p>
     </div>
@@ -1890,7 +1890,7 @@ progress_bar = st.empty()
 st.markdown("""
 <style>
     div[data-testid="column"]:nth-of-type(1) button { background-color: #ef4444; color: white; font-weight: bold; border: none; }
-    div[data-testid="column"]:nth-of-type(2) button { background-color: rgba(255,255,255,.06); color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; }
+    div[data-testid="column"]:nth-of-type(2) button { background-color: #ffffff; color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; }
     div[data-testid="column"]:nth-of-type(3) button { background-color: white; color: #1e293b; font-weight: bold; border: 1px solid #cbd5e1; }
 </style>
 """, unsafe_allow_html=True)
@@ -2804,9 +2804,9 @@ st.markdown("<br>", unsafe_allow_html=True)
 
 # ==================== 🔥 交易铁律 (必执行) ====================
 st.markdown("""
-<div style='background-color: rgba(255,255,255,.045); padding: 18px; border-radius: 8px; border-left: 6px solid rgba(139,92,246,.6); margin-bottom: 20px;'>
+<div style='background-color: #ffffff; padding: 18px; border-radius: 8px; border-left: 6px solid rgba(139,92,246,.6); margin-bottom: 20px;'>
     <h4 style='color: #4c1d95; margin-top: 0;'>🔥 交易铁律与验尸法则（交易纪律基石）</h4>
-    <div style='color: #c7d3e4; font-size: 13px; line-height: 1.45; margin-bottom: 0;'>
+    <div style='color: #3b4350; font-size: 13px; line-height: 1.45; margin-bottom: 0;'>
         <div style='margin: 4px 0;'>🎯 <b>【P4 盘尾池】</b>：14:31–14:55 瞎子摸象，只要系统通过，不触及风控即可买入建立先手底仓。</div>
         <div style='margin: 4px 0;'>👑 <b>【P5 真龙池】验真</b>：19:30 盘后扫描若【P4票】平移到了【P5池】且分数暴涨，说明有超级机构真实建仓！次日死拿甚至做T加仓。</div>
         <div style='margin: 4px 0;'>🩸 <b>【P5 真龙池】现原形</b>：19:30 盘后扫描若【P4票】在【P5池】彻底消失，说明尾盘遭砸盘或主力纯诱多，<b>次日开盘5分钟内无条件清仓止损！</b></div>

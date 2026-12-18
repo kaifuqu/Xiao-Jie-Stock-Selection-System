@@ -150,3 +150,32 @@ def check_preregistered(*, strategy: Optional[str] = None, params: Optional[Dict
                 "detail": f"已预注册 id={rec.get('id')} created_at={rec.get('created_at')}"}
     return {"preregistered": False, "id": "",
             "detail": "未找到匹配的预注册记录" + (": " + "; ".join(issues[:3]) if issues else "")}
+
+
+def count_family(strategy: str = "", rule_version: str = "", config_hash: str = "",
+                 sample_start: str = "", sample_end: str = "", path: Optional[str] = None) -> int:
+    """同一实验族的尝试次数（用于多重检验折扣）。
+
+    匹配规则（尽量不因登记缺项而漏计）：
+    - strategy / rule_version / config_hash：双方都非空时才要求相等；
+    - 样本区间：只要求账本区间覆盖评估区间（任一方缺失则忽略）。
+    """
+    s8, e8 = _norm8(sample_start), _norm8(sample_end)
+    n = 0
+    for r in load_ledger(path):
+        r_strategy = str(r.get("strategy") or "")
+        r_rule = str(r.get("rule_version") or "")
+        r_cfg = str(r.get("config_hash") or "")
+        r_s8, r_e8 = _norm8(r.get("sample_start")), _norm8(r.get("sample_end"))
+        if strategy and r_strategy and r_strategy != strategy:
+            continue
+        if rule_version and r_rule and r_rule != rule_version:
+            continue
+        if config_hash and r_cfg and r_cfg != config_hash:
+            continue
+        if s8 and r_s8 and r_s8 > s8:
+            continue
+        if e8 and r_e8 and r_e8 < e8:
+            continue
+        n += 1
+    return n

@@ -27,7 +27,7 @@ from core.validation import (  # noqa: E402
 from core.validation.evidence import stable_config_hash  # noqa: E402
 from core.validation.metrics import top_concentration  # noqa: E402
 from core.validation.data_contract import compute_data_contract  # noqa: E402
-from core.validation.preregistration import check_preregistered  # noqa: E402
+from core.validation.preregistration import check_preregistered, count_family  # noqa: E402
 from core.validation.release_bridge import save_report  # noqa: E402
 
 
@@ -238,11 +238,20 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         prereg_detail = str(pr.get("detail") or "未预注册")
 
+    # 多重检验折扣：未显式给 --n-trials 时，用同族已登记实验数作为尝试次数（fail-closed：无登记则仍为 None）
+    fam = count_family(strategy=args.strategy, rule_version=rv, config_hash=current_hash,
+                       sample_start=args.start, sample_end=args.end,
+                       path=(args.prereg_ledger or None))
+    if args.n_trials is not None:
+        n_trials_used = int(args.n_trials)
+    else:
+        n_trials_used = fam if fam >= 1 else None
+
     report = evaluate_gates(
         trades, vcfg, metrics=metrics, data_contract=data_contract, perturbation=perturbation,
         benchmark_excess=(sum(t.get("excess_pct", 0.0) for t in trades) / len(trades) if trades else None),
         preregistered=preregistered, preregistered_detail=prereg_detail,
-        n_trials=args.n_trials, oos_report=oos_report,
+        n_trials=n_trials_used, oos_report=oos_report,
         expected=expected, actual=actual, live_approved=args.live_approved,
     )
 

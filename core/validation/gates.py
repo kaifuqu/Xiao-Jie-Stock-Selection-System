@@ -198,10 +198,22 @@ def evaluate_gates(trades: List[Any], cfg: Optional[ValidationConfig] = None, *,
 
     # ---------- 数据契约 ----------
     contract_ok = bool(data_contract and data_contract.get("passed") is True)
-    contract_detail = "缺少 data_contract 证据" if not data_contract else str(data_contract.get("issues", [])[:5])
+    if not data_contract:
+        contract_detail = "缺少 data_contract 证据"
+    else:
+        issues = [str(x) for x in (data_contract.get("issues") or [])[:5]]
+        warns = [str(x) for x in (data_contract.get("warnings") or [])[:5]]
+        parts: List[str] = []
+        if issues:
+            parts.append("issues: " + "; ".join(issues))
+        if warns:
+            parts.append("warnings: " + "; ".join(warns))
+        contract_detail = "; ".join(parts)
     checks.append(_check("data_contract", contract_ok,
                          "passed" if contract_ok else contract_detail,
-                         "provider+复权+基准+非合成", "合成数据/缺复权/缺基准不允许放行"))
+                         "provider+复权+基准+非合成",
+                         "合成数据/缺复权/缺基准不允许放行"
+                         + (f"；{contract_detail}" if contract_ok and contract_detail else "")))
 
     # ---------- 样本与收益 ----------
     checks.append(_check("min_trades", n_trades >= cfg.min_trades, n_trades, cfg.min_trades,

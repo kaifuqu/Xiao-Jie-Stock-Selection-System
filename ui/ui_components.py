@@ -27,9 +27,9 @@ except Exception as e:
         return None
 
 def inject_custom_css():
-    """全局样式入口：统一交给 ui.theme 注入（深色玻璃主题，与 live_panel 看板同源）。
+    """全局样式入口：统一交给 ui.theme 注入（橙白浅色主题，跟随「A股跟踪分析平台」截图）。
 
-    保留旧类名 metric-card / metric-title / metric-value，其深色实现由 ui.theme 定义，
+    保留旧类名 metric-card / metric-title / metric-value，其白色卡片实现由 ui.theme 定义，
     这样历史页面里已有的 metric-card 标记会自动跟随新主题，无需逐处改写。
     """
     try:
@@ -37,11 +37,11 @@ def inject_custom_css():
 
         theme.inject_theme()
     except Exception as e:  # noqa: BLE001
-        logging.warning("ui.theme 注入失败，回退最小深色兜底: %s", e)
+        logging.warning("ui.theme 注入失败，回退最小浅色兜底: %s", e)
         st.markdown(
             """
         <style>
-            .stApp {background-color: #060a11; color: #e9eff9;}
+            .stApp {background-color: #f6f7f9; color: #1f2733;}
             .stButton > button {padding: 0.4rem 0.2rem;}
         </style>
         """,
@@ -138,12 +138,12 @@ def _fmt_pct_html(pct):
     """涨跌幅 HTML（红涨绿跌；None → 灰色 —）。"""
     try:
         if pct is None:
-            return "<span style='color:#94a3b8;'>—</span>"
+            return "<span style='color:#7c8494;'>—</span>"
         v = float(pct)
-        c = "#ef4444" if v > 0 else ("#10b981" if v < 0 else "#64748b")
+        c = "#ef4444" if v > 0 else ("#10b981" if v < 0 else "#7c8494")
         return f"<span style='color:{c}; font-weight:700;'>{v:+.2f}%</span>"
     except (TypeError, ValueError):
-        return "<span style='color:#94a3b8;'>—</span>"
+        return "<span style='color:#7c8494;'>—</span>"
 
 
 def _global_card_html(title, badge, items):
@@ -156,17 +156,17 @@ def _global_card_html(title, badge, items):
         except (TypeError, ValueError):
             cv = "—"
         src = it.get("source") or ""
-        src_note = " <span style='font-size:0.75em; color:#f59e0b;'>现货</span>" if src == "eastmoney_spot" else ""
+        src_note = " <span style='font-size:0.75em; color:#d9822b;'>现货</span>" if src == "eastmoney_spot" else ""
         rows.append(
             f"<div style='display:flex; justify-content:space-between; align-items:baseline; margin-top:2px;'>"
-            f"<span style='color:#94a3b8; font-size:0.82em;'>{it.get('label', '')}{src_note}</span>"
-            f"<span style='font-weight:700; font-size:1.02em; color:#e9eff9;'>{cv} {_fmt_pct_html(it.get('pct_chg'))}</span></div>"
+            f"<span style='color:#7c8494; font-size:0.82em;'>{it.get('label', '')}{src_note}</span>"
+            f"<span style='font-weight:700; font-size:1.02em; color:#1f2733;'>{cv} {_fmt_pct_html(it.get('pct_chg'))}</span></div>"
         )
     if not rows:
-        rows.append("<div style='color:#94a3b8; font-size:0.85em; margin-top:6px;'>行情不可达</div>")
+        rows.append("<div style='color:#7c8494; font-size:0.85em; margin-top:6px;'>行情不可达</div>")
     return (
-        "<div class='metric-card' style='border-left:4px solid rgba(91,157,255,.35); color:#e9eff9;'>"
-        f"<div class='metric-title' style='color:#94a3b8;'>{title}"
+        "<div class='metric-card' style='border-left:4px solid rgba(239,132,34,.45); color:#1f2733;'>"
+        f"<div class='metric-title' style='color:#7c8494;'>{title}"
         f"<span style='margin-left:6px; font-size:0.85em;'>{badge}</span></div>"
         f"{''.join(rows)}</div>"
     )
@@ -177,10 +177,10 @@ def _sentiment_banner_html(sent):
     lv = (sent or {}).get("level") or "unknown"
     text = (sent or {}).get("text") or "外围情绪待获取"
     palette = {
-        "warm":    ("rgba(239,68,68,.10)", "rgba(239,68,68,.30)", "#ff8f8f"),
-        "cold":    ("rgba(16,185,129,.10)", "rgba(16,185,129,.30)", "#5be0a8"),
-        "neutral": ("rgba(255,255,255,.045)", "rgba(148,163,184,.22)", "#94a3b8"),
-        "unknown": ("rgba(255,255,255,.045)", "rgba(148,163,184,.18)", "#7f8ea3"),
+        "warm":    ("rgba(229,72,63,.08)", "rgba(229,72,63,.28)", "#d64545"),
+        "cold":    ("rgba(31,157,99,.08)", "rgba(31,157,99,.28)", "#1f9d63"),
+        "neutral": ("rgba(15,23,42,.04)", "rgba(15,23,42,.14)", "#7c8494"),
+        "unknown": ("rgba(15,23,42,.04)", "rgba(15,23,42,.12)", "#7c8494"),
     }
     bg, bd, fg = palette.get(lv, palette["unknown"])
     hint = {
@@ -194,8 +194,8 @@ def _sentiment_banner_html(sent):
         f"margin:4px 0 2px 0; display:flex; align-items:baseline; gap:8px; flex-wrap:wrap;'>"
         f"<span style='display:inline-block; width:9px; height:9px; border-radius:50%; background:{fg};'></span>"
         f"<span style='font-weight:700; color:{fg}; font-size:0.95em;'>{text}</span>"
-        f"<span style='color:#64748b; font-size:0.82em;'>· 隔夜→今日 A 股联动提示（仅供参考，不参与选股与风控）</span>"
-        f"<span style='color:#94a3b8; font-size:0.80em;'>· {hint}</span>"
+        f"<span style='color:#7c8494; font-size:0.82em;'>· 隔夜→今日 A 股联动提示（仅供参考，不参与选股与风控）</span>"
+        f"<span style='color:#7c8494; font-size:0.80em;'>· {hint}</span>"
         f"</div>"
     )
 
@@ -206,7 +206,7 @@ def render_top_dashboard(p1_count, p1_fallback_date=None):
     _fb_note = ""
     if p1_fallback_date:
         _fb_date_human = f"{str(p1_fallback_date)[:4]}-{str(p1_fallback_date)[4:6]}-{str(p1_fallback_date)[6:]}"
-        _fb_note = f" <span style='font-size:0.55em; color:#f59e0b; font-weight:600;'>↩︎ {_fb_date_human} 缓存</span>"
+        _fb_note = f" <span style='font-size:0.55em; color:#d9822b; font-weight:600;'>↩︎ {_fb_date_human} 缓存</span>"
     sz, cy = fetch_dashboard_indices_safe()
     gboard = fetch_global_board_safe()
     
@@ -224,9 +224,9 @@ def render_top_dashboard(p1_count, p1_fallback_date=None):
     sz_val, sz_pct = format_idx(sz)
     cy_val, cy_pct = format_idx(cy)
 
-    def _simple_card(col, title, val, pct, accent="#5b9dff"):
+    def _simple_card(col, title, val, pct, accent="#ef8422"):
         with col:
-            st.markdown(f"<div class='metric-card' style='border-left:4px solid {accent}; color:#e9eff9;'><div class='metric-title' style='color:#94a3b8;'>{title}</div><div class='metric-value'>{val} <span style='font-size:0.6em'>{pct}</span></div></div>", unsafe_allow_html=True)
+            st.markdown(f"<div class='metric-card' style='border-left:4px solid {accent}; color:#1f2733;'><div class='metric-title' style='color:#7c8494;'>{title}</div><div class='metric-value'>{val} <span style='font-size:0.6em'>{pct}</span></div></div>", unsafe_allow_html=True)
 
     def _board_group(key):
         if not gboard:
@@ -239,12 +239,12 @@ def render_top_dashboard(p1_count, p1_fallback_date=None):
 
     def _badge(open_):
         if gboard is None:
-            return "<span style='color:#94a3b8;'>· 取数失败</span>"
+            return "<span style='color:#7c8494;'>· 取数失败</span>"
         if gboard.get("stale"):
             at = str(gboard.get("_saved_at") or gboard.get("at") or "")
-            return f"<span style='color:#f59e0b;'>↩︎ {at} 快照</span>"
+            return f"<span style='color:#d9822b;'>↩︎ {at} 快照</span>"
         return ("<span style='color:#10b981;'>● 交易中</span>"
-                if open_ else "<span style='color:#94a3b8;'>○ 休市/昨收</span>")
+                if open_ else "<span style='color:#7c8494;'>○ 休市/昨收</span>")
 
     col1, col2, col3, col4, col5, col6 = st.columns([1, 1, 1.35, 1.2, 1.35, 0.95])
     _simple_card(col1, "上证指数", sz_val, sz_pct)
@@ -256,7 +256,7 @@ def render_top_dashboard(p1_count, p1_fallback_date=None):
     with col5:
         st.markdown(_global_card_html("黄金", _badge(gold_g.get("open")), gold_g.get("items")), unsafe_allow_html=True)
     with col6:
-        st.markdown(f"<div class='metric-card' style='border-left:4px solid #3b82f6; color:#e9eff9;'><div class='metric-title' style='color:#94a3b8;'>底仓锁定数量 (P1)</div><div class='metric-value' style='color:#5b9dff;'>{safe_p1_count} 只{_fb_note}</div></div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='metric-card' style='border-left:4px solid #3b82f6; color:#1f2733;'><div class='metric-title' style='color:#7c8494;'>底仓锁定数量 (P1)</div><div class='metric-value' style='color:#ef8422;'>{safe_p1_count} 只{_fb_note}</div></div>", unsafe_allow_html=True)
     if gboard:
         st.markdown(_sentiment_banner_html(gboard.get("sentiment")), unsafe_allow_html=True)
         if gboard.get("stale"):

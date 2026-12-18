@@ -98,15 +98,18 @@ def check_news(news_db: Optional[str] = None, run_summary: Optional[str] = None,
     news_db = news_db or DEFAULT_NEWS_DB
     run_summary = run_summary or DEFAULT_NEWS_SUMMARY
     issues: List[str] = []
+    warnings: List[str] = []
     metrics: Dict[str, Any] = {"news_db": news_db}
     con = _open_ro(news_db)
     if con is None:
-        return {"passed": False, "issues": [f"news.duckdb 未建立/不可读: {news_db}"], "metrics": metrics}
+        return {"passed": False, "issues": [f"news.duckdb 未建立/不可读: {news_db}"], "warnings": warnings, "metrics": metrics}
     try:
         tables = _tables_and_cols(con)
         for need in ("news_raw", "news_events"):
             if need not in tables:
                 issues.append(f"news.duckdb 缺表: {need}")
+        if not ("first_seen_at" in tables.get("news_raw", []) or "first_seen_at" in tables.get("news_events", [])):
+            warnings.append("news 无 first_seen_at，无法保证 point-in-time（历史切片可能含回填泄漏）")
         if "news_raw" in tables:
             n_raw = int(con.execute("select count(*) from news_raw").fetchone()[0])
             metrics["news_raw"] = n_raw
@@ -163,15 +166,16 @@ def check_news(news_db: Optional[str] = None, run_summary: Optional[str] = None,
     else:
         issues.append("缺少 news_run_summary.jsonl（无法核验去重率/覆盖率）")
 
-    return {"passed": not issues, "issues": issues, "metrics": metrics}
+    return {"passed": not issues, "issues": issues, "warnings": warnings, "metrics": metrics}
 
 
 def check_financials(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
     issues: List[str] = []
+    warnings: List[str] = []
     metrics: Dict[str, Any] = {}
     con = _open_ro(snapshot_db)
     if con is None:
-        return {"passed": False, "issues": [f"快照库不可读: {snapshot_db}"], "metrics": metrics}
+        return {"passed": False, "issues": [f"快照库不可读: {snapshot_db}"], "warnings": warnings, "metrics": metrics}
     try:
         tables = _tables_and_cols(con)
         if "fact_financial_reports" not in tables:
@@ -191,20 +195,21 @@ def check_financials(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
             con.close()
         except Exception:
             pass
-    return {"passed": not issues, "issues": issues, "metrics": metrics}
+    return {"passed": not issues, "issues": issues, "warnings": warnings, "metrics": metrics}
 
 
 def check_industry(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
     issues: List[str] = []
+    warnings: List[str] = []
     metrics: Dict[str, Any] = {}
     con = _open_ro(snapshot_db)
     if con is None:
-        return {"passed": False, "issues": [f"快照库不可读: {snapshot_db}"], "metrics": metrics, "checked": False}
+        return {"passed": False, "issues": [f"快照库不可读: {snapshot_db}"], "warnings": warnings, "metrics": metrics, "checked": False}
     try:
         tables = _tables_and_cols(con)
         if "dim_security" not in tables or "industry" not in tables.get("dim_security", []):
-            return {"passed": True, "issues": ["dim_security 无 industry 列（行业闸不可用，跳过）"],
-                    "metrics": metrics, "checked": False}
+            warnings.append("dim_security 无 industry 列（行业闸不可用，跳过）")
+            return {"passed": True, "issues": [], "warnings": warnings, "metrics": metrics, "checked": False}
         row = con.execute(
             "select count(*), sum(case when industry is not null and trim(cast(industry as varchar)) <> '' then 1 else 0 end) "
             "from dim_security"
@@ -215,6 +220,7 @@ def check_industry(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
         metrics.update({"industry_rows": n, "industry_filled": filled, "industry_coverage": round(ratio, 3)})
         if ratio < 0.5:
             issues.append(f"行业覆盖率 {ratio:.0%} < 50%")
+        warnings.append(f"行业分类来自 dim_security（非历史时点 PIT，覆盖率 {ratio:.0%}），行业集中度存在前视风险")
     except Exception as e:  # noqa: BLE001
         issues.append(f"industry 契约检查异常: {e}")
     finally:
@@ -222,20 +228,23 @@ def check_industry(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
             con.close()
         except Exception:
             pass
-    return {"passed": not issues, "issues": issues, "metrics": metrics, "checked": True}
+    return {"passed": not issues, "issues": issues, "warnings": warnings, "metrics": metrics, "checked": True}
 
 
 def check_heat(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
     """热榜（HiThink）数据质量：若库里有含 heat_score/snapshot_time 的表，检查非空覆盖率。"""
+    warnings: List[str] = []
     con = _open_ro(snapshot_db)
     if con is None:
-        return {"passed": True, "issues": ["快照库不可读（热榜未核验，跳过）"], "metrics": {}, "checked": False}
+        warnings.append("快照库不可读（热榜未核验，跳过）")
+        return {"passed": True, "issues": [], "warnings": warnings, "metrics": {}, "checked": False}
     try:
         tables = _tables_and_cols(con)
         heat_tables = [t for t, cols in tables.items()
                        if ("heat_score" in cols or "snapshot_time" in cols)]
         if not heat_tables:
-            return {"passed": True, "issues": ["未发现热榜表（跳过）"], "metrics": {}, "checked": False}
+            warnings.append("未发现热榜表（跳过）")
+            return {"passed": True, "issues": [], "warnings": warnings, "metrics": {}, "checked": False}
         out: Dict[str, Any] = {}
         issues: List[str] = []
         for t in heat_tables:
@@ -249,9 +258,10 @@ def check_heat(snapshot_db: Optional[str] = None) -> Dict[str, Any]:
             out[t] = {"rows": n, "heat_filled": filled, "ratio": round(ratio, 3)}
             if n and ratio < 0.5:
                 issues.append(f"{t}: heat_score 非空率 {ratio:.0%} < 50%（热榜脏，不采用）")
-        return {"passed": not issues, "issues": issues, "metrics": out, "checked": True}
+        return {"passed": not issues, "issues": issues, "warnings": warnings, "metrics": out, "checked": True}
     except Exception as e:  # noqa: BLE001
-        return {"passed": True, "issues": [f"heat 契约检查异常: {e}"], "metrics": {}, "checked": False}
+        warnings.append(f"heat 契约检查异常: {e}")
+        return {"passed": True, "issues": [], "warnings": warnings, "metrics": {}, "checked": False}
     finally:
         try:
             con.close()
@@ -283,4 +293,8 @@ def compute_data_contract(snapshot_db: Optional[str] = None, news_db: Optional[s
             continue
         for it in (c.get("issues") or []):
             notes.append(f"[{name}·非阻断] {it}")
-    return {"passed": not blocking, "issues": blocking + notes, "checks": checks}
+    warnings: List[str] = []
+    for name, c in checks.items():
+        for w in (c.get("warnings") or []):
+            warnings.append(f"[{name}] {w}")
+    return {"passed": not blocking, "issues": blocking + notes, "warnings": warnings, "checks": checks}

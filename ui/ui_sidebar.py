@@ -888,7 +888,7 @@ def render_data_foundation_expander():
         hint_text = db_snap.get("quality_hint", "") if db_ok else ""
         st.markdown(
             f"""
-<div style='background:rgba(255,255,255,.045);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
+<div style='background:#ffffff;border:1px solid rgba(15,23,42,.08);border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
   <div style='margin:2px 0;'>📁 {size_text} · 📊 {rows_text} · 🎯 {codes_text} · 🧪 {tag_text}{(' · ' + hint_text) if hint_text else ''}</div>
 </div>
 """,
@@ -1459,7 +1459,7 @@ def render_sidebar(p1_size="--", latest_trade_date="未同步", sector_ranks=Non
         tag_color = "#10b981" if tag == "优" else ("#f59e0b" if tag in ["中", "锁冲突"] else "#ef4444")
         st.markdown(
             f"""
-<div style='background:rgba(255,255,255,.045);border:1px solid rgba(148,163,184,.16);border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
+<div style='background:#ffffff;border:1px solid rgba(15,23,42,.08);border-radius:8px;padding:8px 10px;line-height:1.45;font-size:12px;'>
   <div style='margin:2px 0;'>📁 物理体积: <b>{size_text}</b> <span style='color:#64748b;'>(防暴涨锁死)</span></div>
   <div style='margin:2px 0;'>📊 载弹总数: <b>{rows_text}</b> 条 K 线记录</div>
   <div style='margin:2px 0;'>🎯 标的数量: <b>{codes_text}</b> 只 <span style='color:#64748b;'>(全市场样本覆盖)</span></div>
