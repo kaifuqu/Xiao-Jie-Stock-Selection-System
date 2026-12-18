@@ -109,11 +109,44 @@ def _fetch_sina() -> list[dict]:
     return out
 
 
+def _fetch_authoritative() -> list[dict]:
+    """权威公告源适配器：若配置环境变量 XJ_ANNOUNCE_URL（返回 JSON 列表或 {items|data|announcements:[...]}）则抓取；
+    未配置时返回空（不影响其它源）。来源标记为 announcement（源评分 A，权威公告）。"""
+    url = str(os.environ.get("XJ_ANNOUNCE_URL", "")).strip()
+    if not url:
+        return []
+    raw = _http_json(url)[0]["raw"]
+    data = json.loads(raw)
+    if isinstance(data, list):
+        items = data
+    elif isinstance(data, dict):
+        items = data.get("items") or data.get("data") or data.get("announcements") or []
+    else:
+        items = []
+    out: list[dict] = []
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        title = str(it.get("title") or "").strip()
+        if not title:
+            continue
+        out.append({
+            "source": str(it.get("source") or "announcement"),
+            "title": title,
+            "content": str(it.get("content") or it.get("summary") or "")[:400],
+            "url": str(it.get("url") or ""),
+            "published_at": str(it.get("published_at") or it.get("date") or it.get("time")
+                                or _now().strftime("%Y-%m-%d %H:%M:%S")),
+        })
+    return out
+
+
 def fetch_all() -> tuple[list[dict], dict]:
     """返回 (items, source_status)。单源失败不影响其它源。"""
     items: list[dict] = []
     status: dict[str, str] = {}
-    for name, fn in (("eastmoney_724", _fetch_eastmoney), ("sina_roll", _fetch_sina)):
+    for name, fn in (("eastmoney_724", _fetch_eastmoney), ("sina_roll", _fetch_sina),
+                     ("announcement", _fetch_authoritative)):
         t0 = time.time()
         try:
             got = fn()
@@ -189,18 +222,10 @@ def _entity_links(title: str, nmap: dict[str, str]) -> list[dict]:
 
 
 def _impact(title: str, content: str) -> dict:
-    text = f"{title} {content}"
-    majors = [k for k in _IMPACT_MAJOR if k in text]
-    minors = [k for k in _IMPACT_MINOR if k in text]
-    score = 2 * len(majors) + 1 * len(minors)
-    if majors:
-        tier = "重大"
-    elif minors:
-        tier = "一般"
-    else:
-        tier = "噪音"
-    reasons = (majors + minors)[:5]
-    return {"impact": tier, "impact_score": score, "reasons": "、".join(reasons)}
+    """影响分级 + 事件类型/方向/强度：委托事件本体（规则先行、可解释可测）。"""
+    from core.agent import event_ontology
+
+    return event_ontology.classify(title, content)
 
 
 # ---------------------------------------------------------------------------
@@ -209,7 +234,8 @@ def _impact(title: str, content: str) -> dict:
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS news_raw(
   news_id VARCHAR, source VARCHAR, title VARCHAR, content VARCHAR, url VARCHAR,
-  published_at VARCHAR, title_hash VARCHAR, fetched_at VARCHAR
+  published_at VARCHAR, title_hash VARCHAR, fetched_at VARCHAR,
+  first_seen_at VARCHAR, source_grade VARCHAR
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_news_raw_hash ON news_raw(title_hash);
 CREATE TABLE IF NOT EXISTS news_links(
@@ -218,7 +244,9 @@ CREATE TABLE IF NOT EXISTS news_links(
 CREATE UNIQUE INDEX IF NOT EXISTS ux_news_links ON news_links(news_id, ts_code);
 CREATE TABLE IF NOT EXISTS news_events(
   news_id VARCHAR, ts_code VARCHAR, code VARCHAR, title VARCHAR, published_at VARCHAR,
-  impact VARCHAR, impact_score INTEGER, reasons VARCHAR, url VARCHAR
+  impact VARCHAR, impact_score INTEGER, reasons VARCHAR, url VARCHAR,
+  first_seen_at VARCHAR, fetched_at VARCHAR, source_grade VARCHAR,
+  event_type VARCHAR, direction VARCHAR, strength INTEGER
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_news_events ON news_events(news_id, ts_code);
 CREATE TABLE IF NOT EXISTS ann_calendar(
@@ -229,6 +257,28 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_ann_cal ON ann_calendar(ts_code, event_type
 """
 
 
+def _ensure_news_columns(con) -> None:
+    """幂等补列：已有 news.duckdb 缺新列时 ALTER ADD（失败即跳过，不阻断）。"""
+    want = {
+        "news_raw": [("first_seen_at", "VARCHAR"), ("source_grade", "VARCHAR")],
+        "news_events": [("first_seen_at", "VARCHAR"), ("fetched_at", "VARCHAR"),
+                        ("source_grade", "VARCHAR"), ("event_type", "VARCHAR"),
+                        ("direction", "VARCHAR"), ("strength", "INTEGER")],
+    }
+    for tbl, cols in want.items():
+        try:
+            have = {str(r[1]) for r in con.execute(f"PRAGMA table_info('{tbl}')").fetchall()}
+        except Exception:
+            continue
+        for name, typ in cols:
+            if name in have:
+                continue
+            try:
+                con.execute(f'ALTER TABLE "{tbl}" ADD COLUMN "{name}" {typ}')
+            except Exception:
+                pass
+
+
 def _connect_rw():
     os.makedirs(AGENT_DIR, exist_ok=True)
     con = duckdb.connect(NEWS_DB)
@@ -236,12 +286,16 @@ def _connect_rw():
         stmt = stmt.strip()
         if stmt:
             con.execute(stmt)
+    _ensure_news_columns(con)
     return con
 
 
 def ingest(items: list[dict], source_status: dict) -> dict:
     """抓取结果入库。返回运行摘要（去重率、链接数等）。"""
+    from core.agent import event_ontology
+
     now = _now()
+    fetched_at = now.strftime("%Y-%m-%d %H:%M:%S")
     fetched = len(items)
     inserted = 0
     links_n = 0
@@ -254,11 +308,14 @@ def ingest(items: list[dict], source_status: dict) -> dict:
             news_id = th
             existed = con.execute(
                 "select count(*) from news_raw where title_hash = ?", [th]).fetchone()[0]
+            grade = event_ontology.source_grade(it.get("source", ""))
             con.execute(
-                "insert or ignore into news_raw values (?,?,?,?,?,?,?,?)",
+                "insert or ignore into news_raw "
+                "(news_id, source, title, content, url, published_at, title_hash, fetched_at, "
+                " first_seen_at, source_grade) values (?,?,?,?,?,?,?,?,?,?)",
                 [news_id, it["source"], it["title"], it.get("content", ""),
                  it.get("url", ""), it.get("published_at", ""), th,
-                 now.strftime("%Y-%m-%d %H:%M:%S")])
+                 fetched_at, fetched_at, grade])
             if existed:
                 continue
             inserted += 1
@@ -270,9 +327,14 @@ def ingest(items: list[dict], source_status: dict) -> dict:
                 con.execute("insert or ignore into news_links values (?,?,?,?,?)",
                             [news_id, ts, link["code"], link["method"], link["confidence"]])
                 con.execute(
-                    "insert or ignore into news_events values (?,?,?,?,?,?,?,?,?)",
+                    "insert or ignore into news_events "
+                    "(news_id, ts_code, code, title, published_at, impact, impact_score, reasons, url, "
+                    " first_seen_at, fetched_at, source_grade, event_type, direction, strength) "
+                    "values (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     [news_id, ts, link["code"], it["title"], it.get("published_at", ""),
-                     imp["impact"], imp["impact_score"], imp["reasons"], it.get("url", "")])
+                     imp["impact"], imp["impact_score"], imp["reasons"], it.get("url", ""),
+                     fetched_at, fetched_at, grade, imp.get("event_type", ""),
+                     imp.get("direction", "neutral"), int(imp.get("strength", 0) or 0)])
                 links_n += 1
                 events_n += 1
         con.close()

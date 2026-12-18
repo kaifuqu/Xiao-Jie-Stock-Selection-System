@@ -26,6 +26,9 @@ from core.validation import (  # noqa: E402
 )
 from core.validation.evidence import stable_config_hash  # noqa: E402
 from core.validation.metrics import top_concentration  # noqa: E402
+from core.validation.data_contract import compute_data_contract  # noqa: E402
+from core.validation.preregistration import check_preregistered  # noqa: E402
+from core.validation.release_bridge import save_report  # noqa: E402
 
 
 def _norm8(v: Any) -> str:
@@ -170,6 +173,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--perturbation-ok", action="store_true", help="参数 ±20pct 扰动稳健性已通过")
     ap.add_argument("--live-approved", action="store_true", help="人工显式批准放行")
     ap.add_argument("--expected-config-hash", default="", help="若给出，则与当前配置哈希比对")
+    ap.add_argument("--snapshot-db", default="", help="只读快照库路径（默认 live_panel/cache/live.duckdb）")
+    ap.add_argument("--news-db", default="", help="news.duckdb 路径（默认 data/runtime/agent/news.duckdb）")
+    ap.add_argument("--prereg-ledger", default="", help="预注册账本路径（默认 data/runtime/validation/preregistrations.jsonl）")
+    ap.add_argument("--write-state", action="store_true", help="把门禁结论写到 data/runtime/state/release_gate_latest.json")
     ap.add_argument("--min-trades", type=int, default=None)
     ap.add_argument("--min-days", type=int, default=None)
     ap.add_argument("--max-dd", type=float, default=None, help="最大回撤上限（百分点）")
@@ -200,8 +207,15 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 3
 
     metrics = _build_metrics(trades)
-    data_contract = {"passed": bool(args.data_contract_ok),
-                     "issues": [] if args.data_contract_ok else ["未声明数据契约（provider/复权/基准/非合成未确认）"]}
+    if args.data_contract_ok:
+        data_contract = {"passed": True, "issues": []}
+    else:
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        snap_db = args.snapshot_db or os.path.join(root, "live_panel", "cache", "live.duckdb")
+        try:
+            data_contract = compute_data_contract(snapshot_db=snap_db, news_db=(args.news_db or None))
+        except Exception as e:  # noqa: BLE001
+            data_contract = {"passed": False, "issues": [f"数据契约检查异常: {e}"]}
     perturbation = ({"robust": True, "worst_expectancy": None, "detail": "CLI 声明参数扰动已通过"}
                     if args.perturbation_ok else None)
     oos_report = walk_forward_stability(trades, vcfg) if (args.include_oos and trades) else None
@@ -213,10 +227,22 @@ def main(argv: Optional[List[str]] = None) -> int:
     expected = {"config_hash": exp_hash, "rule_version": rv, "strategy_params": strategy_params}
     actual = {"config_hash": current_hash, "rule_version": rv, "strategy_params": strategy_params}
 
+    pr = check_preregistered(strategy=args.strategy, rule_version=rv,
+                             sample_start=args.start, sample_end=args.end,
+                             path=(args.prereg_ledger or None))
+    preregistered = bool(pr.get("preregistered")) or bool(args.preregistered)
+    if pr.get("preregistered"):
+        prereg_detail = str(pr.get("detail") or "")
+    elif args.preregistered:
+        prereg_detail = "CLI 声明已预注册（未经账本核验）"
+    else:
+        prereg_detail = str(pr.get("detail") or "未预注册")
+
     report = evaluate_gates(
         trades, vcfg, metrics=metrics, data_contract=data_contract, perturbation=perturbation,
         benchmark_excess=(sum(t.get("excess_pct", 0.0) for t in trades) / len(trades) if trades else None),
-        preregistered=args.preregistered, n_trials=args.n_trials, oos_report=oos_report,
+        preregistered=preregistered, preregistered_detail=prereg_detail,
+        n_trials=args.n_trials, oos_report=oos_report,
         expected=expected, actual=actual, live_approved=args.live_approved,
     )
 
@@ -231,6 +257,9 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     print(report.to_markdown())
     print(f"[validate_release] trades={len(trades)} verdict={report.verdict} -> {jpath}")
+    if args.write_state:
+        st_path = save_report(report)
+        print(f"[validate_release] state -> {st_path}")
     return 0 if report.passed_all else 2
 
 

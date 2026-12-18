@@ -33,6 +33,10 @@ from core.validation.metrics import (  # noqa: F401
 from core.validation.calendar_guard import (  # noqa: F401
     check_trade_dates, assert_trading_days, find_non_trading_dates,
 )
+from core.validation import (  # noqa: F401
+    preregistration, data_contract, quiz_stats, veto_shadow, event_features,
+    gate_translation, red_team, release_bridge,
+)
 
 __all__ = [
     "ValidationConfig", "validation_config_from_dict",

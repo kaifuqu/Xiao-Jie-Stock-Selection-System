@@ -118,11 +118,31 @@ def quiz_a2(n: int = 100) -> dict:
                         "label": (card.get("verdict") or {}).get("label"), "hit": hit})
 
     hit_rate = round(hits / scored, 3) if scored else None
-    passed = hit_rate is not None and scored >= A2_MIN_N and hit_rate >= A2_PASS_HIT
+    scored_details = [d for d in details if d.get("hit") is not None]
+    outcomes = [bool(d["hit"]) for d in scored_details]
+    clusters = [str(d.get("entry_date") or "") for d in scored_details]
+    truths = [(float(d.get("actual_pnl_pct") or 0.0) > 0) for d in scored_details]
+    try:
+        from core.validation.quiz_stats import compare_hit_rate, majority_baseline
+
+        stat = compare_hit_rate(outcomes, clusters, baseline=majority_baseline(truths),
+                                min_n=A2_MIN_N, seed=42, iters=2000)
+    except Exception as exc:  # 回退旧判据（不应发生）
+        stat = {"passed": bool(hit_rate is not None and scored >= A2_MIN_N and hit_rate >= A2_PASS_HIT),
+                "detail": f"quiz_stats 不可用，回退旧判据: {exc}"}
+
+    passed = bool(stat.get("passed"))
     return {"agent": "A2", "items": len(items), "scored": scored, "hits": hits,
             "hit_rate": hit_rate, "pass_threshold": A2_PASS_HIT,
             "min_n": A2_MIN_N, "passed": passed,
-            "provisional": scored < A2_MIN_N, "details": details[:60]}
+            "provisional": scored < A2_MIN_N,
+            "stat_passed": passed, "baseline": stat.get("baseline"),
+            "excess_vs_baseline": stat.get("excess"),
+            "wilson_ci": [stat.get("wilson_low"), stat.get("wilson_high")],
+            "clustered_ci": [stat.get("ci_low"), stat.get("ci_high")],
+            "independent_days": stat.get("independent_days"),
+            "stat_detail": stat.get("detail"),
+            "details": details[:60]}
 
 
 # ---------------------------------------------------------------------------

@@ -138,7 +138,8 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十四 · 重写 / 移植这套系统（复刻剧本）</a>
 <a href="#sec16"><span class="dot" style="background:#8b5cf6"></span>十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</a>
 <a href="#sec17"><span class="dot" style="background:#f59e0b"></span>十四·补二、可用性收口（2026-12-17<span class="s">UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</span></a>
-<a href="#sec18"><span class="dot" style="background:#ec4899"></span>十五 · 附录</a>
+<a href="#sec18"><span class="dot" style="background:#ec4899"></span>十四·补三、验证层与事件/智能体增强（P0/P1/P2，2026-12-17）</a>
+<a href="#sec19"><span class="dot" style="background:#10b981"></span>十五 · 附录</a>
 </nav>
 <main>
 <header class="hero" id="cover"><div class="inner">
@@ -170,9 +171,10 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <li><span class="n" style="--c:#14b8a6">十四</span><span class="t">重写 / 移植这套系统（复刻剧本）</span><span class="s"></span></li>
 <li><span class="n" style="--c:#8b5cf6">16</span><span class="t">十四·补、Agent 研究层（2026-12 新增，ADR-20/21）</span><span class="s"></span></li>
 <li><span class="n" style="--c:#f59e0b">17</span><span class="t">十四·补二、可用性收口（2026-12-17</span><span class="s">UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</span></li>
-<li><span class="n" style="--c:#ec4899">十五</span><span class="t">附录</span><span class="s"></span></li>
+<li><span class="n" style="--c:#ec4899">18</span><span class="t">十四·补三、验证层与事件/智能体增强（P0/P1/P2，2026-12-17）</span><span class="s"></span></li>
+<li><span class="n" style="--c:#10b981">十五</span><span class="t">附录</span><span class="s"></span></li>
 </ol>
-<div class="foot">共 19 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+<div class="foot">共 20 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
 </div>
 <section class="ch" id="sec00" style="--ch:#2563eb">
 <div class="ch-head" style="border-color:#2563eb">
@@ -1557,7 +1559,46 @@ $env:AGENT_LLM_API_KEY  = "local"
 </section>
 <section class="ch" id="sec18" style="--ch:#ec4899">
 <div class="ch-head" style="border-color:#ec4899">
-<div class="ch-num" style="background:linear-gradient(135deg,#ec4899,#f49ac6)">十五</div>
+<div class="ch-num" style="background:linear-gradient(135deg,#ec4899,#f49ac6)">18</div>
+<div class="ch-title">十四·补三、验证层与事件/智能体增强（P0/P1/P2，2026-12-17）</div>
+</div>
+<div class="box note">
+<p>对应白皮书 ADR-28、CHANGELOG 2026-12-17 条。全部为只读/影子/新增，不触碰扫描/评分/买卖/风控；agent 仍 advisory、不进下单。</p>
+</div>
+<h3>14.补三.1 P0 地基（预注册 / 数据契约 / 统计学考卷 / 状态桥）</h3>
+<table class="tbl">
+<tr><th>模块</th><th>作用</th><th>要点</th></tr>
+<tr><td><code>core/validation/preregistration.py</code></td><td>预注册账本（append-only JSONL）</td><td>写死假设+判据+策略/参数/config_hash/rule_version/样本区间；<code>check_preregistered</code> 不匹配/区间不覆盖/创建晚于评估 → False</td></tr>
+<tr><td><code>tools/preregister.py</code></td><td>CLI：<code>--register</code> / <code>--list</code> / <code>--verify</code></td><td>先登记再评估；校验门禁 <code>preregistered</code> 项</td></tr>
+<tr><td><code>core/validation/data_contract.py</code></td><td>数据契约</td><td>news / financials / industry / heat：新鲜度/去重率/覆盖率/非空率；required 源不达标 → passed=False</td></tr>
+<tr><td><code>core/validation/quiz_stats.py</code></td><td>考卷统计学判据</td><td>多数类 baseline + 按信号日聚类 bootstrap + Wilson CI + 独立日；A2 考卷已接入</td></tr>
+<tr><td><code>core/validation/release_bridge.py</code></td><td>门禁状态桥</td><td>写 <code>data/runtime/state/release_gate_latest.json</code>；<code>is_live_allowed_from_state</code> fail-closed</td></tr>
+</table>
+<h3>14.补三.2 P1 新闻实质性</h3>
+<ul>
+<li>事件本体 <code>core/agent/event_ontology.py</code>：21 类事件 × direction/strength/impact；源分级 A（权威公告）/B（媒体）/C；</li>
+<li>结构化抽取 <code>core/agent/event_extraction.py</code>：规则 + LLM 输出 schema 校验（非法拒绝）；</li>
+<li><code>news_scout</code>：schema 扩展 + 幂等 ALTER 迁移 + 权威公告源适配器（<code>XJ_ANNOUNCE_URL</code>，未配置即空）+ <code>first_seen_at</code> point-in-time；</li>
+<li><code>analyst._news</code>：point-in-time（<code>coalesce(first_seen_at, published_at)</code>，7 天窗口按 as_of 计算，防回填泄漏）；</li>
+<li>避雷 veto：<code>core/validation/veto_shadow.py</code> + <code>tools/news_veto_shadow.py</code>（只读反事实回放，不自动 enforce）；</li>
+<li>事件特征：<code>core/validation/event_features.py</code>（in vs out 期望差 + t + deflated 门槛）。</li>
+</ul>
+<h3>14.补三.3 P2 智能体岗位（可核对）</h3>
+<ul>
+<li><code>core/validation/gate_translation.py</code>：门禁翻译（缺什么证据 → 下一步动作）；</li>
+<li><code>core/validation/red_team.py</code>：红队审计（lookahead / 重复 / 集中 / 过拟合 / 口径 / 基准 / 幸存者 / 挑窗口）。</li>
+</ul>
+<h3>14.补三.4 怎么用</h3>
+<pre><span class="c"># 预注册 → 评估 → 写状态</span>
+python tools\preregister.py --register --hypothesis "P4-06 有效" --criteria '{"min_trades":80}' --strategy P4-06 --sample-start 2026-09-01 --sample-end 2026-12-17 --rule-version v2026-12-01A
+python tools\validate_release.py --strategy P4-06 --start 2026-09-01 --end 2026-12-17 --include-oos --n-trials 1 --write-state
+python tools\news_veto_shadow.py --strategy P4-06 --lookback-days 5
+python tools\agent_golden_quiz.py</pre>
+<hr class="sep">
+</section>
+<section class="ch" id="sec19" style="--ch:#10b981">
+<div class="ch-head" style="border-color:#10b981">
+<div class="ch-num" style="background:linear-gradient(135deg,#10b981,#7bd8b9)">十五</div>
 <div class="ch-title">附录</div>
 </div>
 <h3>附录 A · 常用命令速查</h3>

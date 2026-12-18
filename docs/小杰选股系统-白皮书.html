@@ -1883,6 +1883,15 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <li><b>展示口径对齐（<code>84563ea</code>）</b>：P4「建议最低分」展示字段改为真实交易门槛 <code>min_pass + _p4_phase_bar</code>，UI 上「综合分 &lt; 建议最低分」即直观说明该行未达交易门槛；未达门槛仍在主池展示的行打 <code>__paper_below_official__</code>（纯展示，不落库、不改交易行为）。</li>
 </ul>
 <p><b>结论与纪律</b>：UI / 推送是「事实的镜像」——镜像可以更清晰、更快、更抗抖，但<b>不得篡改事实本身</b>。以上改动逐一 <code>pytest 332 passed</code>，实测口径见 <code>CHANGELOG.md</code> 2026-12-17 条。</p>
+<h3>ADR-28 · 验证层与智能体增强：预注册 / 数据契约 / 统计学考卷 / 避雷 veto / 门禁翻译 / 红队审计（2026-12-17）</h3>
+<p><b>动机</b>：验证层落地后审计发现四类缺口——放行门禁缺预注册账本与数据契约；agent 考卷命中率未对比基线/聚类；新闻只有「背景」未被测量；「自进化」模块偏多而缺可核对的审计与翻译。</p>
+<p><b>做法</b>：</p>
+<ul>
+<li><b>P0</b>：<code>core/validation/preregistration.py</code>（预注册账本 + <code>tools/preregister.py</code>）、<code>data_contract.py</code>（news/financials/industry/heat 契约，fail-closed）、<code>quiz_stats.py</code>（baseline + 聚类 bootstrap + Wilson CI）、<code>release_bridge.py</code>（状态文件，additive）；<code>validate_release.py</code> 接入自动数据契约 / 预注册查询 / <code>--write-state</code>；<code>agent_golden_quiz.py</code> A2 改用统计学判据。</li>
+<li><b>P1</b>：<code>core/agent/event_ontology.py</code>（21 类事件 × 方向/强度/影响档；源分级 A 权威公告 / B 媒体 / C 其它）、<code>event_extraction.py</code>（结构化抽取 + schema 校验）；<code>news_scout.py</code> 扩展 <code>first_seen_at</code> / <code>source_grade</code> / <code>event_type</code> / <code>direction</code> / <code>strength</code> + 权威公告源适配器（<code>XJ_ANNOUNCE_URL</code>）；<code>analyst._news</code> 改 point-in-time；新增负面事件避雷回放 <code>veto_shadow.py</code> + <code>tools/news_veto_shadow.py</code>、事件特征影子 <code>event_features.py</code>。</li>
+<li><b>P2</b>：<code>gate_translation.py</code>（门禁翻译：缺什么证据 → 下一步）与 <code>red_team.py</code>（红队审计：lookahead / 重复 / 集中 / 过拟合 / 口径 / 基准 / 幸存者 / 挑窗口）。</li>
+</ul>
+<p><b>纪律</b>：agent 仍只读 / advisory / 不进下单；所有新增均为只读/影子、不自动 enforce；alpha 类事件特征必须先预注册并过多重检验折扣。<code>pytest tests</code> 355 passed。</p>
 </section>
 <section class="ch" id="sec13" style="--ch:#475569">
 <div class="ch-head" style="border-color:#475569">

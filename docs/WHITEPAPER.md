@@ -2008,6 +2008,17 @@ xiaojie/
 
 **结论与纪律**：UI / 推送是「事实的镜像」——镜像可以更清晰、更快、更抗抖，但**不得篡改事实本身**。以上改动逐一 `pytest 332 passed`，实测口径见 `CHANGELOG.md` 2026-12-17 条。
 
+### ADR-28 · 验证层与智能体增强：预注册 / 数据契约 / 统计学考卷 / 避雷 veto / 门禁翻译 / 红队审计（2026-12-17）
+
+**动机**：验证层落地后审计发现四类缺口——放行门禁缺预注册账本与数据契约；agent 考卷命中率未对比基线/聚类；新闻只有「背景」未被测量；「自进化」模块偏多而缺可核对的审计与翻译。
+
+**做法**：
+- **P0**：`core/validation/preregistration.py`（预注册账本 + `tools/preregister.py`）、`data_contract.py`（news/financials/industry/heat 契约，fail-closed）、`quiz_stats.py`（baseline + 聚类 bootstrap + Wilson CI）、`release_bridge.py`（状态文件，additive）；`validate_release.py` 接入自动数据契约 / 预注册查询 / `--write-state`；`agent_golden_quiz.py` A2 改用统计学判据。
+- **P1**：`core/agent/event_ontology.py`（21 类事件 × 方向/强度/影响档；源分级 A 权威公告 / B 媒体 / C 其它）、`event_extraction.py`（结构化抽取 + schema 校验）；`news_scout.py` 扩展 `first_seen_at` / `source_grade` / `event_type` / `direction` / `strength` + 权威公告源适配器（`XJ_ANNOUNCE_URL`）；`analyst._news` 改 point-in-time；新增负面事件避雷回放 `veto_shadow.py` + `tools/news_veto_shadow.py`、事件特征影子 `event_features.py`。
+- **P2**：`gate_translation.py`（门禁翻译：缺什么证据 → 下一步）与 `red_team.py`（红队审计：lookahead / 重复 / 集中 / 过拟合 / 口径 / 基准 / 幸存者 / 挑窗口）。
+
+**纪律**：agent 仍只读 / advisory / 不进下单；所有新增均为只读/影子、不自动 enforce；alpha 类事件特征必须先预注册并过多重检验折扣。`pytest tests` 355 passed。
+
 ## 十三、已知限制与诚实条款
 
 **这一节的主旨：告诉你不该指望它什么。**

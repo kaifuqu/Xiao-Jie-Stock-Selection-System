@@ -245,23 +245,53 @@ def _analogs(con, code: str, signal: dict, position: dict, asof: str | None = No
 
 
 def _news(con_note: str, code: str, asof: str | None = None) -> dict:
-    """新闻命中：news.duckdb 存在则查最近 7 天；A1 未上线时返回 available=False。"""
+    """新闻命中：news.duckdb 存在则查「asof 之前 7 天、且当时已可见」的新闻（point-in-time）。
+
+    point-in-time：用 coalesce(first_seen_at, published_at) 作为「当时可知时间」，
+    避免把「发布在更早、但今天才抓到」的新闻泄漏进历史切片。
+    """
     if not os.path.exists(NEWS_DB):
         return {"available": False, "reason": "news.duckdb 未建（A1 情报侦察未上线）"}
     try:
         c = duckdb.connect(NEWS_DB, read_only=True)
         try:
-            upper = f"and published_at <= '{asof}'" if asof else ""
+            try:
+                cols = {str(r[1]) for r in c.execute("PRAGMA table_info('news_events')").fetchall()}
+            except Exception:
+                cols = set()
+            has_first = "first_seen_at" in cols
+            ts_expr = "coalesce(first_seen_at, published_at)" if has_first else "published_at"
+            sel_extra = ""
+            if "event_type" in cols:
+                sel_extra += ", event_type"
+            if "direction" in cols:
+                sel_extra += ", direction"
+            base_dt = _bj_now()
+            if asof:
+                try:
+                    base_dt = datetime.strptime(str(asof)[:10], "%Y-%m-%d").replace(tzinfo=BJ_TZ)
+                except ValueError:
+                    base_dt = _bj_now()
+            lower = (base_dt - timedelta(days=7)).strftime("%Y-%m-%d")
+            upper = f"and {ts_expr} <= '{asof}'" if asof else ""
             rows = c.execute(f"""
-                select title, published_at, impact, url from news_events
-                where ts_code like ? and published_at >= ? {upper}
-                order by published_at desc limit 5
-            """, [code + "%", (_bj_now() - timedelta(days=7)).strftime("%Y-%m-%d")]).fetchall()
+                select title, published_at, impact, url{sel_extra} from news_events
+                where ts_code like ? and {ts_expr} >= ? {upper}
+                order by {ts_expr} desc limit 5
+            """, [code + "%", lower]).fetchall()
         finally:
             c.close()
-        return {"available": True, "hits": [
-            {"title": r[0], "published_at": str(r[1]), "impact": r[2], "url": r[3]} for r in rows
-        ]}
+        hits = []
+        for r in rows:
+            h = {"title": r[0], "published_at": str(r[1]), "impact": r[2], "url": r[3]}
+            idx = 4
+            if "event_type" in cols:
+                h["event_type"] = r[idx]
+                idx += 1
+            if "direction" in cols:
+                h["direction"] = r[idx]
+            hits.append(h)
+        return {"available": True, "hits": hits}
     except Exception as exc:
         return {"available": False, "reason": f"news 查询失败: {exc}"}
 

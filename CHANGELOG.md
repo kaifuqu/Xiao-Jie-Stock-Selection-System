@@ -2,6 +2,29 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-17 · feat(validation+agent)：P0/P1/P2 优化——预注册账本 / 数据契约 / 统计学考卷 / 避雷 veto / 事件本体 / 门禁翻译 / 红队审计
+
+**P0 地基**
+- `core/validation/preregistration.py` + `tools/preregister.py`：预注册账本（append-only JSONL，写死假设+判据+策略/参数/config_hash/rule_version/样本区间），`check_preregistered` 供门禁与 `validate_release --prereg-ledger` 使用；不匹配 / 区间不覆盖 / 创建晚于评估 → preregistered=False。
+- `core/validation/data_contract.py`：news / financials / industry / heat 数据契约（新鲜度 / 去重率 / 覆盖率 / 非空率），任 required 源不达标或无证据 → passed=False（fail-closed）；`validate_release` 默认自动计算数据契约（`--data-contract-ok` 可显式声明）。
+- `core/validation/quiz_stats.py`：考卷统计学判据——多数类 baseline + 按信号日聚类 bootstrap + Wilson CI + 独立日；`tools/agent_golden_quiz.py` 的 A2 改用该判据（保留 hit_rate 等旧字段）。
+- `core/validation/release_bridge.py` + `validate_release --write-state`：门禁结论写入 `data/runtime/state/release_gate_latest.json`，`is_live_allowed_from_state` fail-closed 读取（additive，不改 verify_system 现有逻辑）。
+
+**P1 新闻实质性**
+- `core/agent/event_ontology.py`：事件本体（21 类事件 × 方向 / 强度 / 影响档；源分级 A 权威公告 / B 媒体 / C 其它；风险类同强度优先）。
+- `core/agent/news_scout.py`：schema 扩展（`first_seen_at` / `source_grade` / `event_type` / `direction` / `strength`，幂等 ALTER 迁移）；`_impact` 委托事件本体；新增权威公告源适配器（`XJ_ANNOUNCE_URL`，未配置即空，不影响其它源）；`first_seen_at` 实现 point-in-time。
+- `core/agent/analyst.py`：`_news` 改为 point-in-time（`coalesce(first_seen_at, published_at)`，7 天窗口按 as_of 计算，防回填泄漏）。
+- `core/validation/veto_shadow.py` + `tools/news_veto_shadow.py`：负面事件「避雷 veto」反事实回放（避免亏损 vs 错过收益、veto 精度 vs 基线、按事件类型拆分）；只读 shadow，不自动 enforce。
+- `core/validation/event_features.py`：事件特征影子（in-event vs out-event 期望差 + t 统计量 + deflated 门槛）。
+
+**P2 智能体岗位**
+- `core/validation/gate_translation.py`：门禁翻译（未通过项 → 缺什么证据 → 下一步动作，可核对）。
+- `core/validation/red_team.py`：红队审计（lookahead、重复计数、样本过小/单日集中/跨度短、n_trials 未登记、参数过多、分母不一致、无基准、幸存者未声明、挑窗口）。
+- `core/agent/event_extraction.py`：结构化事件抽取 + schema 校验（规则抽取 + LLM 输出解析/拒绝）。
+
+**测试**：`tests/test_p0p1p2.py` 10 条 + `tests/test_validation.py` 13 条全绿；全量 `pytest tests` **355 passed**。
+**只新增/增强，不触碰扫描/评分/买卖/风控主链路**（agent 仍只读、advisory、不进下单）。
+
 ## 2026-12-17 · feat(validation)：新增「验证层」——放行门禁 / 样本外 / 统计 / 成本 / 证据（借 xiaozhu-quant-core）
 
 **背景**：小杰的「放行门禁」此前停留在文档与 JSON 结论层，底层指标未强制从成交复算、样本外 / 多重检验 / 预注册缺少通用实现。本轮把外部仓库 xiaozhu-quant-core 的验证地位思路在小杰里做成可跑、可测、fail-closed 的代码。

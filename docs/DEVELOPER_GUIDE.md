@@ -1591,6 +1591,46 @@ live_panel\start_panel.bat          # http://127.0.0.1:8787（VSS 快照，daemo
 
 ---
 
+## 十四·补三、验证层与事件/智能体增强（P0/P1/P2，2026-12-17）
+
+> 对应白皮书 ADR-28、CHANGELOG 2026-12-17 条。全部为只读/影子/新增，不触碰扫描/评分/买卖/风控；agent 仍 advisory、不进下单。
+
+### 14.补三.1 P0 地基（预注册 / 数据契约 / 统计学考卷 / 状态桥）
+
+| 模块 | 作用 | 要点 |
+| --- | --- | --- |
+| `core/validation/preregistration.py` | 预注册账本（append-only JSONL） | 写死假设+判据+策略/参数/config_hash/rule_version/样本区间；`check_preregistered` 不匹配/区间不覆盖/创建晚于评估 → False |
+| `tools/preregister.py` | CLI：`--register` / `--list` / `--verify` | 先登记再评估；校验门禁 `preregistered` 项 |
+| `core/validation/data_contract.py` | 数据契约 | news / financials / industry / heat：新鲜度/去重率/覆盖率/非空率；required 源不达标 → passed=False |
+| `core/validation/quiz_stats.py` | 考卷统计学判据 | 多数类 baseline + 按信号日聚类 bootstrap + Wilson CI + 独立日；A2 考卷已接入 |
+| `core/validation/release_bridge.py` | 门禁状态桥 | 写 `data/runtime/state/release_gate_latest.json`；`is_live_allowed_from_state` fail-closed |
+
+### 14.补三.2 P1 新闻实质性
+
+- 事件本体 `core/agent/event_ontology.py`：21 类事件 × direction/strength/impact；源分级 A（权威公告）/B（媒体）/C；
+- 结构化抽取 `core/agent/event_extraction.py`：规则 + LLM 输出 schema 校验（非法拒绝）；
+- `news_scout`：schema 扩展 + 幂等 ALTER 迁移 + 权威公告源适配器（`XJ_ANNOUNCE_URL`，未配置即空）+ `first_seen_at` point-in-time；
+- `analyst._news`：point-in-time（`coalesce(first_seen_at, published_at)`，7 天窗口按 as_of 计算，防回填泄漏）；
+- 避雷 veto：`core/validation/veto_shadow.py` + `tools/news_veto_shadow.py`（只读反事实回放，不自动 enforce）；
+- 事件特征：`core/validation/event_features.py`（in vs out 期望差 + t + deflated 门槛）。
+
+### 14.补三.3 P2 智能体岗位（可核对）
+
+- `core/validation/gate_translation.py`：门禁翻译（缺什么证据 → 下一步动作）；
+- `core/validation/red_team.py`：红队审计（lookahead / 重复 / 集中 / 过拟合 / 口径 / 基准 / 幸存者 / 挑窗口）。
+
+### 14.补三.4 怎么用
+
+```powershell
+# 预注册 → 评估 → 写状态
+python tools\preregister.py --register --hypothesis "P4-06 有效" --criteria '{"min_trades":80}' --strategy P4-06 --sample-start 2026-09-01 --sample-end 2026-12-17 --rule-version v2026-12-01A
+python tools\validate_release.py --strategy P4-06 --start 2026-09-01 --end 2026-12-17 --include-oos --n-trials 1 --write-state
+python tools\news_veto_shadow.py --strategy P4-06 --lookback-days 5
+python tools\agent_golden_quiz.py
+```
+
+---
+
 ## 十五、附录
 
 ### 附录 A · 常用命令速查
