@@ -67,6 +67,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "ma_break_exit_period": 20,
     "ma10_late_exit_period": 10,
     "ma_late_check_time": "14:55",
+    # 【2026-12-18 P6L 专属】按 strategy_id 生效：只对 P6L-0x 仓位按 MA60 破位清仓，
+    # 其它池（P2–P5、旧 P6 中线）完全不受影响。缺 MA60 数据时不触发（不误杀）。
+    "p6l_ma60_exit_enabled": True,
+    "p6l_ma60_period": 60,
     "stop_loss_by_board": {
         "main": -3.0,
         "chi_next": -3.0,
@@ -282,6 +286,9 @@ class PaperTradingConfig:
     ma_break_exit_period: int = 20
     ma10_late_exit_period: int = 10
     ma_late_check_time: str = "14:55"
+    # 【2026-12-18 P6L 专属】按 strategy_id 生效的 MA60 破位出场（只影响 P6L-0x 仓位）
+    p6l_ma60_exit_enabled: bool = True
+    p6l_ma60_period: int = 60
     ma_late_check_minute: int = field(default=895, init=False)
     # 【P0 修复 2026-10-19】按板止损 dict（key=main/chi_next/star，value=负百分比）
     stop_loss_by_board: Dict[str, float] = field(default_factory=lambda: {"main": -3.0, "chi_next": -5.0, "star": -5.0})
@@ -594,6 +601,8 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             day_exit_mode=safe_day_exit_mode,
             rule_version=safe_rule_version,
             ma_exit_enabled=bool(merged.get("ma_exit_enabled", True)),
+            p6l_ma60_exit_enabled=bool(merged.get("p6l_ma60_exit_enabled", True)),
+            p6l_ma60_period=int(_safe_pos(merged.get("p6l_ma60_period", 60), 60, 5, 250)),
             ma_break_exit_period=safe_ma20_period,
             ma10_late_exit_period=safe_ma10_period,
             ma_late_check_time=str(merged.get("ma_late_check_time", "14:55") or "14:55").strip(),

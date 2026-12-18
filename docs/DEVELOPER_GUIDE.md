@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 开发指南
 
-> **文档版本**：V33.1-DG4（2026-12-17 更新：A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口（UI 主题化 / 首屏提速 / 快照只读回退 / 通知分片 / 票源口径））
+> **文档版本**：V33.1-DG5（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）
 > **面向**：要修改本系统代码的人（包括三个月后的你自己）
 > **前置阅读**：[技术白皮书](WHITEPAPER.md) 的第一章（四条铁律）与第十二章（ADR）
 > **核心约定**：本文所有命令以项目根目录 `D:\xiaojie` 为前提；解释器一律用 `_pyenv\venv\Scripts\python.exe`
@@ -179,7 +179,8 @@ core/
 │   ├── twr.py                 # TWR（资金事件账唯一 flow）
 │   ├── reset.py               # 实验重置（confirm=True）
 │   ├── p6_bridge.py           # ★ P6 中线池→模拟盘买入桥接（产物→中式信号行→on_signals("p6_midterm")）
-│   └── daemon_hooks.py        # daemon 挂钩层（异常全吞）
+│   ├── p6_longterm_bridge.py  # ★ P6L 中长期 4 子池→模拟盘买入桥接（去重取最高分→on_signals("p6_longterm")）
+│   └── daemon_hooks.py        # daemon 挂钩层（异常全吞；含 p6/p6_longterm 安全喂入钩子）
 ├── notification/              # 网关 / 卡片模板 / 脱敏 / DeepSeek
 │                              # + paper_review.py（15:10 盘后复盘）/ daily_pulse.py（15:12 每日一句话）
 ├── pool_manager/              # P1 底仓（single_stock / pool_builder / thresholds / blacklists）
@@ -626,6 +627,31 @@ def decide_exit(...) -> Dict[str, Any]:
 | **止损位独立判定** | 三条线必须合并成 `max(...)` 再判定。独立判定会按**更松**那条成交 + 记错原因 |
 | **分批成本不按比例释放** | `cost_released = 剩余 net_cost × (卖出股数 / 卖出前股数)`。恒等式 `Σ(各腿 pnl) == 整笔净盈亏` |
 | **引擎/回测口径不同源** | 一律通过 `exit_cfg_kwargs_from_paper()` 取参数。曾经引擎跑 ATR、悲观回测按 legacy 算 → 放行门禁拿的是另一套规则的钱 |
+
+### 6.4b 按 `strategy_id` 生效的专属出场（P6L MA60 破位）
+
+出场规则也可以按**战法身份**分支，而不改全局参数：`engine._is_p6l_position(pos)` 从仓位的 `strategy_ids` 里识别 `P6L-` 前缀（`P6L-01..04`）。P6L 中长期仓位**只认 MA60 破位**（`_p6l_ma60_break(price, ma60)`：截至昨日收盘的 MA60，`price < MA60` → 100% 清仓），不走 ATR 阶梯 / 固定止损 / 止盈 / 当日涨跌 / MA20 / MA10 / 到期；其它池（P2–P5、旧 P6 中线 `P6-01/02/03`）的 `hit_p6l_ma60` 恒为 False，行为与原来完全一致。
+
+| 项 | 落点 |
+| --- | --- |
+| 识别纯函数 | `engine._is_p6l_position()` / `_strategy_ids_of()`（兼容 list 与逗号串） |
+| 破位纯函数 | `engine._p6l_ma60_break(price, ma60)`（`ma60<=0` 或缺数据 → False，不误杀） |
+| 常量/归因 | `EXIT_P6L_MA60_BREAK = "P6L_MA60_BREAK"`，`_LEGACY_LEG_MAP` → `"MA60_P6L"`；`exit_mode="p6l"` |
+| 引擎接入 | `_on_tick_tx`：为 P6L 仓位懒加载 `ma60_map`（`_load_ma_map(..., 60)`）；P6L 跳过 ATR 分支并覆盖 hit，仅 MA60 破位触发；仍受 T+1 / 跌停锁 / 停牌 / 熔断全清约束 |
+| 建仓标记 | `_on_signals_tx` 的 pos 与 `_make_buy_order`：P6L 仓位 `exit_mode="p6l"` |
+| 配置 | `paper_trading.p6l_ma60_exit_enabled`（默认 true）、`p6l_ma60_period`（默认 60），`config.py` 带范围校验 |
+| 测试 | `tests/test_p6l_exit.py`（专属识别 / 破位条件 / 腿标签 / 配置默认）；`tests/test_p6_longterm.py`（4 子池 golden） |
+
+> 纪律：P6L 的命中率按 `P6L-0x` + `rule_version` 分桶、不跨版本合并；改 P6L 出场只动 P6L 分支，不得碰其它池。切换/回滚：`p6l_ma60_exit_enabled: false` 即恢复常规出场。
+
+### 6.4c 安全、环境变量与 regime 接线（2026-12-18）
+
+- **密钥环境变量**：`core/config_manager.py` 的 `_load_dotenv()` 自动加载项目根 `.env`，`_apply_env_overrides(data)` 让 env 优先于 `config.yaml`：`XJ_TUSHARE_TOKEN` / `XJ_HITHINK_API_KEY` / `XJ_DEEPSEEK_API_KEY` / `XJ_WECHAT_WEBHOOK` / `XJ_WECHAT_WEBHOOK_SECONDARY`。`.env` 被忽略，模板见 `.env.example`。
+- **明文密钥扫描**：`tools/secret_scan.py`（只读、掩码输出、命中返回码 1 可作 CI 门禁；`--history` 报 `config.yaml` 是否进过 git 历史）；轮换/清史执行见 `docs/SECURITY_KEY_ROTATION.md`。
+- **历史含密备份**：`data/runtime/config_versions/*/config.yaml` 的密钥值已 scrub 为 `***REDACTED***`（保留结构）。
+- **regime 接线**：`core/regime_brake.py` 新增 `should_block()` / `size_multiplier()`；`core/scan/pipeline.py` 在 `mode=enforce` 且 `no_new_buy` 时改走 observation（默认 `shadow`，零行为变化）。
+- **每日喂入**：daemon `20:10` 调 `_job_paper_p6_feed`、`20:15` 调 `_job_paper_p6_longterm_feed`，走 `daemon_hooks.paper_on_p6_signals_safe()` / `paper_on_p6_longterm_signals_safe()`（异常隔离、缺产物空跑）。
+- **P6L 生成/喂入 CLI**：`tools/p6_longterm.py`（产物生成，只读 DB）、`tools/p6_longterm_to_paper.py`（`--dry-run` 预览、`--build` 现生成再喂入）。
 
 ### 6.5 每一次改动都要问的四个问题
 

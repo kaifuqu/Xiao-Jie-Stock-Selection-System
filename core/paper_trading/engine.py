@@ -80,6 +80,10 @@ EXIT_DAY_RISE = "DAY_RISE"
 #                     （14:55 前破线容忍，给日内拉回机会；收盘前收不回均线才卖）。
 EXIT_MA20_BREAK = "MA20_BREAK"
 EXIT_MA10_LATE_BREAK = "MA10_LATE_BREAK"
+# 【2026-12-18 P6L 专属】P6 中长期 4 子池（strategy_ids 含 P6L-0x）的专属出场：
+#   按 strategy_id 生效，只影响 P6L 仓位 → 现价跌破 MA60（截至昨日收盘）即 100% 清仓；
+#   其它池（P2–P5、旧 P6 中线）完全不受影响（仍走 ATR 阶梯 / legacy 规则）。
+EXIT_P6L_MA60_BREAK = "P6L_MA60_BREAK"
 # 【P0-3 修复 2026-11-04】到期强平：持有交易日数达到 max_hold_days 仍未被止损/止盈触发时，
 # 按当时价格强制平仓。此前模拟盘完全没有超期逻辑 —— 只要没碰到 ±3%/8% 就无限期持有，
 # 与回测「T+10 收盘强平」口径不一致，导致两套结果永远对不上。
@@ -736,7 +740,10 @@ def _make_buy_order(
         "rule_version": str(getattr(cfg, "rule_version", "") or ""),
         # 【2026-11-27】建仓侧的出场口径与环境键（二维归因的取数来源；
         # sector/regime 由 _on_signals_tx 在建仓前写入 sig，此处只做透传）
-        "exit_mode": "atr" if getattr(cfg, "use_atr_exit", False) else "legacy",
+        "exit_mode": (
+            "p6l" if _is_p6l_position(sig)
+            else ("atr" if getattr(cfg, "use_atr_exit", False) else "legacy")
+        ),
         "sector": str(sig.get("sector") or ""),
         "regime_primary": str(sig.get("regime_primary") or ""),
         "regime_sentiment": str(sig.get("regime_sentiment") or ""),
@@ -2144,8 +2151,9 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             # exit_mode 必须如实反映数据来源：atr_fallback 的仓位走的是旧固定止损，
             # 若混记成 atr，归因会把「宽度与波动无关」的样本当成新规则的效果。
             "exit_mode": (
-                "atr_fallback" if _atr_fallback
-                else str((exit_plan or {}).get("exit_mode") or "legacy")
+                "p6l" if _is_p6l_position({"strategy_ids": sig.get("strategy_ids") or []})
+                else ("atr_fallback" if _atr_fallback
+                      else str((exit_plan or {}).get("exit_mode") or "legacy"))
             ),
             "stop_width_pct": (exit_plan or {}).get("stop_width_pct"),
             "atr_abs": (exit_plan or {}).get("atr_abs"),
@@ -3149,6 +3157,7 @@ _LEGACY_LEG_MAP = {
     EXIT_DAY_RISE: "DAY_RISE",
     EXIT_MA20_BREAK: "MA20",
     EXIT_MA10_LATE_BREAK: "MA10",
+    EXIT_P6L_MA60_BREAK: "MA60_P6L",
     EXIT_TIMEOUT: "TIMEOUT",
     EXIT_EXPERIMENT_END: "TIMEOUT",
 }
@@ -3157,6 +3166,33 @@ _LEGACY_LEG_MAP = {
 def _legacy_leg_label(reason: Any) -> Optional[str]:
     """把 legacy 的 exit_reason 映射到统一的腿标签（归因按腿分桶的唯一口径）。"""
     return _LEGACY_LEG_MAP.get(str(reason or "").strip().upper())
+
+
+def _strategy_ids_of(obj: Any) -> List[str]:
+    """从仓位/信号里取原子战法 id 列表（兼容 list 与逗号串）。"""
+    raw = obj.get("strategy_ids") if isinstance(obj, dict) else obj
+    if isinstance(raw, (list, tuple, set)):
+        return [str(x).strip().upper() for x in raw if str(x).strip()]
+    return [x.strip().upper() for x in str(raw or "").split(",") if x.strip()]
+
+
+def _is_p6l_position(pos: Any) -> bool:
+    """【2026-12-18 P6L 专属】按 strategy_ids 判定是否 P6L 中长期仓位（P6L-0x）。
+
+    只看 strategy_ids（不看 pool，也不看 exit_mode）——这样历史 P6L 仓位（exit_mode=atr/legacy）
+    同样能被专属规则识别；且其它池（P2–P5、旧 P6 中线 P6-01/02/03）永不命中。
+    """
+    return any(sid.startswith("P6L-") for sid in _strategy_ids_of(pos))
+
+
+def _p6l_ma60_break(price: Any, ma60: Any) -> bool:
+    """P6L 专属出场条件：现价 < MA60（截至昨日收盘）→ 破位清仓。缺数据不误杀。"""
+    try:
+        p = float(price)
+        m = float(ma60)
+    except (TypeError, ValueError):
+        return False
+    return bool(p > 0.0 and m > 0.0 and p < m)
 
 
 def _intraday_breaker_probe(
@@ -3294,6 +3330,13 @@ def _on_tick_tx(
         _pos_codes = [str(p.get("code") or "") for p in positions if p.get("code")]
         ma20_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma_break_exit_period", 20) or 20))
         ma10_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma10_late_exit_period", 10) or 10))
+    # 【2026-12-18 P6L 专属】只给 P6L 中长期仓位加载 MA60（按 strategy_ids 识别，不碰其它池）
+    _p6l_ma60_enabled = bool(getattr(cfg, "p6l_ma60_exit_enabled", True))
+    ma60_map: Dict[str, float] = {}
+    if _p6l_ma60_enabled:
+        _p6l_codes = [str(p.get("code") or "") for p in positions if p.get("code") and _is_p6l_position(p)]
+        if _p6l_codes:
+            ma60_map = _load_ma_map(con, _p6l_codes, today, int(getattr(cfg, "p6l_ma60_period", 60) or 60))
     late_minute = int(getattr(cfg, "ma_late_check_minute", 895) or 895)
     # 【2026-11-19 审计补丁A·MA可观测性】均线覆盖数进返回值；覆盖 <80% 持仓数就 WARN。
     # 背景：_load_ma_map 失败曾是静默 _log.debug + 返回 {} → 均线规则无声死亡，
@@ -3375,7 +3418,8 @@ def _on_tick_tx(
         # 半路换成 ATR 阶梯等于「用一个仓位没被优化过的止损宽度去管它」——
         # 那会把两种口径的样本混在一起，配对差分直接作废。新老仓位各走各的，直到平仓。
         _pos_exit_mode = str(pos.get("exit_mode") or "legacy").strip().lower()
-        if _pos_exit_mode == "atr" and not _breaker_force:  # U3b：熔断全清强制走 legacy 全额卖出路径
+        _is_p6l = _is_p6l_position(pos)
+        if _pos_exit_mode == "atr" and not _breaker_force and not _is_p6l:  # U3b：熔断全清强制走 legacy 全额卖出路径
             _decision = _atr_exit_decision(
                 pos=pos, price=price, day_high=day_high, day_low=day_low,
                 today=today, now_minute=now_minute, late_minute=late_minute,
@@ -3476,7 +3520,21 @@ def _on_tick_tx(
         hit_timeout = _should_force_timeout(
             str(pos.get("buy_date") or ""), today, getattr(cfg, "max_hold_days", 0)
         )
-        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise or hit_ma20 or hit_ma10_late or _breaker_force):
+        # 【2026-12-18 P6L 专属】按 strategy_id 生效、只影响 P6L 仓位：
+        # 只认 MA60 破位出场；止盈/固定止损/当日涨跌/MA20/MA10/到期对 P6L 一律不适用。
+        # 非 P6L 仓位 hit_p6l_ma60 恒 False，行为与原来完全一致。
+        hit_p6l_ma60 = False
+        if _is_p6l and _p6l_ma60_enabled and not _breaker_force:
+            hit_p6l_ma60 = _p6l_ma60_break(price, _f(ma60_map.get(code), 0.0))
+            hit_stop = False
+            hit_take = False
+            hit_day_drop = False
+            hit_day_rise = False
+            hit_ma20 = False
+            hit_ma10_late = False
+            hit_timeout = False
+        if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise
+                or hit_ma20 or hit_ma10_late or hit_p6l_ma60 or _breaker_force):
             held += 1
             store.update_position_quote(
                 con, code, last_price=price, price_ts=order_ts,
@@ -3509,6 +3567,8 @@ def _on_tick_tx(
             reason, fill_px = EXIT_MA20_BREAK, price
         elif hit_ma10_late:
             reason, fill_px = EXIT_MA10_LATE_BREAK, price
+        elif hit_p6l_ma60:
+            reason, fill_px = EXIT_P6L_MA60_BREAK, price
         else:
             reason, fill_px = EXIT_TIMEOUT, price
         exec_price = apply_slippage(float(fill_px or price), "SELL", cfg.slippage_pct)
@@ -3543,6 +3603,8 @@ def _on_tick_tx(
             note += f" ma20={ma20:.3f}"
         if ma10 > 0.0:
             note += f" ma10={ma10:.3f}"
+        if hit_p6l_ma60:
+            note += f" ma60={_f(ma60_map.get(code), 0.0):.3f}"
         if mfe_pct is not None and mae_pct is not None:
             note += f" mfe={mfe_pct:.2f}% mae={mae_pct:.2f}%"
         if both_touched:
@@ -3587,7 +3649,7 @@ def _on_tick_tx(
                 # 【2026-11-27】legacy 口径也要落腿标签：归因表按 exit_leg 分桶，
                 # legacy 组若全为 NULL，就永远无法与 atr 组同表比较。
                 "exit_leg": _legacy_leg_label(reason),
-                "exit_mode": "legacy",
+                "exit_mode": ("p6l" if _is_p6l else "legacy"),
                 "sector": str(pos.get("sector") or ""),
                 "regime_primary": str(pos.get("regime_primary") or ""),
                 "regime_sentiment": str(pos.get("regime_sentiment") or ""),

@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 技术白皮书
 
-> **文档版本**：V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）
+> **文档版本**：V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）
 > **对应系统版本**：V33.0（`CHANGELOG.md` 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）
 > **运行口径**：`config.yaml`（唯一事实源）+ `data/quant_data.duckdb`（唯一数据源）
 > **适用范围**：Windows 10/11 单机、Python 3.11（项目内置 `_pyenv/venv`）、DuckDB 单文件库
@@ -583,6 +583,32 @@ P6 是**独立于 P1–P5**的「中线/波段持仓池」：日线级、可解�
 
 > 红线不变：P6 桥接只读产物、不改评分/扫描/下单主链路；是否真成交由模拟盘 `enabled` 与既有门禁决定（关掉则空跑）。
 
+### 4.9 P6L 中长期低换手池（4 个互补子池 + 专属 MA60 破位出场）
+
+与 4.8 的「P6 中线池（P6-01/02/03 按 A/B/C 质量档）」**并行、独立命名**：`P6L-01..04` 是持有 20–60 日的低换手池，只买回踩、不追突破；默认停用，先影子攒样本。
+
+| 子池 | 选股逻辑（全部「买回踩不追突破」） |
+| --- | --- |
+| `P6L-01` 质量红利低波 | 高股息 `dv_ratio≥1%` + 低波 `atr_pct` + 质量(低 PE/PB) + 回踩 MA60 区 |
+| `P6L-02` 低换手低波反转 | 低换手 `turnover_rate_f` + 低波 + 温和回踩(`bias_20≈-4%`) + 流动性 |
+| `P6L-03` 趋势质量 | `ma20_slope_5>0` + `ma60>ma120` + 质量 + 回踩 MA20 区 + RSI 适中 |
+| `P6L-04` 均线趋势跟随 | `MA20>MA60>MA120` 多头排列 + 回踩 MA60 附近（不追高） |
+
+- 实现：`core/p6_longterm/screener.py`（纯函数截面打分、行业≤4只、缺列降级）+ `core/p6_longterm/build.py`（只读 DuckDB 预计算列 → `data/runtime/p6_longterm/YYYYMMDD.json`）。
+- 接入模拟盘：`core/paper_trading/p6_longterm_bridge.py`（产物 → 中式信号行，按 code 去重取最高分 → `on_signals("p6_longterm", rows)`）；`daemon_hooks.paper_on_p6_longterm_signals_safe()` + daemon **20:15** 每日喂入（异常隔离、缺产物空跑）；`tools/p6_longterm.py`（生成）、`tools/p6_longterm_to_paper.py`（`--dry-run`/`--build`）。
+- **专属出场（按 `strategy_id` 生效）**：`engine._is_p6l_position()` 靠仓位的 `strategy_ids` 含 `P6L-` 前缀识别；P6L 仓位**不走 ATR 阶梯/止盈/固定止损/当日涨跌/MA20/MA10/到期**，只认 **MA60 破位**（截至昨日收盘的 60 日均线，`price < MA60` → 100% 清仓，原因 `P6L_MA60_BREAK`、腿标签 `MA60_P6L`、`exit_mode="p6l"`）。其它池（P2–P5、旧 P6 中线）完全不受影响。
+- 配置：`config.yaml → paper_trading.p6l_ma60_exit_enabled`（默认 `true`）、`p6l_ma60_period`（默认 `60`）；归因按 `P6L-0x` 与 `rule_version` 分桶，不跨版本合并。
+
+### 4.10 安全与运行治理（2026-12-18 变更）
+
+| 项 | 落点 |
+| --- | --- |
+| 密钥环境变量迁移 | `core/config_manager.py` 新增 `_load_dotenv()` + `_apply_env_overrides()`：`.env`（gitignored）自动加载、env 优先于 `config.yaml` 同名项（`XJ_TUSHARE_TOKEN` / `XJ_HITHINK_API_KEY` / `XJ_DEEPSEEK_API_KEY` / `XJ_WECHAT_WEBHOOK*`）；`.env.example` 入库为模板 |
+| 明文密钥扫描 | `tools/secret_scan.py`（只读、掩码输出、可 CI 门禁；`--history` 查 `config.yaml` 是否进过 git 历史）+ `docs/SECURITY_KEY_ROTATION.md`（轮换/清史 runbook） |
+| 历史含密备份清理 | `data/runtime/config_versions/*/config.yaml` 的密钥值已 scrub 为 `***REDACTED***`（保留结构，4 份） |
+| regime 闸接线 | `core/regime_brake.py` 新增 `should_block()` / `size_multiplier()`；`core/scan/pipeline.py` 在 `mode=enforce 且 no_new_buy` 时该行改走 observation（默认 `shadow` 零行为变化） |
+| P6 / P6L 每日喂入 | daemon 20:10（P6 中线池）与 20:15（P6L 长线池）两个异常隔离 job；`paper_on_p6_signals_safe()` / `paper_on_p6_longterm_signals_safe()` |
+
 ---
 
 ## 五、战法注册表（以代码为准）
@@ -1036,6 +1062,22 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 | **`v2026-12-01A`** | **Cohort C**：U2 预算 clamp / U5 分数带 / U8 止血阀 / P0-1 票源统一 enforce |
 
 > 11-30 早上已建仓的 17 只 legacy 仓盖的是 `v2026-11-19A` 戳；卖出流水**继承仓位进场版本戳**，永远留在旧版本桶（对照组）。
+
+### 9.3b 按 `strategy_id` 生效的专属出场（P6L 中长期池）
+
+出场规则不再只能「全局一套」：`engine._is_p6l_position(pos)` 按仓位的 `strategy_ids` 是否含 `P6L-` 前缀识别 P6L 中长期仓位（`P6L-01..04`），**只对 P6L 仓位**套用专属规则，其它池（P2–P5、旧 P6 中线 `P6-01/02/03`）完全不受影响。
+
+| 项 | 规则 |
+| --- | --- |
+| 触发 | 现价 **跌破 MA60**（截至昨日收盘的 60 日均线，`price < MA60`）→ 100% 清仓 |
+| 不适用 | P6L 仓位**不走** ATR 阶梯 / 固定止损 / 止盈 / 当日涨跌两条线 / MA20 / MA10 尾段 / 到期强平 |
+| 原因码 | `exit_reason = "P6L_MA60_BREAK"`，`exit_mode = "p6l"`，归因腿标签 `MA60_P6L` |
+| 缺数据 | `MA60` 取不到（≤0）时 `hit_p6l_ma60` 恒 False，**不误杀** |
+| 配置 | `paper_trading.p6l_ma60_exit_enabled`（默认 true）、`p6l_ma60_period`（默认 60） |
+| 合并口径 | 仍受 T+1、跌停锁、停牌、熔断全清与既有买入门禁约束 |
+| 红线 | 只改 P6L 仓位的出场分支；非 P6L 仓位的 `hit_p6l_ma60` 恒 False，行为与原来完全一致 |
+
+> 归因按 `P6L-0x` 与 `rule_version` 分桶、不跨版本合并：P6L 的命中率/期望/CI 与短线池分开统计。
 
 ### 9.4 数据表（六张，不是四张）
 

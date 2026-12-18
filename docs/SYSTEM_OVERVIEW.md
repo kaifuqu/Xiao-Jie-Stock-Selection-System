@@ -62,6 +62,8 @@
 > | 8.22 | **模拟盘 · P2–P5 信号自动买卖实验** |
 > | 8.23 | **战法有效性的两条链路**（信号回看 vs 模拟盘） |
 > | 8.24 | **模拟盘 · P6 中线池接入**（买入 / 卖出 / 命中率） |
+> | 8.25 | **P6L 中长期低换手 4 子池 + 专属 MA60 出场**（按 strategy_id 生效） |
+> | 8.26 | **安全与运行治理**（env 密钥 / secret_scan / regime 接线 / 每日喂入） |
 
 > **2026-11-17 审计更新**
 >
@@ -2827,6 +2829,31 @@ P6「中线/波段持仓池」（温斯坦阶段 S2 家族 → 关键点突破 +
 
 > 覆盖池说明：上表「链路 2 模拟盘」原仅 P3/P4；现随 P6 接入扩展为 **P3/P4/P6**（P6 是日线级中线池，成交仍走真实费用/T+1/涨跌停口径）。
 > 纪律不变：桥接只读产物、异常隔离，绝不影响扫描/推送主链路；是否真成交由模拟盘 `enabled` 与既有门禁决定。
+
+### 8.25 P6L 中长期低换手 4 子池 + 专属 MA60 出场（按 strategy_id 生效）
+
+与 8.24 的 P6 中线池并行、独立命名（`P6L-01..04`；`P6-01/02/03` 仍是旧中线池）：持有 20–60 个交易日、低换手、只买回踩不追突破的 4 个互补子池。
+
+| 子池 | 逻辑（均「买回踩、不追突破」） |
+|---|---|
+| `P6L-01` 质量红利低波 | 高股息(`dv_ratio≥1%`) + 低波(`atr_pct`) + 质量(低 PE/PB) + 回踩 MA60 区 |
+| `P6L-02` 低换手低波反转 | 低换手(`turnover_rate_f`) + 低波 + 温和回踩(`bias_20≈-4%`) + 流动性 |
+| `P6L-03` 趋势质量 | `ma20_slope_5>0` + `ma60>ma120` + 质量 + 回踩 MA20 区 + RSI 适中 |
+| `P6L-04` 均线趋势跟随 | `MA20>MA60>MA120` 多头排列 + 回踩 MA60 附近 |
+
+- 生成：`core/p6_longterm/screener.py`（纯函数、截面百分位、行业≤4只、缺列降级）→ `core/p6_longterm/build.py`（只读 DB → `data/runtime/p6_longterm/YYYYMMDD.json`）；`tools/p6_longterm.py`。
+- 买入：`core/paper_trading/p6_longterm_bridge.py`（按 code 去重取最高分 → `on_signals("p6_longterm", rows)`）；`tools/p6_longterm_to_paper.py --dry-run/--build`；daemon `20:15` 每日喂入（`_job_paper_p6_longterm_feed`，异常隔离、缺产物空跑）。
+- **专属卖出（只影响 P6L 仓位）**：`engine._is_p6l_position()` 按 `strategy_ids` 含 `P6L-` 识别；P6L 仓位**只认 MA60 破位**（现价 < 截至昨日收盘的 MA60 → 100% 清仓，`exit_reason=P6L_MA60_BREAK`、`exit_mode=p6l`、腿标签 `MA60_P6L`），不走 ATR 阶梯/固定止损/止盈/当日涨跌/MA20/MA10/到期；其它池完全不受影响。配置：`paper_trading.p6l_ma60_exit_enabled`（默认 true）、`p6l_ma60_period`（默认 60）；缺 MA60 数据不误杀。
+
+### 8.26 安全与运行治理（2026-12-18）
+
+| 项 | 说明 |
+|---|---|
+| 密钥环境变量 | `core/config_manager.py` 的 `.env` 自动加载 + env 覆盖（`XJ_TUSHARE_TOKEN` / `XJ_HITHINK_API_KEY` / `XJ_DEEPSEEK_API_KEY` / `XJ_WECHAT_WEBHOOK*`）；`.env.example` 入库模板，`.env` 忽略 |
+| 明文密钥扫描 | `tools/secret_scan.py`（只读、掩码、`--history` 检查 git 历史；命中返回码 1）；轮换/清史见 `docs/SECURITY_KEY_ROTATION.md` |
+| 含密备份 | `data/runtime/config_versions/*/config.yaml` 密钥值已 scrub 为 `***REDACTED***` |
+| regime 接线 | `core/regime_brake.py` 增加 `should_block()` / `size_multiplier()`；`pipeline.py` 在 `enforce` 且 `no_new_buy` 时该行走 observation（默认 `shadow` 零行为变化） |
+| 每日喂入 | daemon `20:10` P6 中线池、`20:15` P6L 长线池（`paper_on_p6_signals_safe` / `paper_on_p6_longterm_signals_safe`） |
 
 ---
 

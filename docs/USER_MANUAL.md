@@ -67,6 +67,8 @@
 
 - **120 亿市值硬门禁**：取数层 + 写库层 + 启动体检三层保险，低于底线的股票不允许进入数据库（`constants.py`：`DATA_FETCH_MIN_TOTAL_MV_WAN = STRATEGY_MIN_CIRC_MV_WAN = 1_200_000` 万元）。
 - **战法库并行评分**：`strategy_scores` 28 条加权合成（详见第十一章）；各池原子战法 P3 15 条、P4 17 条、P5 33 条。
+- **P6 / P6L 中长期池（已接入模拟盘）**：P6 中线池（`core/midterm/p6.py` → `on_signals("p6_midterm")`）与 P6L 中长期 4 子池（`P6L-01` 质量红利低波 / `P6L-02` 低换手低波反转 / `P6L-03` 趋势质量 / `P6L-04` 均线趋势跟随，`core/p6_longterm/` → `on_signals("p6_longterm")`），daemon 20:10/20:15 每日喂入；**P6L 仓位专属出场 = MA60 破位清仓**（按 `strategy_ids` 含 `P6L-` 识别，只影响 P6L 仓位，不走 ATR 阶梯/止盈/止损/日线规则；配置 `paper_trading.p6l_ma60_exit_enabled` / `p6l_ma60_period`）。
+- **密钥环境变量与安全**：`core/config_manager.py` 支持 `.env` 自动加载与 env 覆盖（`XJ_TUSHARE_TOKEN` 等）；`tools/secret_scan.py` 可扫明文密钥（只读、掩码、命中返回码 1），轮换/清史步骤见 `docs/SECURITY_KEY_ROTATION.md`。
 - **出场阶梯 v3（ATR 风险预算）**：止损宽度由 `1.2×ATR14` 决定、封顶 4.5%，`+0.8R` 卖 1/3 并保本、`+1.5R` 再卖 1/3、余仓 `1.5×ATR` 移动止盈 + `T+3` 时间止损；与 legacy 固定 −3%/+6% 双轨并存，按 `exit_mode` 切换（详见第十四章）。
 - **组合风控四闸**：行业集中度（同行业 ≤3 只）/ 组合热度（在险 ≤6% 净值）/ 票源统一（只买 `signal_log` 同批 ∪ 当日 P1 域内信号，`enforce`）/ 日亏损熔断（−2.5% 降级 · −3.5% 全清 · 连亏 3 笔冷却 2 日）。
 - **防假成功守卫**：增量同步「报成功但库内查不到该交易日数据」时拒绝写 `last_sync_ok`，阻断后续链路，杜绝静默缺数据。

@@ -66,6 +66,15 @@
 > `max_hold_days <= 0` = 不启用到期强平；若将来要恢复，把 `max_hold_days` 设回正数即可
 > （按**交易日**而非自然日计数，避免周末/长假把持仓拖成 14 天才强平）。
 
+### 1.3 P6L 中长期池专属出场（按 `strategy_id` 生效，2026-12-18）
+
+- **识别**：`engine._is_p6l_position(pos)` 从仓位 `strategy_ids` 识别 `P6L-` 前缀（`P6L-01..04`）。其它池（P2–P5、旧 P6 中线 `P6-01/02/03`）完全不受影响。
+- **专属规则**：P6L 仓位**只认 MA60 破位**——现价 < 截至昨日收盘的 60 日均线 → 100% 清仓（`exit_reason=P6L_MA60_BREAK`，`exit_mode=p6l`，归因腿标签 `MA60_P6L`）。
+- **不适用**：ATR 阶梯 / 固定止损 / 止盈 / 当日涨跌两线 / MA20 / MA10 尾段 / 到期强平 对 P6L 仓位不生效。
+- **安全边界**：仍受 T+1、跌停锁、停牌、熔断全清与既有买入门禁约束；MA60 取不到（≤0）时不误杀。
+- **配置**：`paper_trading.p6l_ma60_exit_enabled`（默认 `true`）、`p6l_ma60_period`（默认 `60`）；关闭即恢复常规出场（可回滚）。
+- **买入/接入**：P6L 4 子池产物 → `core/paper_trading/p6_longterm_bridge.py` → `on_signals("p6_longterm", rows)`；daemon 20:15 每日喂入；`paper_trading.enabled` 仍为总开关。
+
 ## 2. 费用口径
 
 按 A 股市场通行参数配置（属于市场通行值，不是官方核验结论，如券商实际费率不同请改 config.yaml）：

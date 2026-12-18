@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 技术白皮书</h2>
-<div class="sub">V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="sub">V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>0 · 一页读懂</a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一 · 设计哲学<span class="s">四条铁律</span></a>
@@ -142,12 +142,12 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div class="kicker">TECHNICAL WHITEPAPER</div>
 <h1>小杰AI选股系统 Pro<br><span>技术白皮书</span></h1>
 <p class="lead">为什么这样设计 · 当前状态 · 已知限制 —— 每个数字可追溯，每个样本够不够都明说。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">技术白皮书 ｜ V33.1-WP2（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="pt-sub">技术白皮书 ｜ V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">0</span><span class="t">一页读懂</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">一</span><span class="t">设计哲学</span><span class="s">四条铁律</span></li>
@@ -674,6 +674,30 @@ obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 →
 <div class="box note">
 <p>红线不变：P6 桥接只读产物、不改评分/扫描/下单主链路；是否真成交由模拟盘 <code>enabled</code> 与既有门禁决定（关掉则空跑）。</p>
 </div>
+<h3>4.9 P6L 中长期低换手池（4 个互补子池 + 专属 MA60 破位出场）</h3>
+<p>与 4.8 的「P6 中线池（P6-01/02/03 按 A/B/C 质量档）」<b>并行、独立命名</b>：<code>P6L-01..04</code> 是持有 20–60 日的低换手池，只买回踩、不追突破；默认停用，先影子攒样本。</p>
+<table class="tbl">
+<tr><th>子池</th><th>选股逻辑（全部「买回踩不追突破」）</th></tr>
+<tr><td><code>P6L-01</code> 质量红利低波</td><td>高股息 <code>dv_ratio≥1%</code> + 低波 <code>atr_pct</code> + 质量(低 PE/PB) + 回踩 MA60 区</td></tr>
+<tr><td><code>P6L-02</code> 低换手低波反转</td><td>低换手 <code>turnover_rate_f</code> + 低波 + 温和回踩(<code>bias_20≈-4%</code>) + 流动性</td></tr>
+<tr><td><code>P6L-03</code> 趋势质量</td><td><code>ma20_slope_5&gt;0</code> + <code>ma60&gt;ma120</code> + 质量 + 回踩 MA20 区 + RSI 适中</td></tr>
+<tr><td><code>P6L-04</code> 均线趋势跟随</td><td><code>MA20&gt;MA60&gt;MA120</code> 多头排列 + 回踩 MA60 附近（不追高）</td></tr>
+</table>
+<ul>
+<li>实现：<code>core/p6_longterm/screener.py</code>（纯函数截面打分、行业≤4只、缺列降级）+ <code>core/p6_longterm/build.py</code>（只读 DuckDB 预计算列 → <code>data/runtime/p6_longterm/YYYYMMDD.json</code>）。</li>
+<li>接入模拟盘：<code>core/paper_trading/p6_longterm_bridge.py</code>（产物 → 中式信号行，按 code 去重取最高分 → <code>on_signals("p6_longterm", rows)</code>）；<code>daemon_hooks.paper_on_p6_longterm_signals_safe()</code> + daemon <b>20:15</b> 每日喂入（异常隔离、缺产物空跑）；<code>tools/p6_longterm.py</code>（生成）、<code>tools/p6_longterm_to_paper.py</code>（<code>--dry-run</code>/<code>--build</code>）。</li>
+<li><b>专属出场（按 <code>strategy_id</code> 生效）</b>：<code>engine._is_p6l_position()</code> 靠仓位的 <code>strategy_ids</code> 含 <code>P6L-</code> 前缀识别；P6L 仓位<b>不走 ATR 阶梯/止盈/固定止损/当日涨跌/MA20/MA10/到期</b>，只认 <b>MA60 破位</b>（截至昨日收盘的 60 日均线，<code>price &lt; MA60</code> → 100% 清仓，原因 <code>P6L_MA60_BREAK</code>、腿标签 <code>MA60_P6L</code>、<code>exit_mode="p6l"</code>）。其它池（P2–P5、旧 P6 中线）完全不受影响。</li>
+<li>配置：<code>config.yaml → paper_trading.p6l_ma60_exit_enabled</code>（默认 <code>true</code>）、<code>p6l_ma60_period</code>（默认 <code>60</code>）；归因按 <code>P6L-0x</code> 与 <code>rule_version</code> 分桶，不跨版本合并。</li>
+</ul>
+<h3>4.10 安全与运行治理（2026-12-18 变更）</h3>
+<table class="tbl">
+<tr><th>项</th><th>落点</th></tr>
+<tr><td>密钥环境变量迁移</td><td><code>core/config_manager.py</code> 新增 <code>_load_dotenv()</code> + <code>_apply_env_overrides()</code>：<code>.env</code>（gitignored）自动加载、env 优先于 <code>config.yaml</code> 同名项（<code>XJ_TUSHARE_TOKEN</code> / <code>XJ_HITHINK_API_KEY</code> / <code>XJ_DEEPSEEK_API_KEY</code> / <code>XJ_WECHAT_WEBHOOK*</code>）；<code>.env.example</code> 入库为模板</td></tr>
+<tr><td>明文密钥扫描</td><td><code>tools/secret_scan.py</code>（只读、掩码输出、可 CI 门禁；<code>--history</code> 查 <code>config.yaml</code> 是否进过 git 历史）+ <code>docs/SECURITY_KEY_ROTATION.md</code>（轮换/清史 runbook）</td></tr>
+<tr><td>历史含密备份清理</td><td><code>data/runtime/config_versions/*/config.yaml</code> 的密钥值已 scrub 为 <code>***REDACTED***</code>（保留结构，4 份）</td></tr>
+<tr><td>regime 闸接线</td><td><code>core/regime_brake.py</code> 新增 <code>should_block()</code> / <code>size_multiplier()</code>；<code>core/scan/pipeline.py</code> 在 <code>mode=enforce 且 no_new_buy</code> 时该行改走 observation（默认 <code>shadow</code> 零行为变化）</td></tr>
+<tr><td>P6 / P6L 每日喂入</td><td>daemon 20:10（P6 中线池）与 20:15（P6L 长线池）两个异常隔离 job；<code>paper_on_p6_signals_safe()</code> / <code>paper_on_p6_longterm_signals_safe()</code></td></tr>
+</table>
 <hr class="sep">
 </section>
 <section class="ch" id="sec05" style="--ch:#10b981">
@@ -1066,6 +1090,21 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 </table>
 <div class="box note">
 <p>11-30 早上已建仓的 17 只 legacy 仓盖的是 <code>v2026-11-19A</code> 戳；卖出流水<b>继承仓位进场版本戳</b>，永远留在旧版本桶（对照组）。</p>
+</div>
+<h3>9.3b 按 <code>strategy_id</code> 生效的专属出场（P6L 中长期池）</h3>
+<p>出场规则不再只能「全局一套」：<code>engine._is_p6l_position(pos)</code> 按仓位的 <code>strategy_ids</code> 是否含 <code>P6L-</code> 前缀识别 P6L 中长期仓位（<code>P6L-01..04</code>），<b>只对 P6L 仓位</b>套用专属规则，其它池（P2–P5、旧 P6 中线 <code>P6-01/02/03</code>）完全不受影响。</p>
+<table class="tbl">
+<tr><th>项</th><th>规则</th></tr>
+<tr><td>触发</td><td>现价 <b>跌破 MA60</b>（截至昨日收盘的 60 日均线，<code>price &lt; MA60</code>）→ 100% 清仓</td></tr>
+<tr><td>不适用</td><td>P6L 仓位<b>不走</b> ATR 阶梯 / 固定止损 / 止盈 / 当日涨跌两条线 / MA20 / MA10 尾段 / 到期强平</td></tr>
+<tr><td>原因码</td><td><code>exit_reason = "P6L_MA60_BREAK"</code>，<code>exit_mode = "p6l"</code>，归因腿标签 <code>MA60_P6L</code></td></tr>
+<tr><td>缺数据</td><td><code>MA60</code> 取不到（≤0）时 <code>hit_p6l_ma60</code> 恒 False，<b>不误杀</b></td></tr>
+<tr><td>配置</td><td><code>paper_trading.p6l_ma60_exit_enabled</code>（默认 true）、<code>p6l_ma60_period</code>（默认 60）</td></tr>
+<tr><td>合并口径</td><td>仍受 T+1、跌停锁、停牌、熔断全清与既有买入门禁约束</td></tr>
+<tr><td>红线</td><td>只改 P6L 仓位的出场分支；非 P6L 仓位的 <code>hit_p6l_ma60</code> 恒 False，行为与原来完全一致</td></tr>
+</table>
+<div class="box note">
+<p>归因按 <code>P6L-0x</code> 与 <code>rule_version</code> 分桶、不跨版本合并：P6L 的命中率/期望/CI 与短线池分开统计。</p>
 </div>
 <h3>9.4 数据表（六张，不是四张）</h3>
 <table class="tbl">
