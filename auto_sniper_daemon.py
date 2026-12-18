@@ -1940,6 +1940,23 @@ def _job_paper_p6_feed() -> None:
         logger.warning("[P6中线池] 喂入异常（已吞）: %s", e)
 
 
+def _job_paper_p6_longterm_feed() -> None:
+    """20:15 P6 中长期 4 子池 → 模拟盘买入（读 data/runtime/p6_longterm 最新产物；异常隔离；缺产物空跑）。
+
+    轻量：只读产物 + 走 on_signals("p6_longterm")，不做重取数（产物由 tools/p6_longterm.py 生成）。
+    """
+    if _maintenance_mode_skip("P6长线池喂入"):
+        return
+    if not _barrier_trading_day_or_skip("P6长线池喂入"):
+        return
+    try:
+        from core.paper_trading.daemon_hooks import paper_on_p6_longterm_signals_safe
+
+        paper_on_p6_longterm_signals_safe()
+    except Exception as e:
+        logger.warning("[P6长线池] 喂入异常（已吞）: %s", e)
+
+
 # ---- 历史买入补推（一次性，幂等）----
 # 背景：买入企微推送功能上线当天，若当日已有成交发生在上线之前，
 # 这些笔不会自动推送。此任务在 daemon 启动后跑一次，把当天已成交的
@@ -5665,6 +5682,7 @@ def register_schedules() -> None:
     _register_bj_daily("08:41", _job_paper_monitor_watchdog, "模拟盘监控线程看护")
     _register_bj_daily("15:05", _job_paper_daily_settle, "模拟盘收盘结算", catchup_minutes=90)
     _register_bj_daily("20:10", _job_paper_p6_feed, "P6中线池喂入", catchup_minutes=120)
+    _register_bj_daily("20:15", _job_paper_p6_longterm_feed, "P6长线池喂入", catchup_minutes=120)
     # 【B/C/D 2026-12-16】15:10 盘后复盘（人话复盘+可选AI点评）；15:12 每日一句话（止血+数据健康）。
     # 二者都是只读研究输出，幂等按日期去重（catchup 重跑不重复轰炸），异常全吞不影响主链路。
     _register_bj_daily("15:10", _job_paper_daily_review, "模拟盘盘后复盘", catchup_minutes=120)

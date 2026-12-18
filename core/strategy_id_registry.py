@@ -30,9 +30,9 @@ from typing import Dict, List, Optional, Tuple
 # 原子战法 ID 形如 P5-09 / P4-01 / P3-10 / P1-07B
 # 说明：[1-6] 池编号；-\d{2} 战法序号；[A-Z] 可选分档后缀
 # （V35 编号重整后现行编号无字母后缀，后缀仅用于兼容历史 signal_log 的 05A/05B/05C 等旧写法）
-_ATOM_ID_RE = re.compile(r"(?<![A-Za-z0-9])([Pp][1-6]-\d{2}[A-Za-z]?)(?![A-Za-z0-9])")
+_ATOM_ID_RE = re.compile(r"(?<![A-Za-z0-9])([Pp][1-6][A-Za-z]?-\d{2}[A-Za-z]?)(?![A-Za-z0-9])")
 
-_ID_NORMALIZE_RE = re.compile(r"^([Pp])([1-6])-(\d{2})([A-Za-z]?)$")
+_ID_NORMALIZE_RE = re.compile(r"^([Pp])([1-6])([A-Za-z]?)-(\d{2})([A-Za-z]?)$")
 
 # 「P5-09·★趋势确认」这类带标签写法：
 # 使用 |｜ ： 逗号、句号、括号、顷等做「条目级」分隔，中点 · 必须保留（它是 ID 与标签的分隔符）。
@@ -62,7 +62,7 @@ def canonical_id(raw) -> Optional[str]:
     m = _ID_NORMALIZE_RE.match(s)
     if not m:
         return None
-    return "P%s-%s%s" % (m.group(2), m.group(3), m.group(4).upper())
+    return "P%s%s-%s%s" % (m.group(2), m.group(3).upper(), m.group(4), m.group(5).upper())
 
 
 def parse_atomic_strategy_ids(raw) -> List[str]:
