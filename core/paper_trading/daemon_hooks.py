@@ -215,6 +215,27 @@ def paper_init_job() -> Optional[Dict[str, Any]]:
         return None
 
 
+def paper_on_p6_signals_safe(*, dry_run: bool = False) -> Optional[Dict[str, Any]]:
+    """P6 中线池 → 模拟买入（读最新只读产物，走既有买入/门禁，异常全吞）。
+
+    只读 data/runtime/p6_midterm 的最新产物，映射成信号行后调用 on_signals("p6_midterm", rows)。
+    不改任何交易参数；模拟盘 is_enabled() 关闭时空跑。供 daemon 在 P6 产物生成后调用（可幂等）。
+    """
+    if not is_enabled():
+        return None
+    try:
+        from core.paper_trading import p6_bridge
+
+        out = p6_bridge.feed(None, dry_run=dry_run)
+        if out and out.get("reason") not in ("NO_ARTIFACT", "NO_CANDIDATE"):
+            _log.info("[模拟盘][p6_midterm] 买入=%s 跳过=%s",
+                      out.get("bought"), out.get("skipped"))
+        return out
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘][p6_midterm] 喂入外层异常（已吞）: %s", e)
+        return None
+
+
 def _self_test() -> None:
     """纯逻辑自检：交易时段边界。"""
     assert in_trading_session(datetime(2026, 10, 17, 9, 15, tzinfo=BJ_TZ)) is True
@@ -237,6 +258,7 @@ __all__ = [
     "is_enabled",
     "paper_init_job",
     "paper_on_signals_safe",
+    "paper_on_p6_signals_safe",
     "paper_settle_job",
     "paper_settle_pending_safe",
     "paper_tick_job",

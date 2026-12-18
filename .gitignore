@@ -21,6 +21,7 @@ config.yaml
 config.yaml.bak*
 .env
 .env.*
+!.env.example
 # [2026-11-03] 推送去重账本：运行时状态，含逐票推送历史，不进版本库
 data/push_history.json
 data/push_history.json.bak_*

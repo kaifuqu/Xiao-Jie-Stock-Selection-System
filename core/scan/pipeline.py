@@ -1790,12 +1790,16 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         # 【2026-11-19 环境刹车·影子】收缩度分档动作建议（只记录，不拦截）。
                         # 背景：旧逻辑在收缩度≥0.7 时反而放宽金门禁（见上方 relaxed_gate_applied），
                         # 先用影子账本积累「若刹车会拦掉的信号」的 T+N 表现，两周后再决定切 enforce。
+                        _rb_block = False
                         try:
                             from core.regime_brake import decide as _rb_decide, shadow_record as _rb_record
 
                             _rb = _rb_decide(market_contraction_score)
+                            # enforce 且 no_new_buy → 拦截新开仓；默认 shadow 时恒 False（零行为变化）
+                            _rb_block = bool(_rb.get("mode") == "enforce" and _rb.get("level") == "no_new_buy")
                             res["regime_brake"] = {
                                 "level": _rb["level"], "mode": _rb["mode"], "score": _rb["score"],
+                                "blocked": _rb_block,
                             }
                             if _rb["level"] != "normal":
                                 _rb_stats = res.setdefault("regime_brake_shadow", {})
@@ -1809,9 +1813,10 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             logging.debug("[regime_brake] 影子记录异常（已忽略）: %s", _rb_err)
                         normalized_row = _ensure_pool_table_row_contract(b)
                         # 【V37】救援票走 observation 区（p4_observation_only 之外还有救援域）
+                        # 【regime_brake 接线】enforce 且 no_new_buy 时同样走 observation（不买入）；shadow 恒 False
                         _route_scored_pool_row(
                             res, pool_key, normalized_row,
-                            observation_only=bool(p4_observation_only or _is_rescue_item),
+                            observation_only=bool(p4_observation_only or _is_rescue_item or _rb_block),
                         )
                         # 【V33.1 审计修复 · P1】P4 尾盘阶段门槛真正生效。
                         # tail_clock 给每个阶段定了 score_bar_delta（观察期 +2.5、尾窗 +2.0），

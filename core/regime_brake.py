@@ -134,6 +134,28 @@ def shadow_record(
         _log.debug("[环境刹车] 影子记录失败（已忽略）: %s", e)
 
 
+def should_block(contraction_score: Any, *, half_at: Optional[float] = None,
+                 block_at: Optional[float] = None) -> bool:
+    """enforce 模式下是否应拦截新开仓（仅 no_new_buy 档拦截；normal/half_size 不拦）。
+
+    shadow 模式恒返回 False（= 现有行为不变，只记账）。这是把 enforce 真正接到开仓决策的钩子。
+    """
+    v = decide(contraction_score, half_at=half_at, block_at=block_at)
+    return bool(str(v.get("mode")) == "enforce" and v.get("level") == LEVEL_BLOCK)
+
+
+def size_multiplier(contraction_score: Any, *, half_at: Optional[float] = None,
+                    block_at: Optional[float] = None) -> float:
+    """enforce 模式下的建议仓位乘子（normal=1.0 / half_size=0.5 / no_new_buy=0.0）；shadow 恒为 1.0。"""
+    v = decide(contraction_score, half_at=half_at, block_at=block_at)
+    if str(v.get("mode")) != "enforce":
+        return 1.0
+    try:
+        return float(v.get("buy_multiplier"))
+    except (TypeError, ValueError):
+        return 1.0
+
+
 def _self_test() -> None:
     # 阈值映射：normal / half_size / no_new_buy 三段边界
     assert decide(0.0, half_at=0.60, block_at=0.75)["level"] == LEVEL_NORMAL

@@ -41,8 +41,61 @@ def _config_path() -> str:
     return os.path.join(_project_root(), "config.yaml")
 
 
+def _load_dotenv() -> None:
+    """极简 .env 加载：把项目根 .env 的 KEY=VALUE 注入 os.environ（已存在的 env 优先，不覆盖）。"""
+    if os.environ.get("XJ_DOTENV_LOADED") == "1":
+        return
+    path = os.path.join(_project_root(), ".env")
+    try:
+        if os.path.exists(path):
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if k and k not in os.environ:
+                        os.environ[k] = v
+    except Exception:
+        pass
+    os.environ["XJ_DOTENV_LOADED"] = "1"
+
+
+def _apply_env_overrides(data: dict) -> dict:
+    """用环境变量覆盖 config 里的明文密钥（env 优先；env 未设置则保留 YAML 原值）。"""
+    if not isinstance(data, dict):
+        return data
+
+    def _set(path, envs):
+        val = None
+        for e in envs:
+            v = os.environ.get(e)
+            if v and v.strip():
+                val = v.strip()
+                break
+        if val is None:
+            return
+        node = data
+        for k in path[:-1]:
+            if not isinstance(node.get(k), dict):
+                node[k] = {}
+            node = node[k]
+        node[path[-1]] = val
+
+    _set(["tushare", "token"], ["XJ_TUSHARE_TOKEN", "TUSHARE_TOKEN"])
+    _set(["hithink", "api_key"], ["XJ_HITHINK_API_KEY", "HITHINK_API_KEY"])
+    _set(["deepseek_analysis", "api_key"], ["XJ_DEEPSEEK_API_KEY", "DEEPSEEK_API_KEY"])
+    _set(["notification", "wechat_webhook_url"], ["XJ_WECHAT_WEBHOOK"])
+    _set(["notification", "wechat_webhook_url_secondary"], ["XJ_WECHAT_WEBHOOK_SECONDARY"])
+    _set(["notify", "wechat_webhook"], ["XJ_WECHAT_WEBHOOK"])
+    return data
+
+
 def _load_yaml_raw(force: bool = False) -> dict:
     """仅当 config.yaml 的 mtime 变化（或 force）时读盘并解析；否则返回缓存深拷贝。"""
+    _load_dotenv()
     path = _config_path()
     try:
         mtime = os.path.getmtime(path)
@@ -62,6 +115,7 @@ def _load_yaml_raw(force: bool = False) -> dict:
         except Exception as e:
             logger.warning("读取 config.yaml 失败: %s", e)
             data = {}
+        data = _apply_env_overrides(data)
         _RAW_CACHE["path"] = path
         _RAW_CACHE["mtime"] = mtime
         _RAW_CACHE["data"] = data
