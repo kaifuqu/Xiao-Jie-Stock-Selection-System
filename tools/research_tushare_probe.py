@@ -312,6 +312,81 @@ def fetch_daily_basic(pro, max_dates: int = 0, years: int = 5) -> Dict[str, Any]
     return out
 
 
+def _call_retry(fn, tries: int = 3):
+    """API 调用的退避重试包装。"""
+    last: Optional[Exception] = None
+    for a in range(max(1, tries)):
+        try:
+            return fn()
+        except Exception as e:  # noqa: BLE001
+            last = e
+            time.sleep(1.0 * (a + 1))
+    raise last  # type: ignore[misc]
+
+
+def _period_ends(years: int = 5):
+    """5 年内的季报报告期列表（YYYYMMDD，<= 今天）。"""
+    end_year = datetime.now().year
+    start_year = end_year - max(1, int(years))
+    today = datetime.now().strftime("%Y%m%d")
+    out = []
+    for y in range(start_year, end_year + 1):
+        for mmdd in ("0331", "0630", "0930", "1231"):
+            d = f"{y}{mmdd}"
+            if d <= today:
+                out.append(d)
+    return out
+
+
+def fetch_fin_events(pro, years: int = 5) -> Dict[str, Any]:
+    """按报告期批量拉财务指标 / 业绩预告 / 业绩快报（VIP 批量接口，全 A）。
+
+    覆盖 H1 质量因子（ROE/毛利率/资产负债率等）与 H2 超预期（预告/快报）。
+    写 research/quant_research.duckdb 的 fina_indicator / forecast / express 表（幂等重建）。
+    """
+    import pandas as pd
+
+    periods = _period_ends(years)
+    con = _research_con()
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS research_fetch_log ("
+        "sheet VARCHAR, key VARCHAR, fetched_at VARCHAR, rows BIGINT, PRIMARY KEY (sheet, key))"
+    )
+    out: Dict[str, Any] = {}
+    endpoints = {
+        "fina_indicator_vip": "fina_indicator",
+        "forecast_vip": "forecast",
+        "express_vip": "express",
+    }
+    for ep, tbl in endpoints.items():
+        dfs = []
+        errs = []
+        for p in periods:
+            try:
+                df = _call_retry(lambda p=p, ep=ep: getattr(pro, ep)(period=p))
+                if df is not None and len(df):
+                    df = df.copy()
+                    df["period"] = str(p)
+                    dfs.append(df)
+            except Exception as e:  # noqa: BLE001
+                errs.append(f"{p}: {type(e).__name__}: {str(e)[:80]}")
+        if dfs:
+            all_df = pd.concat(dfs, ignore_index=True, sort=False).drop_duplicates()
+            con.register("_allf", all_df)
+            con.execute(f"CREATE OR REPLACE TABLE {tbl} AS SELECT * FROM _allf")
+            con.unregister("_allf")
+            con.execute(
+                "INSERT OR REPLACE INTO research_fetch_log VALUES (?, 'all', ?, ?)",
+                [tbl, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), int(len(all_df))],
+            )
+            out[tbl] = {"ok": True, "rows": int(len(all_df)), "periods": len(dfs),
+                        "errors": errs[:3]}
+        else:
+            out[tbl] = {"ok": False, "rows": 0, "error": errs[:3]}
+    con.close()
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="独立研究库 Tushare 探针（只读 API，不碰主库）")
     ap.add_argument("--years", type=int, default=5)
@@ -319,6 +394,8 @@ def main(argv=None) -> int:
     ap.add_argument("--fetch-daily-max-dates", type=int, default=0, help="按交易日拉全A日线（0=不拉）")
     ap.add_argument("--fetch-daily-basic-max-dates", type=int, default=0,
                     help="按交易日拉全A daily_basic（估值/股息/换手/市值；0=不拉）")
+    ap.add_argument("--fetch-fin-events", action="store_true",
+                    help="按报告期批量拉财务指标/业绩预告/业绩快报（VIP 批量接口）")
     ap.add_argument("--out-dir", default=RESEARCH_DIR)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-probe", action="store_true", help="跳过 13 个接口探针（仅拉数时更快）")
@@ -361,6 +438,8 @@ def main(argv=None) -> int:
         if args.fetch_daily_basic_max_dates and args.fetch_daily_basic_max_dates > 0:
             report["fetch_daily_basic"] = fetch_daily_basic(
                 pro, max_dates=args.fetch_daily_basic_max_dates, years=args.years)
+        if args.fetch_fin_events:
+            report["fetch_fin_events"] = fetch_fin_events(pro, years=args.years)
         report["status"] = "OK"
     except Exception as e:  # noqa: BLE001
         report["status"] = "ERROR"
