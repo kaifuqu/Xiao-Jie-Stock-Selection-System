@@ -1923,14 +1923,103 @@ def _job_paper_init() -> None:
         logger.warning("[模拟盘] 初始化异常（已吞）: %s", e)
 
 
-def _job_paper_p6_feed() -> None:
-    """20:10 P6 中线池 → 模拟盘买入（读 data/runtime/p6_midterm 最新产物；异常隔离；缺产物即空跑）。
+def _norm8_date(v: Any) -> str:
+    """日期归一化为 8 位数字（兼容 2026-12-18 / 20261218）。"""
+    import re as _re
 
-    轻量：只读产物 + 走 on_signals("p6_midterm")，不做重取数（产物由 tools/p6_midterm.py 生成）。
+    return _re.sub(r"\D", "", str(v or ""))[:8]
+
+
+def _p6_midterm_artifact_fresh() -> bool:
+    """当日 P6 中线池产物是否已存在（as_of == 今日交易日）。"""
+    try:
+        from core.paper_trading import p6_bridge
+        from core.paper_trading.store import today_yyyymmdd as _paper_today
+
+        rep = p6_bridge.latest_artifact()
+        return bool(rep and _norm8_date(rep.get("as_of")) == _norm8_date(_paper_today()))
+    except Exception:
+        return False
+
+
+def _ensure_p6_midterm_artifact_for_today() -> bool:
+    """确保当日 P6 中线池产物存在：缺/过期则只读取数生成（不碰交易参数/不下单）。"""
+    if _p6_midterm_artifact_fresh():
+        return True
+    try:
+        from core.midterm.config import P6Config
+        from core.midterm.p6 import build_p6_candidates, write_artifact
+        from data.db_core import get_read_conn
+
+        with get_read_conn(read_only=True, max_wait_sec=10.0) as con:
+            report = build_p6_candidates(con, cfg=P6Config())
+        path = write_artifact(report)
+        logger.info("[P6中线池] 当日产物已生成 as_of=%s candidates=%s -> %s",
+                    report.get("as_of"), report.get("count"), path)
+        return True
+    except Exception as e:
+        logger.warning("[P6中线池] 当日产物生成异常（已吞）: %s", e)
+        return False
+
+
+def _p6_longterm_artifact_fresh() -> bool:
+    """当日 P6L 中长期 4 子池产物是否已存在（as_of == 今日交易日）。"""
+    try:
+        from core.paper_trading import p6_longterm_bridge
+        from core.paper_trading.store import today_yyyymmdd as _paper_today
+
+        rep = p6_longterm_bridge.latest_artifact()
+        return bool(rep and _norm8_date(rep.get("as_of")) == _norm8_date(_paper_today()))
+    except Exception:
+        return False
+
+
+def _ensure_p6_longterm_artifact_for_today() -> bool:
+    """确保当日 P6L 中长期 4 子池产物存在：缺/过期则只读取数生成（不碰交易参数/不下单）。"""
+    if _p6_longterm_artifact_fresh():
+        return True
+    try:
+        from core.p6_longterm.build import build as _p6l_build, write_artifact as _p6l_write
+
+        report = _p6l_build()
+        path = _p6l_write(report)
+        logger.info("[P6长线池] 当日产物已生成 as_of=%s total=%s -> %s",
+                    report.get("as_of"), report.get("count_total"), path)
+        return True
+    except Exception as e:
+        logger.warning("[P6长线池] 当日产物生成异常（已吞）: %s", e)
+        return False
+
+
+def _job_p6_midterm_build() -> None:
+    """20:06 P6 中线池产物生成（只读；20:10 喂入前确保当日产物存在）。"""
+    if _maintenance_mode_skip("P6中线池产物"):
+        return
+    if not _barrier_trading_day_or_skip("P6中线池产物"):
+        return
+    _ensure_p6_midterm_artifact_for_today()
+
+
+def _job_p6_longterm_build() -> None:
+    """20:12 P6 中长期 4 子池产物生成（只读；20:15 喂入前确保当日产物存在）。"""
+    if _maintenance_mode_skip("P6长线池产物"):
+        return
+    if not _barrier_trading_day_or_skip("P6长线池产物"):
+        return
+    _ensure_p6_longterm_artifact_for_today()
+
+
+def _job_paper_p6_feed() -> None:
+    """20:10 P6 中线池 → 模拟盘买入（读 data/runtime/p6_midterm 最新产物；异常隔离）。
+
+    喂入前先确认「当日产物」存在（缺/过期则只读取数生成）；仍不可用则跳过本次喂入。
     """
     if _maintenance_mode_skip("P6中线池喂入"):
         return
     if not _barrier_trading_day_or_skip("P6中线池喂入"):
+        return
+    if not _ensure_p6_midterm_artifact_for_today():
+        logger.warning("[P6中线池] 当日产物不可用，跳过本次喂入")
         return
     try:
         from core.paper_trading.daemon_hooks import paper_on_p6_signals_safe
@@ -1941,13 +2030,16 @@ def _job_paper_p6_feed() -> None:
 
 
 def _job_paper_p6_longterm_feed() -> None:
-    """20:15 P6 中长期 4 子池 → 模拟盘买入（读 data/runtime/p6_longterm 最新产物；异常隔离；缺产物空跑）。
+    """20:15 P6 中长期 4 子池 → 模拟盘买入（读 data/runtime/p6_longterm 最新产物；异常隔离）。
 
-    轻量：只读产物 + 走 on_signals("p6_longterm")，不做重取数（产物由 tools/p6_longterm.py 生成）。
+    喂入前先确认「当日产物」存在（缺/过期则只读取数生成）；仍不可用则跳过本次喂入。
     """
     if _maintenance_mode_skip("P6长线池喂入"):
         return
     if not _barrier_trading_day_or_skip("P6长线池喂入"):
+        return
+    if not _ensure_p6_longterm_artifact_for_today():
+        logger.warning("[P6长线池] 当日产物不可用，跳过本次喂入")
         return
     try:
         from core.paper_trading.daemon_hooks import paper_on_p6_longterm_signals_safe
@@ -5681,7 +5773,9 @@ def register_schedules() -> None:
     _register_bj_daily("08:40", _job_paper_init, "模拟盘初始化")
     _register_bj_daily("08:41", _job_paper_monitor_watchdog, "模拟盘监控线程看护")
     _register_bj_daily("15:05", _job_paper_daily_settle, "模拟盘收盘结算", catchup_minutes=90)
+    _register_bj_daily("20:06", _job_p6_midterm_build, "P6中线池产物", catchup_minutes=120)
     _register_bj_daily("20:10", _job_paper_p6_feed, "P6中线池喂入", catchup_minutes=120)
+    _register_bj_daily("20:12", _job_p6_longterm_build, "P6长线池产物", catchup_minutes=120)
     _register_bj_daily("20:15", _job_paper_p6_longterm_feed, "P6长线池喂入", catchup_minutes=120)
     # 【B/C/D 2026-12-16】15:10 盘后复盘（人话复盘+可选AI点评）；15:12 每日一句话（止血+数据健康）。
     # 二者都是只读研究输出，幂等按日期去重（catchup 重跑不重复轰炸），异常全吞不影响主链路。

@@ -113,13 +113,55 @@ def load_universe_codes(con, limit: int = 500) -> List[str]:
             return []
 
 
+def load_index_bars(con, ts_code: str, lookback: int = 300) -> List[Dict[str, Any]]:
+    """从 index_daily 表取指数日线（daily_data 里没有指数时用）；列缺失/异常返回 []。"""
+    if not ts_code:
+        return []
+    cols = table_columns(con, "index_daily")
+    if not cols or "trade_date" not in cols or "close" not in cols:
+        return []
+    code_col = "ts_code" if "ts_code" in cols else ("index_code" if "index_code" in cols else None)
+    if not code_col:
+        return []
+    open_expr = "open" if "open" in cols else "close"
+    high_expr = "high" if "high" in cols else "close"
+    low_expr = "low" if "low" in cols else "close"
+    vol_col = _pick(cols, "vol", "volume")
+    vol_expr = vol_col if vol_col else "NULL"
+    select = (
+        f"select trade_date as d, {open_expr} as o, {high_expr} as h, {low_expr} as l, close as c, {vol_expr} as v "
+        f"from index_daily where {code_col} = ? order by trade_date desc limit ?"
+    )
+    try:
+        rows = con.execute(select, [ts_code, int(lookback)]).fetchall()
+    except Exception:  # noqa: BLE001
+        return []
+    rows = rows[::-1]
+    out: List[Dict[str, Any]] = []
+    for r in rows:
+        close = _f(r[4])
+        if close is None:
+            continue
+        out.append({
+            "date": normalize_date(r[0]),
+            "open": _f(r[1]),
+            "high": _f(r[2]),
+            "low": _f(r[3]),
+            "close": close,
+            "volume": _f(r[5]) or 0.0,
+        })
+    return out
+
+
 def load_bench(con, bench_code: str = "000300.SH", lookback: int = 300) -> Dict[str, float]:
-    """基准（默认沪深300）date→close 映射；取不到返回 {}（stage 会把 rs60 降级为 0）。"""
+    """基准（默认沪深300）date→close 映射；先查 daily_data，空则回落 index_daily；都没有返回 {}。"""
     bars = load_bars(con, bench_code, lookback)
+    if not bars:
+        bars = load_index_bars(con, bench_code, lookback)
     return {b["date"]: b["close"] for b in bars}
 
 
 __all__ = [
-    "normalize_date", "table_columns", "latest_trade_date", "load_bars",
+    "normalize_date", "table_columns", "latest_trade_date", "load_bars", "load_index_bars",
     "load_universe_codes", "load_bench",
 ]

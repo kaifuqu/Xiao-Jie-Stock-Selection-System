@@ -2,6 +2,15 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-19 · feat(upgrade-plan)：2026 年度升级计划 v4 最小交付 + P4/P5/P6 全进模拟盘/企微提示
+
+- **P6 / P6L 每日产物生成与新鲜度守卫**（不改交易参数）：daemon 新增 `20:06 P6中线池产物`、`20:12 P6长线池产物`（只读取数生成；缺/过期自动补），20:10 / 20:15 喂入前校验「当日产物」；P6L 4 子池 20261218 选出 120 只（30/池）。P6 中线（温斯坦需 MA250）因库内仅 182 个交易日暂选不出票（记入 GAP G1，待数据回补）。
+- **P6 中线基准修复**：`core/midterm/bars.py` `load_bench` 在 `daily_data` 无指数时回落 `index_daily`（只读）。
+- **升级计划交付物**（docs，只加不删）：`FINAL_UPGRADE_PLAN_20261218.md`（入库）、`UPGRADE_FREEZE_20261218.md`（冻结纪律+hash+执行卡+U18 留痕）、`deviation_log.md`、`UPGRADE_PREREG_20261218_S0.md`、`UPGRADE_H1_OPERATOR_SPEC.md`、`UPGRADE_ENV_PROBE_20261218.md`（环境探针+GAP+收口）、`UPGRADE_WEEKLY_LOG.md`。
+- **只读守卫/周志脚本**：`tools/upgrade_guard.py`（allowed==true 或 config hash 不一致 → 红字 + 告警文件）、`tools/upgrade_weekly_digits.py`（自动生成周志数字行）。
+- **独立研究库启动**：`research/` + `tools/research_tushare_probe.py`（13/13 接口 OK；3 个指数各 1,212 行 2021-12~2026-12；5 个交易日全 A 日线 27,887 行验证；5 年全量断点续传）。
+- **纪律**：未改任何交易参数/阈值/出场/买点；未上真钱；`go_live_gate.allowed=false`；P4/P5/P6 买卖继续走模拟盘 + 企微推送（`notify_buys/notify_sells` 默认 true）。
+
 ## 2026-12-17 · feat(validation+agent)：P0/P1/P2 优化——预注册账本 / 数据契约 / 统计学考卷 / 避雷 veto / 事件本体 / 门禁翻译 / 红队审计
 
 **P0 地基**

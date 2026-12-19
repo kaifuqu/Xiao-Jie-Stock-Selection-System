@@ -12,6 +12,9 @@ data/*.parquet
 logs/
 *.duckdb
 *.duckdb.wal
+# [2026-12-19] 独立研究库：只留 research/README.md，数据/探针 JSON 不入库
+research/*.parquet
+research/probe_*.json
 *.parquet
 _pyenv/
 __pycache__/

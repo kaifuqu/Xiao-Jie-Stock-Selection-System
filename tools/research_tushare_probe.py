@@ -1,0 +1,270 @@
+# -*- coding: utf-8 -*-
+"""tools/research_tushare_probe.py — 独立研究库 Tushare 探针（只读 API → 写 research/，不碰主库）
+
+用途（对应 docs/FINAL_UPGRADE_PLAN_20261218.md §3.1 / §5.5 P0「独立研究库」）：
+  1) 逐接口探针：确认 H1/H2/H3 所需接口是否可得（日线/基础指标/分红/财务/预告/快报/解禁/减持/停牌/指数）。
+  2) --fetch-index：拉主要指数（沪深300/中证500/中证1000/中证红利）最近 --years 年到
+     research/quant_research.duckdb（断点续传，幂等去重）。
+  3) --fetch-daily-max-dates N：按交易日拉全 A 日线（先 N 个最近交易日验证；5 年全量建议后台跑）。
+
+红线：
+  · token 只从环境变量 XJ_TUSHARE_TOKEN / TUSHARE_TOKEN 或仓库根 .env 读取；绝不读 config.yaml、
+    绝不打印/写入 token 值到任何输出/文件。
+  · 只写 research/ 目录；不写主库 data/quant_data.duckdb、不碰 daemon、不改 config.yaml。
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+from datetime import datetime, timedelta
+from typing import Any, Dict, Optional
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+RESEARCH_DIR = os.path.join(ROOT, "research")
+
+
+def _load_token():
+    """返回 (token, source)；source 只写来源名，不写值。找不到返回 (None, 'none')。"""
+    for k in ("XJ_TUSHARE_TOKEN", "TUSHARE_TOKEN"):
+        v = os.environ.get(k)
+        if v and str(v).strip():
+            return str(v).strip(), f"env:{k}"
+    envp = os.path.join(ROOT, ".env")
+    if os.path.isfile(envp):
+        try:
+            with open(envp, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    s = line.strip()
+                    if not s or s.startswith("#") or "=" not in s:
+                        continue
+                    k, v = s.split("=", 1)
+                    if k.strip() in ("XJ_TUSHARE_TOKEN", "TUSHARE_TOKEN") and v.strip():
+                        return v.strip().strip('"').strip("'"), f".env:{k.strip()}"
+        except OSError:
+            pass
+    return None, "none"
+
+
+def _probe_one(fn) -> Dict[str, Any]:
+    try:
+        df = fn()
+        rows = int(len(df)) if df is not None else 0
+        out: Dict[str, Any] = {"ok": True, "rows": rows}
+        try:
+            cols = [str(c) for c in df.columns]
+            out["columns"] = cols[:20]
+            for c in ("trade_date", "cal_date", "ann_date", "list_date"):
+                if c in df.columns and len(df) > 0:
+                    vals = df[c].astype(str)
+                    out["earliest_date"] = str(vals.min())
+                    out["latest_date"] = str(vals.max())
+                    break
+        except Exception:  # noqa: BLE001
+            pass
+        return out
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
+def run_probe(pro, years: int = 5) -> Dict[str, Any]:
+    end = datetime.now().strftime("%Y%m%d")
+    start = (datetime.now() - timedelta(days=365 * max(1, int(years)))).strftime("%Y%m%d")
+    specs = {
+        "trade_cal": lambda: pro.trade_cal(exchange="SSE", start_date=start, end_date=end),
+        "stock_basic": lambda: pro.stock_basic(
+            exchange="", list_status="L", fields="ts_code,name,industry,list_date"
+        ),
+        "daily": lambda: pro.daily(ts_code="000001.SZ", start_date=start, end_date=end),
+        "daily_basic": lambda: pro.daily_basic(
+            ts_code="000001.SZ", start_date=start, end_date=end,
+            fields="ts_code,trade_date,turnover_rate_f,dv_ratio,pe_ttm,pb,circ_mv,total_mv",
+        ),
+        "index_daily_000300": lambda: pro.index_daily(ts_code="000300.SH", start_date=start, end_date=end),
+        "index_daily_000922": lambda: pro.index_daily(ts_code="000922.SH", start_date=start, end_date=end),
+        "dividend": lambda: pro.dividend(ts_code="000001.SZ"),
+        "fina_indicator": lambda: pro.fina_indicator(
+            ts_code="000001.SZ", start_date=start, end_date=end,
+            fields="ts_code,ann_date,end_date,roe,debt_to_assets,grossprofit_margin",
+        ),
+        "forecast": lambda: pro.forecast(ts_code="000001.SZ", start_date=start, end_date=end),
+        "express": lambda: pro.express(ts_code="000001.SZ", start_date=start, end_date=end),
+        "share_float": lambda: pro.share_float(ts_code="000001.SZ"),
+        "stk_holdertrade": lambda: pro.stk_holdertrade(ts_code="000001.SZ"),
+        "suspend_d": lambda: pro.suspend_d(ts_code="000001.SZ", start_date=start, end_date=end),
+    }
+    return {name: _probe_one(fn) for name, fn in specs.items()}
+
+
+def _research_con():
+    import duckdb
+
+    os.makedirs(RESEARCH_DIR, exist_ok=True)
+    return duckdb.connect(os.path.join(RESEARCH_DIR, "quant_research.duckdb"))
+
+
+_INDEX_COLS = ["ts_code", "trade_date", "open", "high", "low", "close", "pre_close", "pct_chg", "vol", "amount"]
+_DAILY_COLS = ["ts_code", "trade_date", "open", "high", "low", "close", "pre_close", "pct_chg", "vol", "amount"]
+
+
+def fetch_index(pro, years: int = 5, codes=("000300.SH", "000905.SH", "000852.SH", "000922.SH")) -> Dict[str, Any]:
+    end = datetime.now().strftime("%Y%m%d")
+    start = (datetime.now() - timedelta(days=365 * max(1, int(years)))).strftime("%Y%m%d")
+    con = _research_con()
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS index_daily ("
+        "ts_code VARCHAR, trade_date VARCHAR, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
+        "pre_close DOUBLE, pct_chg DOUBLE, vol DOUBLE, amount DOUBLE, PRIMARY KEY (ts_code, trade_date))"
+    )
+    summary: Dict[str, Any] = {}
+    for code in codes:
+        try:
+            df = pro.index_daily(ts_code=code, start_date=start, end_date=end)
+            if df is None or len(df) == 0:
+                summary[code] = {"ok": True, "rows": 0}
+                continue
+            df = df.copy()
+            df["trade_date"] = df["trade_date"].astype(str)
+            for c in _INDEX_COLS:
+                if c not in df.columns:
+                    df[c] = None
+            df = df[_INDEX_COLS]
+            con.execute("DELETE FROM index_daily WHERE ts_code = ?", [code])
+            con.register("_idx_df", df)
+            con.execute("INSERT INTO index_daily SELECT * FROM _idx_df")
+            con.unregister("_idx_df")
+            summary[code] = {
+                "ok": True, "rows": int(len(df)),
+                "min": str(df["trade_date"].min()), "max": str(df["trade_date"].max()),
+            }
+        except Exception as e:  # noqa: BLE001
+            summary[code] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
+    con.close()
+    return summary
+
+
+def fetch_daily(pro, max_dates: int = 0, years: int = 5) -> Dict[str, Any]:
+    """按交易日拉全 A 日线（断点续传）。max_dates>0 时只拉「最近的」未完成 N 个交易日。"""
+    end = datetime.now().strftime("%Y%m%d")
+    start = (datetime.now() - timedelta(days=365 * max(1, int(years)))).strftime("%Y%m%d")
+    cal = pro.trade_cal(exchange="SSE", start_date=start, end_date=end)
+    try:
+        open_mask = cal["is_open"].astype(int) == 1
+        dates = sorted(set(str(x) for x in cal.loc[open_mask, "cal_date"].astype(str)))
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"trade_cal parse: {type(e).__name__}: {str(e)[:150]}"}
+    con = _research_con()
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS daily_data ("
+        "ts_code VARCHAR, trade_date VARCHAR, open DOUBLE, high DOUBLE, low DOUBLE, close DOUBLE, "
+        "pre_close DOUBLE, pct_chg DOUBLE, vol DOUBLE, amount DOUBLE, PRIMARY KEY (ts_code, trade_date))"
+    )
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS research_fetch_log ("
+        "sheet VARCHAR, key VARCHAR, fetched_at VARCHAR, rows BIGINT, PRIMARY KEY (sheet, key))"
+    )
+    done = {str(r[0]) for r in con.execute("select key from research_fetch_log where sheet='daily'").fetchall()}
+    todo = [d for d in dates if d not in done]
+    if max_dates and max_dates > 0:
+        todo = todo[-int(max_dates):]
+    out = {"total_dates": len(dates), "pending": len(todo), "fetched": 0, "rows": 0, "errors": 0}
+    for d in todo:
+        try:
+            df = pro.daily(trade_date=d)
+            n = int(len(df)) if df is not None else 0
+            if n:
+                df = df.copy()
+                df["trade_date"] = df["trade_date"].astype(str)
+                for c in _DAILY_COLS:
+                    if c not in df.columns:
+                        df[c] = None
+                df = df[_DAILY_COLS]
+                con.execute("DELETE FROM daily_data WHERE trade_date = ?", [d])
+                con.register("_d_df", df)
+                con.execute("INSERT INTO daily_data SELECT * FROM _d_df")
+                con.unregister("_d_df")
+                out["rows"] += n
+            con.execute(
+                "INSERT OR REPLACE INTO research_fetch_log VALUES ('daily', ?, ?, ?)",
+                [d, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), n],
+            )
+            out["fetched"] += 1
+            time.sleep(0.25)
+        except Exception:  # noqa: BLE001
+            out["errors"] += 1
+    con.close()
+    return out
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="独立研究库 Tushare 探针（只读 API，不碰主库）")
+    ap.add_argument("--years", type=int, default=5)
+    ap.add_argument("--fetch-index", action="store_true", help="拉主要指数到 research/quant_research.duckdb")
+    ap.add_argument("--fetch-daily-max-dates", type=int, default=0, help="按交易日拉全A日线（0=不拉）")
+    ap.add_argument("--out-dir", default=RESEARCH_DIR)
+    ap.add_argument("--json", action="store_true")
+    args = ap.parse_args(argv)
+
+    token, src = _load_token()
+    tag = datetime.now().strftime("%Y%m%d")
+    report: Dict[str, Any] = {
+        "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "token_present": bool(token),
+        "token_source": src if token else "none",
+        "years": args.years,
+    }
+    if not token:
+        report["status"] = "BLOCKED"
+        report["reason"] = "TUSHARE_TOKEN / XJ_TUSHARE_TOKEN not found (env or .env)"
+        try:
+            os.makedirs(args.out_dir, exist_ok=True)
+            path = os.path.join(args.out_dir, f"probe_{tag}.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(report, f, ensure_ascii=False, indent=1)
+            print(f"[research] BLOCKED 无 token -> {path}")
+        except OSError:
+            pass
+        return 2
+    try:
+        import tushare as ts
+    except Exception as e:  # noqa: BLE001
+        report["status"] = "BLOCKED"
+        report["reason"] = f"tushare import failed: {type(e).__name__}: {e}"
+        print(f"[research] BLOCKED {report['reason']}")
+        return 2
+    try:
+        pro = ts.pro_api(token)
+        report["probe"] = run_probe(pro, years=args.years)
+        if args.fetch_index:
+            report["fetch_index"] = fetch_index(pro, years=args.years)
+        if args.fetch_daily_max_dates and args.fetch_daily_max_dates > 0:
+            report["fetch_daily"] = fetch_daily(pro, max_dates=args.fetch_daily_max_dates, years=args.years)
+        report["status"] = "OK"
+    except Exception as e:  # noqa: BLE001
+        report["status"] = "ERROR"
+        report["error"] = f"{type(e).__name__}: {str(e)[:300]}"
+    try:
+        os.makedirs(args.out_dir, exist_ok=True)
+        path = os.path.join(args.out_dir, f"probe_{tag}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(report, f, ensure_ascii=False, indent=1, default=str)
+        report["_path"] = path
+    except OSError:
+        path = ""
+    if args.json:
+        print(json.dumps(report, ensure_ascii=False, indent=1, default=str))
+    else:
+        print(f"[research] status={report.get('status')} token_source={src} -> {path}")
+        p = report.get("probe") or {}
+        ok_n = sum(1 for v in p.values() if isinstance(v, dict) and v.get("ok"))
+        print(f"[research] probe interfaces ok={ok_n}/{len(p)}")
+        for k, v in p.items():
+            if isinstance(v, dict) and not v.get("ok"):
+                print(f"  FAIL {k}: {str(v.get('error'))[:120]}")
+    return 0 if report.get("status") == "OK" else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
