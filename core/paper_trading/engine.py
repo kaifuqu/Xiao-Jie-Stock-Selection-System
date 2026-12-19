@@ -2671,7 +2671,9 @@ def _notify_paper_buys_safe(pool_key: str, buys: List[Dict[str, Any]], cfg: Pape
             lines.append(f"- 买入价：¥{px:.2f}")
             lines.append(f"- 买入股数：{sh} 股")
             lines.append(f"- 买入金额：¥{amt:,.2f}")
-            if stop > 0 and take > 0:
+            if any(str(x).upper().startswith("P6L-") for x in (b.get("strategies") or [])):
+                lines.append("- 出场规则：P6L 专属 MA60 破位清仓（不走固定止损/止盈）")
+            elif stop > 0 and take > 0:
                 lines.append(f"- 止损 ¥{stop:.2f} / 止盈 ¥{take:.2f}")
             strat = b.get("strategies") or []
             _strat_txt = ""
@@ -2695,6 +2697,123 @@ def _notify_paper_buys_safe(pool_key: str, buys: List[Dict[str, Any]], cfg: Pape
         _log.info("[模拟盘][%s] 已推送买入企微通知 %d 笔", pool_key, len(buys))
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘] 买入企微推送异常（已吞，不影响交易）: %s", e)
+
+
+_EXIT_REASON_CN: Dict[str, str] = {
+    EXIT_STOP_LOSS: "止损",
+    EXIT_TAKE_PROFIT: "止盈",
+    EXIT_DAY_DROP: "当日跌幅离场",
+    EXIT_DAY_RISE: "当日涨幅离场",
+    EXIT_MA20_BREAK: "跌破 MA20",
+    EXIT_MA10_LATE_BREAK: "尾盘跌破 MA10",
+    EXIT_TIMEOUT: "持有时长到期",
+    EXIT_BREAKER: "熔断全清",
+    EXIT_EXPERIMENT_END: "实验期结束",
+    EXIT_P6L_MA60_BREAK: "P6L 破 MA60（专属出场）",
+    "STOP": "止损",
+    "LEGACY_TP": "止盈",
+    "MA20": "跌破 MA20",
+    "MA10": "尾盘跌破 MA10",
+    "MA60_P6L": "P6L 破 MA60（专属出场）",
+}
+
+
+def _format_paper_sell_message(pool_key: str, sells: List[Dict[str, Any]], ts: Optional[str] = None) -> str:
+    """模拟盘卖出 → 企微 markdown 文本（纯函数，可单测）。"""
+    lines: List[str] = [f"## 📤 模拟盘卖出 [{pool_key}] {ts or ''}".rstrip()]
+    for s in (sells or []):
+        code = str(s.get("code") or "")
+        name = str(s.get("name") or code)
+        px = _f(s.get("price"), 0.0)
+        sh = int(_f(s.get("shares"), 0.0))
+        amt = _f(s.get("amount"), px * sh)
+        pnl = _f(s.get("pnl"), 0.0)
+        pnl_pct = _f(s.get("pnl_pct"), 0.0) * 100.0
+        lines.append(f"**{name} ({code})**")
+        lines.append(f"- 卖出价：¥{px:.2f}")
+        lines.append(f"- 卖出股数：{sh} 股")
+        lines.append(f"- 卖出金额：¥{amt:,.2f}")
+        lines.append(f"- 盈亏：¥{pnl:+,.2f}（{pnl_pct:+.2f}%）")
+        reason_raw = str(s.get("reason") or "").strip()
+        reason_cn = _EXIT_REASON_CN.get(reason_raw, reason_raw or "—")
+        lines.append(f"- 出场原因：{reason_cn}")
+        hd = s.get("holding_days")
+        if hd is not None:
+            lines.append(f"- 持有天数：{hd} 个交易日")
+        strat = s.get("strategies") or []
+        _strat_txt = ""
+        try:
+            from core.paper_trading.strategy_labels import format_strategy_line
+
+            _strat_txt = format_strategy_line([str(x) for x in strat])
+        except Exception:  # noqa: BLE001
+            _strat_txt = "/".join(str(x) for x in strat if x)
+        if _strat_txt:
+            lines.append(f"- 战法：{_strat_txt}")
+        if s.get("cash_after") is not None:
+            lines.append(f"- 剩余现金：¥{_f(s.get('cash_after'), 0.0):,.2f}")
+        lines.append("")
+    lines.append("> 模拟盘自动成交，仅供策略验证参考，不构成投资建议")
+    return "\n".join(lines).strip()
+
+
+def _notify_paper_sells_safe(pool_key: str, sells: List[Dict[str, Any]], cfg: PaperTradingConfig) -> None:
+    """模拟盘卖出成交后异步推送企业微信；异常吞掉，绝不影响交易主链路。
+
+    受三重约束：cfg.notify_sells 开关、全局通知总闸(notification.enabled)、企微总控。
+    与买入推送同一网关与线程池（push_markdown_async），非阻塞。
+    """
+    try:
+        if not sells:
+            return
+        if not bool(getattr(cfg, "notify_sells", True)):
+            return
+        try:
+            from core.config_manager import get_notification_config
+
+            ncfg = get_notification_config()
+            if not ncfg.get("enabled"):
+                return
+            url = str(ncfg.get("wechat_webhook_url") or "").strip()
+            if not url:
+                return
+        except Exception as e:  # noqa: BLE001
+            _log.debug("[模拟盘] 读取通知配置失败，跳过卖出推送: %s", e)
+            return
+        try:
+            from core.master_control import is_wechat_push_master_enabled
+
+            if not is_wechat_push_master_enabled():
+                _log.debug("[模拟盘] 企微总控关闭，跳过卖出推送")
+                return
+        except Exception as e:  # noqa: BLE001
+            _log.debug("[模拟盘] 企微总控读取异常，继续尝试卖出推送: %s", e)
+        try:
+            ts = store.now_bj().strftime("%H:%M:%S")
+        except Exception:  # noqa: BLE001
+            ts = ""
+        body = _format_paper_sell_message(pool_key, sells, ts=ts)
+        from core.notification.gateway import get_wechat_gateway
+
+        get_wechat_gateway(url).push_markdown_async(body)
+        _log.info("[模拟盘][%s] 已推送卖出企微通知 %d 笔", pool_key, len(sells))
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘] 卖出企微推送异常（已吞，不影响交易）: %s", e)
+
+
+def _notify_paper_sells_from_out(out: Dict[str, Any], cfg: PaperTradingConfig) -> None:
+    """把 _on_tick_tx 的卖出明细按 pool 分组推送企微（异常全吞）。"""
+    try:
+        details = list((out or {}).get("sold_details") or [])
+        if not details:
+            return
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for d in details:
+            groups.setdefault(str(d.get("pool") or "模拟盘"), []).append(d)
+        for pk, sells in groups.items():
+            _notify_paper_sells_safe(pk, sells, cfg)
+    except Exception as e:  # noqa: BLE001
+        _log.warning("[模拟盘] 卖出一组推送异常（已吞）: %s", e)
 
 
 def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = None, allow_new: bool = True) -> Dict[str, Any]:
@@ -3009,6 +3128,7 @@ def _atr_execute_exit(
     pre_close: float,
     cash: float,
     cfg: PaperTradingConfig,
+    sold_details: Optional[List[Dict[str, Any]]] = None,
 ) -> float:
     """执行一笔 ATR 阶梯卖出（可能只卖一腿）。返回更新后的现金。
 
@@ -3147,6 +3267,26 @@ def _atr_execute_exit(
             code, name, qty, shares_before, exec_price, decision.leg, pnl, pnl_pct * 100.0,
             remaining, f"{decision.new_stop_px:.3f}" if decision.new_stop_px else "不变",
         )
+    if sold_details is not None:
+        try:
+            sold_details.append({
+                "pool": str(pos.get("pool") or ""),
+                "code": code,
+                "name": name,
+                "price": float(exec_price),
+                "shares": int(qty),
+                "amount": float(fee.gross_amount),
+                "pnl": float(pnl),
+                "pnl_pct": float(pnl_pct),
+                "reason": str(decision.reason_code or decision.leg),
+                "holding_days": _holding_days(str(pos.get("buy_date") or ""), today),
+                "strategies": [x for x in str(pos.get("strategy_ids") or "").split(",") if x],
+                "cash_after": float(cash),
+                "exit_mode": "atr",
+                "leg": str(decision.leg),
+            })
+        except Exception:  # noqa: BLE001
+            pass
     return cash
 
 
@@ -3353,6 +3493,7 @@ def _on_tick_tx(
     sold_both = 0
     held = 0
     skipped: List[Dict[str, str]] = []
+    sold_details: List[Dict[str, Any]] = []
     cash = _f((store.load_account(con) or {}).get("cash"), 0.0)
     # 【2026-12-01 U3b】盘中 NAV 代理熔断探针（绝对降级口径）：黄灯只展示；≤-3.5% 返回全清 force。
     _breaker_force = _intraday_breaker_probe(con, cfg, now, quotes, positions, cash)
@@ -3445,6 +3586,7 @@ def _on_tick_tx(
             cash = _atr_execute_exit(
                 con, pos, decision=_decision, price=price, day_high=day_high, day_low=day_low,
                 order_ts=order_ts, today=today, pre_close=pre_close, cash=cash, cfg=cfg,
+                sold_details=sold_details,
             )
             sold += 1
             continue
@@ -3657,6 +3799,21 @@ def _on_tick_tx(
             },
         )
         store.delete_position(con, code)
+        sold_details.append({
+            "pool": str(pos.get("pool") or ""),
+            "code": code,
+            "name": name,
+            "price": float(exec_price),
+            "shares": int(shares),
+            "amount": float(fee.gross_amount),
+            "pnl": float(pnl),
+            "pnl_pct": float(pnl_pct),
+            "reason": str(reason or ""),
+            "holding_days": _holding_days(str(pos.get("buy_date") or ""), today),
+            "strategies": [x for x in str(pos.get("strategy_ids") or "").split(",") if x],
+            "cash_after": float(cash),
+            "exit_mode": "p6l" if _is_p6l else "legacy",
+        })
         sold += 1
         if both_touched:
             sold_both += 1
@@ -3686,6 +3843,8 @@ def _on_tick_tx(
         "both_touched_sold": sold_both,
         "ma20_coverage": ma20_cov,
         "ma10_coverage": ma10_cov,
+        # 【2026-12-18】卖出明细（供 on_tick 事务后按池推企微；异常隔离）
+        "sold_details": sold_details,
     }
 
 
@@ -3704,6 +3863,11 @@ def on_tick(*, quotes: Optional[Dict[str, Dict[str, Any]]] = None, today: Option
             return {"checked": 0, "sold": 0, "held": 0, "reason": "NO_POSITIONS_OR_QUOTES"}
         td = today or store.today_yyyymmdd()
         out = _on_tick_tx(qmap, td, c, now_bj=now_bj)
+        # 【2026-12-18】卖出成交 → 企微实时推送（事务外、异常隔离，不影响交易）
+        try:
+            _notify_paper_sells_from_out(out, c)
+        except Exception as e:  # noqa: BLE001
+            _log.debug("[模拟盘] 卖出推送外层异常（已吞）: %s", e)
         return out
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘] on_tick 异常（已吞）: %s", e, exc_info=True)

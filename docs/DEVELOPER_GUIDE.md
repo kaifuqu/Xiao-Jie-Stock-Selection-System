@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 开发指南
 
-> **文档版本**：V33.1-DG5（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）
+> **文档版本**：V33.1-DG6（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + **模拟盘买入/卖出企微推送（P6/P6L）** + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）
 > **面向**：要修改本系统代码的人（包括三个月后的你自己）
 > **前置阅读**：[技术白皮书](WHITEPAPER.md) 的第一章（四条铁律）与第十二章（ADR）
 > **核心约定**：本文所有命令以项目根目录 `D:\xiaojie` 为前提；解释器一律用 `_pyenv\venv\Scripts\python.exe`
@@ -652,6 +652,7 @@ def decide_exit(...) -> Dict[str, Any]:
 - **regime 接线**：`core/regime_brake.py` 新增 `should_block()` / `size_multiplier()`；`core/scan/pipeline.py` 在 `mode=enforce` 且 `no_new_buy` 时改走 observation（默认 `shadow`，零行为变化）。
 - **每日喂入**：daemon `20:10` 调 `_job_paper_p6_feed`、`20:15` 调 `_job_paper_p6_longterm_feed`，走 `daemon_hooks.paper_on_p6_signals_safe()` / `paper_on_p6_longterm_signals_safe()`（异常隔离、缺产物空跑）。
 - **P6L 生成/喂入 CLI**：`tools/p6_longterm.py`（产物生成，只读 DB）、`tools/p6_longterm_to_paper.py`（`--dry-run` 预览、`--build` 现生成再喂入）。
+- **买入/卖出企微推送（P6/P6L 同步）**：买入走 `engine._notify_paper_buys_safe()`（`on_signals` 末尾，所有池）；卖出走 `engine._notify_paper_sells_safe()`（`on_tick` 事务后按 `sold_details` 的 `pool` 分组，ATR 分腿与 legacy 全额都会收集）。消息格式由纯函数 `_format_paper_sell_message()` 生成（字段：卖出价/股数/金额/盈亏/出场原因中文/持有天数/战法/剩余现金），原因中文表 `_EXIT_REASON_CN`（含 `P6L_MA60_BREAK` → 「P6L 破 MA60（专属出场）」）。P6L 买入推送显示专属出场口径（不走固定止损/止盈）。开关：`notify_buys` / `notify_sells`（默认 true）+ 全局 `notification.enabled` + 企微总控；异常全吞不影响交易。战法白话标签见 `core/paper_trading/strategy_labels.py`（已含 `P6-01/02/03`、`P6L-01..04`）。测试：`tests/test_paper_notify.py`。
 
 ### 6.5 每一次改动都要问的四个问题
 

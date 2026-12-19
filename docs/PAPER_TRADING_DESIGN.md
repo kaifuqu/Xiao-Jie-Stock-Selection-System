@@ -197,6 +197,16 @@ paper_trading:
 - 与主库同库，遵守 DuckDB 单写者约束：UI 与 daemon 不能同时跑。
 - 模拟盘全部走 data.db_core 连接层，不另开连接，不破单写者规则。
 - 所有 daemon 挂钩点都 try/except 兜底，模拟盘异常不会打断五池扫描和企微推送。
+
+### 7.1 买卖企微推送（2026-12-18，含 P6/P6L）
+
+| 项 | 说明 |
+| --- | --- |
+| 买入推送 | `on_signals` 末尾调 `_notify_paper_buys_safe(pool, details, cfg)`；覆盖 p2/p3/p4/p5/panel/p6_midterm/p6_longterm。字段：股票(代码)/成交时间/买入价/股数/金额/出场规则或止损止盈/战法/剩余现金 |
+| 卖出推送 | `on_tick` 事务后按 `sold_details` 的 `pool` 分组调 `_notify_paper_sells_safe(pool, sells, cfg)`；ATR 分腿与 legacy 全额都收集。字段：股票(代码)/卖出价/股数/金额/盈亏及收益率/出场原因(中文)/持有天数/战法/剩余现金 |
+| P6L 专属口径 | P6L 仓位买入推送显示「P6L 专属 MA60 破位清仓（不走固定止损/止盈）」；`P6L_MA60_BREAK` → 「P6L 破 MA60（专属出场）」 |
+| 开关 | `paper_trading.notify_buys`（默认 true）、`paper_trading.notify_sells`（默认 true）+ `notification.enabled` + `wechat_webhook_url` + 企微总控 |
+| 实现 | `_format_paper_sell_message()`（纯函数，可单测）、`_notify_paper_sells_safe()`、`_notify_paper_sells_from_out()`；异常全吞、`push_markdown_async` 非阻塞 |
 - maintenance_mode=true 时模拟盘任务全部跳过。
 
 ## 8. 测试

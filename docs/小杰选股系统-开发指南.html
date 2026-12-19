@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 开发指南</h2>
-<div class="sub">V33.1-DG5（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）</div>
+<div class="sub">V33.1-DG6（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + 模拟盘买入/卖出企微推送（P6/P6L） + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>一 · 第一天<span class="s">环境与心法</span></a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一·补、状态语义规范（三态 × 三个日期口径）</a>
@@ -146,12 +146,12 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div class="kicker">DEVELOPER GUIDE</div>
 <h1>小杰AI选股系统 Pro<br><span>开发指南</span></h1>
 <p class="lead">怎么改 · 怎么测 · 怎么加战法 · 怎么发布 · 怎么回滚 —— 每个坑都标在前面。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-DG5（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-DG6（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + <b>模拟盘买入/卖出企微推送（P6/P6L）</b> + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）</b></div><div class="meta-chip">面向：<b>要修改本系统代码的人（包括三个月后的你自己）</b></div><div class="meta-chip">前置阅读：<b><a href="小杰选股系统-白皮书.html">技术白皮书</a> 的第一章（四条铁律）与第十二章（ADR）</b></div><div class="meta-chip">核心约定：<b>本文所有命令以项目根目录 <code>D:\xiaojie</code> 为前提；解释器一律用 <code>_pyenv\venv\Scripts\python.exe</code></b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">开发指南 ｜ V33.1-DG5（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）</div>
+<div class="pt-sub">开发指南 ｜ V33.1-DG6（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + 模拟盘买入/卖出企微推送（P6/P6L） + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">一</span><span class="t">第一天</span><span class="s">环境与心法</span></li>
 <li><span class="n" style="--c:#14b8a6">1</span><span class="t">一·补、状态语义规范（三态 × 三个日期口径）</span><span class="s"></span></li>
@@ -723,6 +723,7 @@ def decide_exit(...) -&gt; Dict[str, Any]:
 <li><b>regime 接线</b>：<code>core/regime_brake.py</code> 新增 <code>should_block()</code> / <code>size_multiplier()</code>；<code>core/scan/pipeline.py</code> 在 <code>mode=enforce</code> 且 <code>no_new_buy</code> 时改走 observation（默认 <code>shadow</code>，零行为变化）。</li>
 <li><b>每日喂入</b>：daemon <code>20:10</code> 调 <code>_job_paper_p6_feed</code>、<code>20:15</code> 调 <code>_job_paper_p6_longterm_feed</code>，走 <code>daemon_hooks.paper_on_p6_signals_safe()</code> / <code>paper_on_p6_longterm_signals_safe()</code>（异常隔离、缺产物空跑）。</li>
 <li><b>P6L 生成/喂入 CLI</b>：<code>tools/p6_longterm.py</code>（产物生成，只读 DB）、<code>tools/p6_longterm_to_paper.py</code>（<code>--dry-run</code> 预览、<code>--build</code> 现生成再喂入）。</li>
+<li><b>买入/卖出企微推送（P6/P6L 同步）</b>：买入走 <code>engine._notify_paper_buys_safe()</code>（<code>on_signals</code> 末尾，所有池）；卖出走 <code>engine._notify_paper_sells_safe()</code>（<code>on_tick</code> 事务后按 <code>sold_details</code> 的 <code>pool</code> 分组，ATR 分腿与 legacy 全额都会收集）。消息格式由纯函数 <code>_format_paper_sell_message()</code> 生成（字段：卖出价/股数/金额/盈亏/出场原因中文/持有天数/战法/剩余现金），原因中文表 <code>_EXIT_REASON_CN</code>（含 <code>P6L_MA60_BREAK</code> → 「P6L 破 MA60（专属出场）」）。P6L 买入推送显示专属出场口径（不走固定止损/止盈）。开关：<code>notify_buys</code> / <code>notify_sells</code>（默认 true）+ 全局 <code>notification.enabled</code> + 企微总控；异常全吞不影响交易。战法白话标签见 <code>core/paper_trading/strategy_labels.py</code>（已含 <code>P6-01/02/03</code>、<code>P6L-01..04</code>）。测试：<code>tests/test_paper_notify.py</code>。</li>
 </ul>
 <h3>6.5 每一次改动都要问的四个问题</h3>
 <ol>

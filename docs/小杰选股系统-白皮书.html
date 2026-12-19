@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 技术白皮书</h2>
-<div class="sub">V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="sub">V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>0 · 一页读懂</a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一 · 设计哲学<span class="s">四条铁律</span></a>
@@ -142,12 +142,12 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div class="kicker">TECHNICAL WHITEPAPER</div>
 <h1>小杰AI选股系统 Pro<br><span>技术白皮书</span></h1>
 <p class="lead">为什么这样设计 · 当前状态 · 已知限制 —— 每个数字可追溯，每个样本够不够都明说。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；<b>模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）</b>；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">技术白皮书 ｜ V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="pt-sub">技术白皮书 ｜ V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">0</span><span class="t">一页读懂</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">一</span><span class="t">设计哲学</span><span class="s">四条铁律</span></li>
@@ -1332,6 +1332,21 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <b class="t">§9.2 与 §14.10 讲「规则怎么算」，本节讲「页面怎么展示、哪些列该信、哪些该去归因报告看」。三者口径必须一致——页面文案与执行口径打架，是这套系统最容易误导人的一类 bug（历史上页面曾写 +8% 止盈 / ×1.15 止盈，而引擎早已是 +6%，已修复）。</b>
 </div>
 <hr class="sep">
+<h3>9.11 模拟盘买入/卖出企微推送（与交易同源）</h3>
+<p>成交即推，格式与既有模拟盘推送一致（Markdown、有界线程池 <code>push_markdown_async</code>、非阻塞）：</p>
+<table class="tbl">
+<tr><th>项</th><th>说明</th></tr>
+<tr><td>买入推送</td><td><code>on_signals</code> 末尾 → <code>_notify_paper_buys_safe(pool, details, cfg)</code>；覆盖所有池（<code>p2/p3/p4/p5/panel/p6_midterm/p6_longterm</code>）。字段：股票(代码)/成交时间/买入价/股数/金额/<b>出场规则或止损止盈</b>/战法/剩余现金</td></tr>
+<tr><td>卖出推送</td><td><code>on_tick</code> 事务后 → <code>_notify_paper_sells_safe(pool, sells, cfg)</code>；按 <code>pool</code> 分组（<code>sold_details</code>）。字段：股票(代码)/卖出价/股数/金额/盈亏与收益率/<b>出场原因（中文）</b>/持有天数/战法/剩余现金</td></tr>
+<tr><td>P6L 专属口径</td><td>P6L 仓位的买入推送显示「出场规则：P6L 专属 MA60 破位清仓（不走固定止损/止盈）」；卖出原因 <code>P6L_MA60_BREAK</code> → 「P6L 破 MA60（专属出场）」</td></tr>
+<tr><td>战法白话标签</td><td><code>strategy_labels.py</code> 已登记 <code>P6-01/02/03</code>、<code>P6L-01..04</code>（质量红利低波/低换手低波反转/趋势质量/均线趋势跟随）</td></tr>
+<tr><td>开关</td><td><code>paper_trading.notify_buys</code>（默认 true）、<code>paper_trading.notify_sells</code>（默认 true，2026-12-18 新增）；同时受 <code>notification.enabled</code>、<code>wechat_webhook_url</code>、企微总控 <code>master_control.is_wechat_push_master_enabled()</code> 约束</td></tr>
+<tr><td>异常隔离</td><td>推送全部 <code>try/except</code> 吞掉并写日志，<b>绝不影响</b>交易主链路、扫描与其它推送</td></tr>
+<tr><td>测试</td><td><code>tests/test_paper_notify.py</code>（标签、默认开关、卖出消息格式、P6L 专属原因、未知原因安全回落）</td></tr>
+</table>
+<div class="box note">
+<p>口径一致性：历史成交若在功能上线前已发生，可用 <code>notify_historical_buys</code> 补推买入；卖出推送随每拍 <code>on_tick</code> 的 <code>sold_details</code> 实时触发，不另做补推。</p>
+</div>
 </section>
 <section class="ch" id="sec10" style="--ch:#0369a1">
 <div class="ch-head" style="border-color:#0369a1">

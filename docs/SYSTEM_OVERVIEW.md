@@ -2854,6 +2854,7 @@ P6「中线/波段持仓池」（温斯坦阶段 S2 家族 → 关键点突破 +
 | 含密备份 | `data/runtime/config_versions/*/config.yaml` 密钥值已 scrub 为 `***REDACTED***` |
 | regime 接线 | `core/regime_brake.py` 增加 `should_block()` / `size_multiplier()`；`pipeline.py` 在 `enforce` 且 `no_new_buy` 时该行走 observation（默认 `shadow` 零行为变化） |
 | 每日喂入 | daemon `20:10` P6 中线池、`20:15` P6L 长线池（`paper_on_p6_signals_safe` / `paper_on_p6_longterm_signals_safe`） |
+| 买卖企微推送 | 买入：`on_signals` → `_notify_paper_buys_safe`（全池含 P6/P6L）；卖出：`on_tick` → `_notify_paper_sells_safe`（按池分组，含 P6L 专属原因「P6L 破 MA60」）。字段：价格/股数/金额/盈亏/出场原因/持有天数/战法/剩余现金。开关 `notify_buys`、`notify_sells`（默认 true）；异常隔离、非阻塞 |
 
 ---
 

@@ -95,6 +95,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 受全局通知总闸(notification.enabled)与企微总控(is_wechat_push_master_enabled)双重约束；
     # 置 False 可单独关闭"买入推送"而保留其它推送。
     "notify_buys": True,
+    "notify_sells": True,
     # 【2026-11-19 审计补丁A·规则版本戳】每次改变交易行为的规则上线就 +1（shadow 观察类改动不改版本）。
     # 规则：仓位/订单/净值行都盖 rule_version；归因报表按版本出表、不跨版本合并；
     # 版本切换日即新 cohort 起点（报表用 MIN(trade_date) WHERE rule_version=X 作为 cohort_start）。
@@ -302,6 +303,7 @@ class PaperTradingConfig:
     monitor_interval_sec: int = 30
     quote_stale_deviation_pct: float = 20.0
     notify_buys: bool = True
+    notify_sells: bool = True
     notify_attribution: bool = True
     # 【2026-11-19 审计补丁A】规则版本戳（每次改变交易行为的规则 +1；报表按版本切分）
     # 【P0 2026-11-30】v2026-11-19A → v2026-11-30A（exit_mode=atr + 红牌硬闸 + 卖出冷却上线）
@@ -615,6 +617,7 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             monitor_interval_sec=int(merged.get("monitor_interval_sec", 30)),
             quote_stale_deviation_pct=float(merged.get("quote_stale_deviation_pct", 20.0)),
             notify_buys=bool(merged.get("notify_buys", True)),
+            notify_sells=bool(merged.get("notify_sells", True)),
             notify_attribution=bool(merged.get("notify_attribution", True)),
             # ---- 【2026-11-27】出场阶梯 v3 ----
             exit_mode=safe_exit_mode,

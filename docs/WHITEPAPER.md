@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 技术白皮书
 
-> **文档版本**：V33.1-WP3（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）
+> **文档版本**：V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；**模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）**；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）
 > **对应系统版本**：V33.0（`CHANGELOG.md` 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）
 > **运行口径**：`config.yaml`（唯一事实源）+ `data/quant_data.duckdb`（唯一数据源）
 > **适用范围**：Windows 10/11 单机、Python 3.11（项目内置 `_pyenv/venv`）、DuckDB 单文件库
@@ -1343,6 +1343,22 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 > **§9.2 与 §14.10 讲「规则怎么算」，本节讲「页面怎么展示、哪些列该信、哪些该去归因报告看」。三者口径必须一致——页面文案与执行口径打架，是这套系统最容易误导人的一类 bug（历史上页面曾写 +8% 止盈 / ×1.15 止盈，而引擎早已是 +6%，已修复）。**
 
 ---
+
+### 9.11 模拟盘买入/卖出企微推送（与交易同源）
+
+成交即推，格式与既有模拟盘推送一致（Markdown、有界线程池 `push_markdown_async`、非阻塞）：
+
+| 项 | 说明 |
+| --- | --- |
+| 买入推送 | `on_signals` 末尾 → `_notify_paper_buys_safe(pool, details, cfg)`；覆盖所有池（`p2/p3/p4/p5/panel/p6_midterm/p6_longterm`）。字段：股票(代码)/成交时间/买入价/股数/金额/**出场规则或止损止盈**/战法/剩余现金 |
+| 卖出推送 | `on_tick` 事务后 → `_notify_paper_sells_safe(pool, sells, cfg)`；按 `pool` 分组（`sold_details`）。字段：股票(代码)/卖出价/股数/金额/盈亏与收益率/**出场原因（中文）**/持有天数/战法/剩余现金 |
+| P6L 专属口径 | P6L 仓位的买入推送显示「出场规则：P6L 专属 MA60 破位清仓（不走固定止损/止盈）」；卖出原因 `P6L_MA60_BREAK` → 「P6L 破 MA60（专属出场）」 |
+| 战法白话标签 | `strategy_labels.py` 已登记 `P6-01/02/03`、`P6L-01..04`（质量红利低波/低换手低波反转/趋势质量/均线趋势跟随） |
+| 开关 | `paper_trading.notify_buys`（默认 true）、`paper_trading.notify_sells`（默认 true，2026-12-18 新增）；同时受 `notification.enabled`、`wechat_webhook_url`、企微总控 `master_control.is_wechat_push_master_enabled()` 约束 |
+| 异常隔离 | 推送全部 `try/except` 吞掉并写日志，**绝不影响**交易主链路、扫描与其它推送 |
+| 测试 | `tests/test_paper_notify.py`（标签、默认开关、卖出消息格式、P6L 专属原因、未知原因安全回落） |
+
+> 口径一致性：历史成交若在功能上线前已发生，可用 `notify_historical_buys` 补推买入；卖出推送随每拍 `on_tick` 的 `sold_details` 实时触发，不另做补推。
 
 ## 十、实验与判卷体系（U1~U19）
 
