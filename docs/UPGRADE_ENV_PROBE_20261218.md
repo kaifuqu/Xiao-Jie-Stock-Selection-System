@@ -47,7 +47,7 @@
 | 编号 | 缺口 | 影响 | 处置 |
 |---|---|---|---|
 | G1 | `daily_data` 仅 182 交易日；温斯坦阶段 `compute_series` 需 `MA250 + 25日斜率`（约 ≥276 根） | **P6 中线池结构性选不出票（scanned=0）** | 不改参数；等数据回补/独立研究库筛，再重跑 `tools/p6_midterm.py` |
-| G2 | 独立研究库 5 年数据尚未拉完 | H1–H4 无法进入预注册检验 | 已建 `research/` + 探针 13/13 OK；先拉指数（3 个成功：000300/000905/000852，各 1,212 行，20211220–20261218）+ 5 个最近交易日全 A 日线（27,887 行）；**全量 5 年继续后台断点续传** |
+| G2 | ~~独立研究库 5 年数据尚未拉完~~ → **日线已拉完** | H1–H4 日线级检验可用；扩展因子/事件数据仍缺 | `research/quant_research.duckdb`：**全 A 日线 1,212 个交易日 / 6,378,838 行 / 20211220–20261218 / 0 错误**；指数 3 个（000300/000905/000852）各 1,212 行 = 3,636 行；探针 13/13 OK。**仍缺**：`daily_basic` 全量（dv_ratio/pe/pb/turnover）、财务/预告/解禁逐日数据 → 后续用同脚本扩展拉取 |
 | G3 | `000922.SH`（中证红利全收益）本次探针返回 0 行 | H1 风格对照基准缺数据 | 换窗口/换 `000922.CSI` 或使用红利 ETF/指数替代（需记录来源） |
 | G4 | `forecast` / `suspend_d` 窗口内 0 行、`express` 2 行 | H2/H3 样本不足 | 拉长窗口复核（接口本身 OK） |
 | G5 | `unlock_schedule` 表空、`dim_security.industry` 时效未核 | 解禁/行业中性化结论受限 | 已知缺口，结论须标注 |
@@ -69,9 +69,10 @@
 - [x] `tools/upgrade_guard.py`（自检 OK）与 `tools/upgrade_weekly_digits.py`（已产出周志行）
 
 **可选（数据轨）**
-- [ ] `validate_release.py` 报告/`strategy_audit.py` 重跑：未做 → 标 **BLOCKED/顺延 2027-01 第一周**
-- [x] 独立研究库探针与拉数（部分完成：见 G2）
-- [ ] `tools/research_lowturnover_candidate.py` v0：未做（待 5 年库拉完后）→ 顺延
+- [x] `strategy_audit.py` 已重跑（只读）：注册 69 / 从未触发 24 / 统计交易日 36 / 停用清单 `['P5-07','P5-08','P5-09','P5-17','P5-18']`（`STRATEGY_SCORECARD.md` / `STRATEGY_TRIGGER_DIAG.md` 已刷新）
+- [x] `validate_release.py` 已跑：**verdict=REJECT**（trades=780；未通过项：data_contract、min_sample_years、yearly_stability、pessimistic_expectancy>0、profit_factor、bootstrap_ci_lower>0、max_drawdown、param_robustness、preregistered、multiple_testing、oos_walkforward、human_live_approval）→ 与 go_live_gate allowed=false 一致，符合冻结纪律（不投入真钱）
+- [x] 独立研究库 5 年日线拉取完成：1,212 交易日、6,378,838 行、20211220–20261218、0 错误（指数 3 个×1,212 行）
+- [ ] `tools/research_lowturnover_candidate.py` v0：未做（扩展因子数据 daily_basic/财务/事件 待拉；顺延 2027-01 第一周）
 - [ ] 事件字典 v1 + veto 回放：未做 → 顺延
 
 **最硬一条**

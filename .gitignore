@@ -16,6 +16,9 @@ logs/
 research/*.parquet
 research/probe_*.json
 research/*.log
+research/*.err
+# [2026-12-19] 验证报告运行产物（reports/release_gate_*.json|md）不入库
+reports/
 *.parquet
 _pyenv/
 __pycache__/

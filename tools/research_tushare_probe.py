@@ -170,9 +170,28 @@ def fetch_daily(pro, max_dates: int = 0, years: int = 5) -> Dict[str, Any]:
     if max_dates and max_dates > 0:
         todo = todo[-int(max_dates):]
     out = {"total_dates": len(dates), "pending": len(todo), "fetched": 0, "rows": 0, "errors": 0}
+    err_log = os.path.join(RESEARCH_DIR, "fetch_errors.log")
     for d in todo:
+        df = None
+        last_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                df = pro.daily(trade_date=d)
+                last_err = None
+                break
+            except Exception as e:  # noqa: BLE001 — 限流/网络抖动：退避后重试
+                last_err = e
+                time.sleep(1.0 * (attempt + 1))
+        if df is None and last_err is not None:
+            out["errors"] += 1
+            try:
+                with open(err_log, "a", encoding="utf-8") as f:
+                    f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {d} "
+                            f"{type(last_err).__name__}: {str(last_err)[:150]}\n")
+            except OSError:
+                pass
+            continue
         try:
-            df = pro.daily(trade_date=d)
             n = int(len(df)) if df is not None else 0
             if n:
                 df = df.copy()
@@ -192,8 +211,14 @@ def fetch_daily(pro, max_dates: int = 0, years: int = 5) -> Dict[str, Any]:
             )
             out["fetched"] += 1
             time.sleep(0.25)
-        except Exception:  # noqa: BLE001
+        except Exception as e:  # noqa: BLE001
             out["errors"] += 1
+            try:
+                with open(err_log, "a", encoding="utf-8") as f:
+                    f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} {d} db: "
+                            f"{type(e).__name__}: {str(e)[:150]}\n")
+            except OSError:
+                pass
     con.close()
     return out
 
@@ -205,6 +230,7 @@ def main(argv=None) -> int:
     ap.add_argument("--fetch-daily-max-dates", type=int, default=0, help="按交易日拉全A日线（0=不拉）")
     ap.add_argument("--out-dir", default=RESEARCH_DIR)
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--no-probe", action="store_true", help="跳过 13 个接口探针（仅拉数时更快）")
     args = ap.parse_args(argv)
 
     token, src = _load_token()
@@ -236,7 +262,7 @@ def main(argv=None) -> int:
         return 2
     try:
         pro = ts.pro_api(token)
-        report["probe"] = run_probe(pro, years=args.years)
+        report["probe"] = {"skipped": True} if args.no_probe else run_probe(pro, years=args.years)
         if args.fetch_index:
             report["fetch_index"] = fetch_index(pro, years=args.years)
         if args.fetch_daily_max_dates and args.fetch_daily_max_dates > 0:

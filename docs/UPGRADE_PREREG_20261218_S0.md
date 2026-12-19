@@ -69,5 +69,6 @@
 
 ## 5. 当前研究库状态（2026-12-19）
 - `research/quant_research.duckdb`：Tushare 探针 13/13 接口 OK（`research/probe_20261219.json`，token 来源 `.env:XJ_TUSHARE_TOKEN`，未打印值）。
-- 已启动拉数：见 `research/README.md` 与 `docs/UPGRADE_ENV_PROBE_20261218.md`。
-- 状态：**未完成 5 年拉取前，H1/H2/H3 一律不得进入预注册检验**。
+- **5 年全 A 日线已拉完**：1,212 个交易日、6,378,838 行、20211220–20261218、0 错误；指数 3 个（000300/000905/000852）各 1,212 行 = 3,636 行。
+- **仍缺**：`daily_basic`（dv_ratio/pe_ttm/pb/turnover_rate_f）、财务/预告/解禁等扩展数据；`000922.SH` 探针返回 0 行需换源复核。
+- 状态：**扩展因子/事件数据未拉完前，H1/H2/H3 不得进入正式预注册检验；日线级检查（`validate_release` 已跑）当前 verdict=REJECT，符合冻结纪律（不上真钱）**。
