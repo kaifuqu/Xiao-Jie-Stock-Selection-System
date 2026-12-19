@@ -84,6 +84,7 @@ def run_probe(pro, years: int = 5) -> Dict[str, Any]:
         ),
         "index_daily_000300": lambda: pro.index_daily(ts_code="000300.SH", start_date=start, end_date=end),
         "index_daily_000922": lambda: pro.index_daily(ts_code="000922.SH", start_date=start, end_date=end),
+        "index_daily_000922_csi": lambda: pro.index_daily(ts_code="000922.CSI", start_date=start, end_date=end),
         "dividend": lambda: pro.dividend(ts_code="000001.SZ"),
         "fina_indicator": lambda: pro.fina_indicator(
             ts_code="000001.SZ", start_date=start, end_date=end,
@@ -223,11 +224,101 @@ def fetch_daily(pro, max_dates: int = 0, years: int = 5) -> Dict[str, Any]:
     return out
 
 
+_BASIC_COLS = [
+    "ts_code", "trade_date", "close", "turnover_rate", "turnover_rate_f", "volume_ratio",
+    "pe", "pe_ttm", "pb", "ps", "ps_ttm", "dv_ratio", "dv_ttm",
+    "total_share", "float_share", "free_share", "total_mv", "circ_mv",
+]
+
+
+def fetch_daily_basic(pro, max_dates: int = 0, years: int = 5) -> Dict[str, Any]:
+    """按交易日拉全 A daily_basic（估值/股息/换手/市值；断点续传，失败退避重试）。"""
+    end = datetime.now().strftime("%Y%m%d")
+    start = (datetime.now() - timedelta(days=365 * max(1, int(years)))).strftime("%Y%m%d")
+    cal = pro.trade_cal(exchange="SSE", start_date=start, end_date=end)
+    try:
+        open_mask = cal["is_open"].astype(int) == 1
+        dates = sorted(set(str(x) for x in cal.loc[open_mask, "cal_date"].astype(str)))
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "error": f"trade_cal parse: {type(e).__name__}: {str(e)[:150]}"}
+    con = _research_con()
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS daily_basic ("
+        "ts_code VARCHAR, trade_date VARCHAR, close DOUBLE, turnover_rate DOUBLE, turnover_rate_f DOUBLE, "
+        "volume_ratio DOUBLE, pe DOUBLE, pe_ttm DOUBLE, pb DOUBLE, ps DOUBLE, ps_ttm DOUBLE, "
+        "dv_ratio DOUBLE, dv_ttm DOUBLE, total_share DOUBLE, float_share DOUBLE, free_share DOUBLE, "
+        "total_mv DOUBLE, circ_mv DOUBLE, PRIMARY KEY (ts_code, trade_date))"
+    )
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS research_fetch_log ("
+        "sheet VARCHAR, key VARCHAR, fetched_at VARCHAR, rows BIGINT, PRIMARY KEY (sheet, key))"
+    )
+    done = {str(r[0]) for r in con.execute(
+        "select key from research_fetch_log where sheet='daily_basic'").fetchall()}
+    todo = [d for d in dates if d not in done]
+    if max_dates and max_dates > 0:
+        todo = todo[-int(max_dates):]
+    out = {"total_dates": len(dates), "pending": len(todo), "fetched": 0, "rows": 0, "errors": 0}
+    err_log = os.path.join(RESEARCH_DIR, "fetch_errors.log")
+    for d in todo:
+        df = None
+        last_err: Optional[Exception] = None
+        for attempt in range(3):
+            try:
+                df = pro.daily_basic(trade_date=d)
+                last_err = None
+                break
+            except Exception as e:  # noqa: BLE001
+                last_err = e
+                time.sleep(1.0 * (attempt + 1))
+        if df is None and last_err is not None:
+            out["errors"] += 1
+            try:
+                with open(err_log, "a", encoding="utf-8") as f:
+                    f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} basic {d} "
+                            f"{type(last_err).__name__}: {str(last_err)[:150]}\n")
+            except OSError:
+                pass
+            continue
+        try:
+            n = int(len(df)) if df is not None else 0
+            if n:
+                df = df.copy()
+                df["trade_date"] = df["trade_date"].astype(str)
+                for c in _BASIC_COLS:
+                    if c not in df.columns:
+                        df[c] = None
+                df = df[_BASIC_COLS]
+                con.execute("DELETE FROM daily_basic WHERE trade_date = ?", [d])
+                con.register("_b_df", df)
+                con.execute("INSERT INTO daily_basic SELECT * FROM _b_df")
+                con.unregister("_b_df")
+                out["rows"] += n
+            con.execute(
+                "INSERT OR REPLACE INTO research_fetch_log VALUES ('daily_basic', ?, ?, ?)",
+                [d, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), n],
+            )
+            out["fetched"] += 1
+            time.sleep(0.25)
+        except Exception as e:  # noqa: BLE001
+            out["errors"] += 1
+            try:
+                with open(err_log, "a", encoding="utf-8") as f:
+                    f.write(f"{datetime.now().strftime('%Y-%m-%d %H:%M:%S')} basic-db {d} "
+                            f"{type(e).__name__}: {str(e)[:150]}\n")
+            except OSError:
+                pass
+    con.close()
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="独立研究库 Tushare 探针（只读 API，不碰主库）")
     ap.add_argument("--years", type=int, default=5)
     ap.add_argument("--fetch-index", action="store_true", help="拉主要指数到 research/quant_research.duckdb")
     ap.add_argument("--fetch-daily-max-dates", type=int, default=0, help="按交易日拉全A日线（0=不拉）")
+    ap.add_argument("--fetch-daily-basic-max-dates", type=int, default=0,
+                    help="按交易日拉全A daily_basic（估值/股息/换手/市值；0=不拉）")
     ap.add_argument("--out-dir", default=RESEARCH_DIR)
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--no-probe", action="store_true", help="跳过 13 个接口探针（仅拉数时更快）")
@@ -267,6 +358,9 @@ def main(argv=None) -> int:
             report["fetch_index"] = fetch_index(pro, years=args.years)
         if args.fetch_daily_max_dates and args.fetch_daily_max_dates > 0:
             report["fetch_daily"] = fetch_daily(pro, max_dates=args.fetch_daily_max_dates, years=args.years)
+        if args.fetch_daily_basic_max_dates and args.fetch_daily_basic_max_dates > 0:
+            report["fetch_daily_basic"] = fetch_daily_basic(
+                pro, max_dates=args.fetch_daily_basic_max_dates, years=args.years)
         report["status"] = "OK"
     except Exception as e:  # noqa: BLE001
         report["status"] = "ERROR"
