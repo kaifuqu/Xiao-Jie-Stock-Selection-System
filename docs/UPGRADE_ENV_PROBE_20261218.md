@@ -47,9 +47,9 @@
 | 编号 | 缺口 | 影响 | 处置 |
 |---|---|---|---|
 | G1 | `daily_data` 仅 182 交易日；温斯坦阶段 `compute_series` 需 `MA250 + 25日斜率`（约 ≥276 根） | **P6 中线池结构性选不出票（scanned=0）** | 不改参数；等数据回补/独立研究库筛，再重跑 `tools/p6_midterm.py` |
-| G2 | ~~独立研究库数据未拉完~~ → **日线 + daily_basic + 财务/预告/快报已拉完** | H1/H4a 日线级 + 估值/股息/换手 + 质量因子检验可用；解禁/减持等事件数据仍缺 | `research/quant_research.duckdb`：**全 A 日线 1,212 个交易日 / 6,378,838 行**；**daily_basic 1,212 日 / 6,370,531 行**；**fina_indicator 209,865 行 / forecast 32,066 行 / express 7,758 行**（按报告期 VIP 批量 5 年）；指数 3 个各 1,212 行 = 3,636 行；全部 **0 错误**。**仍缺**：解禁/减持/停牌事件逐日数据（H3 veto）→ 后续用同脚本扩展拉取 |
-| G3 | `000922.SH`（中证红利全收益）本次探针返回 0 行 | H1 风格对照基准缺数据 | 换窗口/换 `000922.CSI` 或使用红利 ETF/指数替代（需记录来源） |
-| G4 | `forecast` / `suspend_d` 窗口内 0 行、`express` 2 行 | H2/H3 样本不足 | 拉长窗口复核（接口本身 OK） |
+| G2 | **已拉完**：5 年日线 + daily_basic + 财务/预告/快报 + 事件/分红/名称历史 | H1/H2/H3 数据底座齐备 | `research/quant_research.duckdb`：日线 1,212 日 / 6,378,838 行；daily_basic 1,212 日 / 6,370,531 行；fina_indicator 209,865 / forecast 32,066 / express 7,758；share_float 707,250 / stk_holdertrade 165,714 / suspend_d 53,875 / namechange 3,419 / dividend 25,125；全部 **0 错误** |
+| G3 | ~~000922.SH 探针 0 行~~ → **已改用 `000922.CSI`** | H1 风格对照基准已就位 | `000922.CSI` 1,212 行 + 红利 ETF `510880.SH`/`515080.SH` 各 1,212 行（`etf_daily`）+ 原 000300/000905/000852 各 1,212 行 |
+| G4 | ~~forecast/suspend_d 窗口内 0 行~~ → **已按 5 年按月分片拉全** | H2/H3 样本已具备 | forecast 32,066 / express 7,758 / suspend_d 53,875 / namechange 3,419 / dividend 25,125 |
 | G5 | `unlock_schedule` 表空、`dim_security.industry` 时效未核 | 解禁/行业中性化结论受限 | 已知缺口，结论须标注 |
 | G6 | akshare / baostock 未装 | 无 token 时无合法 fallback | 需要时 `pip install`（当前 token 可用，暂不装） |
 
@@ -72,8 +72,10 @@
 - [x] `strategy_audit.py` 已重跑（只读）：注册 69 / 从未触发 24 / 统计交易日 36 / 停用清单 `['P5-07','P5-08','P5-09','P5-17','P5-18']`（`STRATEGY_SCORECARD.md` / `STRATEGY_TRIGGER_DIAG.md` 已刷新）
 - [x] `validate_release.py` 已跑：**verdict=REJECT**（trades=780；未通过项：data_contract、min_sample_years、yearly_stability、pessimistic_expectancy>0、profit_factor、bootstrap_ci_lower>0、max_drawdown、param_robustness、preregistered、multiple_testing、oos_walkforward、human_live_approval）→ 与 go_live_gate allowed=false 一致，符合冻结纪律（不投入真钱）
 - [x] 独立研究库 5 年日线拉取完成：1,212 交易日、6,378,838 行、20211220–20261218、0 错误（指数 3 个×1,212 行）
-- [x] `tools/research_lowturnover_candidate.py` v0 原型已跑（只读研究库，**非结论、未预注册签字**）：59 个月、每月 20 只、可投资域 1,217–3,586 只；月均组合毛收益 +0.54%、月均净超额 +1.08%（31/59 月为正）；**2× 成本压力测试后月均净超额 +0.77%（31/59）**。v0 缺口：未计红利税、未过滤 ST、未做涨停买不到/跌停卖不出、未做 block bootstrap CI/多重检验/walk-forward；**不得据此上真钱**（详见 `research/lowturnover_v0_result*.json`）
-- [ ] 事件字典 v1 + veto 回放：未做 → 顺延
+- [x] `tools/research_lowturnover_candidate.py` v1 正式检验口径已跑（只读研究库）：含 ST 过滤（PIT namechange）/ 停牌与涨跌停不可交易 / 红利税（10%–20% 档）/ 20 日均额≥1 亿元 / walk-forward / block bootstrap / DSR / Holm-FDR。**59 个月、月均净超额 +0.95%（31/59 正）、单侧 p=0.184、DSR=0.81、block bootstrap 95% 下界 −0.55%、IS +1.57% / OOS −0.08%、2× 成本 +0.64%**；**未过线 → 未证实，不上真钱**（`research/lowturnover_v1_result*.json`）
+- [x] `tools/research_forward_paper.py` 已建并写入 `forward_paper_nav` 首行（202610/H1/nav=1.019505）；2027-01 起逐月一行
+- [x] S0 预注册已由 kaifu 于 2026-12-19 确认登记（`preregistered_by` 已填；代码指纹已写入 H1 算子规格）
+- [ ] 事件字典 v1 + veto 回放：事件数据（share_float/stk_holdertrade/suspend_d/namechange/dividend）已入库；事件字典文档与 veto 回放脚本仍未做 → 顺延
 
 **最硬一条**
 - [x] 全程零真钱交易、零新增战法、零调参（本轮只补数据管道/生成任务/文档/只读脚本）

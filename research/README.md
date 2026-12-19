@@ -34,7 +34,9 @@
 - **研究库已完成（5 年窗口 20211220–20261218，0 错误）**：
   - `daily_data`：1,212 个交易日、6,378,838 行（全 A 日线）
   - `daily_basic`：1,212 个交易日、6,370,531 行（dv_ratio / pe_ttm / pb / turnover_rate_f / circ_mv 等）
-  - `index_daily`：3 个指数（000300 / 000905 / 000852）各 1,212 行 = 3,636 行
-- **仍缺**：财务/预告/解禁/减持等事件数据（H2/H3）；`000922` 红利全收益探针 0 行待复核。
-- **原型 v0**：`tools/research_lowturnover_candidate.py` 已在研究库跑通（59 个月 / 每月 20 只 / 月均净超额 +1.08%，2× 成本 +0.77%）——**仅阶段 A 预备观察，非结论**；未计红利税、未过滤 ST、未做 walk-forward/CI/多重检验。结果见 `lowturnover_v0_result*.json`。
-- 详见 `docs/UPGRADE_ENV_PROBE_20261218.md`。
+  - `fina_indicator` 209,865 / `forecast` 32,066 / `express` 7,758（财务/预告/快报）
+  - `share_float` 707,250 / `stk_holdertrade` 165,714 / `suspend_d` 53,875 / `namechange` 3,419 / `dividend` 25,125（H3 事件/分红/ST 名称历史）
+  - `index_daily` 4,848 行（000300 / 000905 / 000852 / **000922.CSI 中证红利全收益**，各 1,212）；`etf_daily` 2,424 行（红利 ETF 510880/515080 各 1,212）
+- **原型 v1（正式检验口径）**：`tools/research_lowturnover_candidate.py` 含 ST 过滤 / 停牌涨跌停 / 红利税 / walk-forward / block bootstrap / DSR / Holm-FDR。59 个月、月均净超额 +0.95%（31/59 正）、p=0.184、CI 95% 下界 −0.55%、IS +1.57% / OOS −0.08%、2× 成本 +0.64% → **未过线，未证实，不上真钱**。结果见 `lowturnover_v1_result*.json`。
+- **前进虚拟组合**：`tools/research_forward_paper.py` 写 `forward_paper_nav`（202610/H1/nav=1.019505 已写入），2027-01 起逐月一行。
+- 详见 `docs/UPGRADE_ENV_PROBE_20261218.md` 与 `docs/UPGRADE_PREREG_20261218_S0.md`。

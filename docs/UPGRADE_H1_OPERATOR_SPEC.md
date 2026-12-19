@@ -1,8 +1,8 @@
 # UPGRADE_H1_OPERATOR_SPEC — H1–H3 / H4a / H4b 算子规格（四行写死 + 代码指纹）
 
-> 依据：`docs/FINAL_UPGRADE_PLAN_20261218.md` §5.4｜状态：**规格草稿（签名前冻结；阈值属候选默认，预注册签字时写死）**
-> 代码指纹：**PENDING** —— 原型脚本 `tools/research_lowturnover_candidate.py` 尚未实现；实现并 commit 后在此登记
-> 相关源码 sha256（预注册前必须记录）：`PENDING`
+> 依据：`docs/FINAL_UPGRADE_PLAN_20261218.md` §5.4｜状态：**v1 原型已跑（2026-12-19），统计未过线：p=0.184 / block bootstrap 95% 下界 −0.55% / OOS −0.08%；结论=未证实，不放行、不上真钱**
+> 代码指纹：`tools/research_lowturnover_candidate.py` sha256 = `97fef6ca65cc8b0e6ea451e45ac80daa8d28840398ce7a993325f90d31c79076`
+> 相关源码 sha256：`tools/research_forward_paper.py` = `10b59c8394c959a903474967ee1aa277b3fd919d3af8c4949f899d521d7832e9`；改其中任一行 = 新试验（进 trial log）
 
 ## H1 · 质量红利低波低换手（主线，分支 C fallback）
 

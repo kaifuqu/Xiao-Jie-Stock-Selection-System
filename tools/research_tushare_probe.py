@@ -110,7 +110,7 @@ _INDEX_COLS = ["ts_code", "trade_date", "open", "high", "low", "close", "pre_clo
 _DAILY_COLS = ["ts_code", "trade_date", "open", "high", "low", "close", "pre_close", "pct_chg", "vol", "amount"]
 
 
-def fetch_index(pro, years: int = 5, codes=("000300.SH", "000905.SH", "000852.SH", "000922.SH")) -> Dict[str, Any]:
+def fetch_index(pro, years: int = 5, codes=("000300.SH", "000905.SH", "000852.SH", "000922.CSI")) -> Dict[str, Any]:
     end = datetime.now().strftime("%Y%m%d")
     start = (datetime.now() - timedelta(days=365 * max(1, int(years)))).strftime("%Y%m%d")
     con = _research_con()
@@ -387,10 +387,120 @@ def fetch_fin_events(pro, years: int = 5) -> Dict[str, Any]:
     return out
 
 
+def _month_ranges(years: int = 5):
+    """最近 years 年的按月区间（YYYYMMDD, YYYYMMDD），用于事件/分红分片拉取避免行数上限。"""
+    import calendar
+
+    today = datetime.now()
+    y0 = today.year - max(1, int(years))
+    out = []
+    for y in range(y0, today.year + 1):
+        for m in range(1, 13):
+            if (y, m) > (today.year, today.month):
+                break
+            start = f"{y}{m:02d}01"
+            end = f"{y}{m:02d}{calendar.monthrange(y, m)[1]:02d}"
+            out.append((start, end))
+    return out
+
+
+def fetch_etf(pro, years: int = 5, codes=("510880.SH", "515080.SH")) -> Dict[str, Any]:
+    """拉红利 ETF 日线（fund_daily）到研究库 etf_daily 表（对称基准）。"""
+    import pandas as pd
+
+    end = datetime.now().strftime("%Y%m%d")
+    start = (datetime.now() - timedelta(days=365 * max(1, int(years)))).strftime("%Y%m%d")
+    con = _research_con()
+    con.execute(
+        "CREATE TABLE IF NOT EXISTS research_fetch_log ("
+        "sheet VARCHAR, key VARCHAR, fetched_at VARCHAR, rows BIGINT, PRIMARY KEY (sheet, key))"
+    )
+    out: Dict[str, Any] = {}
+    first = True
+    for code in codes:
+        try:
+            df = _call_retry(lambda code=code: pro.fund_daily(ts_code=code, start_date=start, end_date=end))
+            if df is None or len(df) == 0:
+                out[code] = {"ok": True, "rows": 0}
+                continue
+            df = df.copy()
+            df["trade_date"] = df["trade_date"].astype(str)
+            con.register("_etf_df", df)
+            if first:
+                con.execute("CREATE OR REPLACE TABLE etf_daily AS SELECT * FROM _etf_df")
+                first = False
+            else:
+                con.execute("DELETE FROM etf_daily WHERE ts_code = ?", [code])
+                con.execute("INSERT INTO etf_daily BY NAME SELECT * FROM _etf_df")
+            con.unregister("_etf_df")
+            con.execute(
+                "INSERT OR REPLACE INTO research_fetch_log VALUES (?, ?, ?, ?)",
+                ["etf_daily", code, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), int(len(df))],
+            )
+            out[code] = {"ok": True, "rows": int(len(df))}
+        except Exception as e:  # noqa: BLE001
+            out[code] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:150]}"}
+    con.close()
+    return out
+
+
+def fetch_events(pro, years: int = 5) -> Dict[str, Any]:
+    """拉 H3 事件/分红/ST 名称历史到研究库（按月分片，幂等重建表）。
+
+    - share_float   解禁          （单季有 10000 行上限 → 按月分片）
+    - stk_holdertrade 股东增减持   （按月分片）
+    - suspend_d     停复牌        （按月分片）
+    - namechange    名称历史(ST)  （按月分片）
+    - dividend      分红送配      （单年 2000 行上限 → 按月分片）
+    """
+    import pandas as pd
+
+    ranges = _month_ranges(years)
+    con = _research_con()
+    endpoints = {
+        "share_float": lambda s, e: pro.share_float(start_date=s, end_date=e),
+        "stk_holdertrade": lambda s, e: pro.stk_holdertrade(start_date=s, end_date=e),
+        "suspend_d": lambda s, e: pro.suspend_d(start_date=s, end_date=e),
+        "namechange": lambda s, e: pro.namechange(start_date=s, end_date=e),
+        "dividend": lambda s, e: pro.dividend(start_date=s, end_date=e),
+    }
+    out: Dict[str, Any] = {}
+    for tbl, call in endpoints.items():
+        dfs = []
+        errs = []
+        for s, e in ranges:
+            try:
+                df = _call_retry(lambda s=s, e=e, call=call: call(s, e))
+                if df is not None and len(df):
+                    dfs.append(df)
+            except Exception as ex:  # noqa: BLE001
+                errs.append(f"{s}: {type(ex).__name__}: {str(ex)[:80]}")
+        if dfs:
+            try:
+                all_df = pd.concat(dfs, ignore_index=True, sort=False).drop_duplicates()
+                con.register("_evt_df", all_df)
+                con.execute(f"CREATE OR REPLACE TABLE {tbl} AS SELECT * FROM _evt_df")
+                con.unregister("_evt_df")
+                con.execute(
+                    "INSERT OR REPLACE INTO research_fetch_log VALUES (?, 'all', ?, ?)",
+                    [tbl, datetime.now().strftime("%Y-%m-%d %H:%M:%S"), int(len(all_df))],
+                )
+                out[tbl] = {"ok": True, "rows": int(len(all_df)), "errors": errs[:3]}
+            except Exception as ex:  # noqa: BLE001
+                out[tbl] = {"ok": False, "error": f"{type(ex).__name__}: {str(ex)[:150]}"}
+        else:
+            out[tbl] = {"ok": False, "rows": 0, "errors": errs[:3]}
+    con.close()
+    return out
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="独立研究库 Tushare 探针（只读 API，不碰主库）")
     ap.add_argument("--years", type=int, default=5)
     ap.add_argument("--fetch-index", action="store_true", help="拉主要指数到 research/quant_research.duckdb")
+    ap.add_argument("--fetch-etf", action="store_true", help="拉红利 ETF（510880/515080）日线")
+    ap.add_argument("--fetch-events", action="store_true",
+                    help="拉 H3 事件/分红/名称历史（share_float/stk_holdertrade/suspend_d/namechange/dividend）")
     ap.add_argument("--fetch-daily-max-dates", type=int, default=0, help="按交易日拉全A日线（0=不拉）")
     ap.add_argument("--fetch-daily-basic-max-dates", type=int, default=0,
                     help="按交易日拉全A daily_basic（估值/股息/换手/市值；0=不拉）")
@@ -433,6 +543,10 @@ def main(argv=None) -> int:
         report["probe"] = {"skipped": True} if args.no_probe else run_probe(pro, years=args.years)
         if args.fetch_index:
             report["fetch_index"] = fetch_index(pro, years=args.years)
+        if args.fetch_etf:
+            report["fetch_etf"] = fetch_etf(pro, years=args.years)
+        if args.fetch_events:
+            report["fetch_events"] = fetch_events(pro, years=args.years)
         if args.fetch_daily_max_dates and args.fetch_daily_max_dates > 0:
             report["fetch_daily"] = fetch_daily(pro, max_dates=args.fetch_daily_max_dates, years=args.years)
         if args.fetch_daily_basic_max_dates and args.fetch_daily_basic_max_dates > 0:

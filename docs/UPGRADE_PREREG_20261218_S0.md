@@ -1,6 +1,6 @@
 # UPGRADE_PREREG_20261218_S0 — 预注册 S0（低换手 fallback · 两段式）
 
-> 状态：**骨架/未签字**（`preregistered_by` 留空，待本人签字后才生效）。
+> 状态：**已由 kaifu 于 2026-12-19 确认登记（系统代录，日期 2026-12-18 预注册口径）**；后续改判据/窗口/基准必须走 `docs/deviation_log.md` 24h 冷静期。
 > 依据：`docs/FINAL_UPGRADE_PLAN_20261218.md` v4 附录 B；本文件合并「预注册 S0 + 指标定义 + 数据前提 + 附录 B/C 口径」。
 > **2026 年内不设结果判据**：2027-01-25 只是「数据与复现检查点」，不是放行日。
 
@@ -51,7 +51,7 @@
   "two_stage": "阶段 A 历史 walk-forward（2019–2025）只决定是否进入前进观察，不得放行；阶段 B 前进样本（>2026-12-18）唯一放行依据；H1/H4a/H4b forward-test = 月末虚拟组合净值序列（tools/research_forward_paper.py，写 research/ 独立表 forward_paper_nav，2027-01 起逐月一行），与旧模拟盘 paper_equity_daily 分开存放、不得互相替代",
   "not_testable_rule": "数据不满足 data_premise → 结论只能写 NOT-TESTABLE；不得降级判据、不得改窗口、不得改基准",
   "status_2026": "本年度只交付：独立研究库（≥5 年 Tushare 数据）+ 脚本骨架 + 数据缺口清单 + 数据质量体检；不设结果判据",
-  "preregistered_by": "",
+  "preregistered_by": "kaifu（2026-12-19 确认，系统代录）",
   "date": "2026-12-18"
 }
 ```
@@ -72,6 +72,8 @@
 - **5 年全 A 日线已拉完**：1,212 个交易日、6,378,838 行、20211220–20261218、0 错误；指数 3 个（000300/000905/000852）各 1,212 行 = 3,636 行。
 - **5 年 daily_basic 已拉完**：1,212 个交易日、6,370,531 行、20211220–20261218、0 错误（dv_ratio 非空 5,561,176 / pe_ttm 4,847,080 / pb 6,326,168 / turnover_rate_f、circ_mv 全覆盖）。
 - **5 年财务/预告/快报已拉完（VIP 按报告期批量）**：`fina_indicator` 209,865 行、`forecast` 32,066 行、`express` 7,758 行（0 错误）。
-- **仍缺**：解禁（`share_float`）/减持（`stk_holdertrade`）等事件全量（需逐股，H3 veto）；`000922.SH` 探针返回 0 行需换源复核（`000922.CSI` 待补测）。
-- 状态：**H3 事件 veto 所需全量数据未拉完前，H3 不得进入正式预注册检验；H1/H2 日线+估值+基本面数据已具备做阶段 A 预备研究（尚未预注册签字，不设结果判据、不上真钱）**。
-- 已跑 `tools/research_lowturnover_candidate.py` v0 原型（**仅预备观察，非结论**）：59 个月、月均净超额 +1.08%（31/59 月为正），2× 成本压力后 +0.77%；v0 未计红利税/未过滤 ST/未做涨停买不到跌停卖不出/未做 block bootstrap CI 与多重检验。**正式检验前须补齐这些与预注册签字**。
+- **5 年 H3 事件/分红/名称历史已拉完**：`share_float` 707,250 行、`stk_holdertrade` 165,714 行、`suspend_d` 53,875 行、`namechange` 3,419 行、`dividend` 25,125 行（0 错误）。
+- **指数与 ETF 对称基准已拉完**：`000922.CSI`（中证红利全收益）1,212 行；红利 ETF `510880.SH`、`515080.SH` 各 1,212 行（`etf_daily`）；配合 `000300.SH/000905.SH/000852.SH`。
+- **仍缺**：`000922.SH` 代码返回 0 行（已改用 `000922.CSI`）；无逐笔/L2 数据（不做微观结构）；`unlock_schedule` 主库空表（研究库用 `share_float` 替代）。
+- **v1 正式检验口径已跑（`tools/research_lowturnover_candidate.py`，含 ST 过滤 / 涨跌停停牌 / 红利税 / walk-forward / block bootstrap / DSR / Holm-FDR）**：59 个月、月均净超额 **+0.95%**（31/59 正）、单侧 p=**0.184**、DSR=0.81、block bootstrap 95% 下界 **−0.55%**、样本内 +1.57% / **样本外 −0.08%**、2× 成本 +0.64%；**未过线（p>0.05、CI 下界<0、OOS 为负）→ 结论只能是「未证实/不可放行」，不上真钱**。
+- **前进虚拟组合机制已建**：`tools/research_forward_paper.py` 已写 `forward_paper_nav` 首行（202610，H1，nav=1.019505）；2027-01 起逐月落一行，≥32 独立月才谈放行。
