@@ -1898,6 +1898,54 @@ def _job_paper_daily_review() -> None:
         return False
 
 
+def _is_last_trading_day_of_month() -> bool:
+    """是否当月最后一个交易日（在线 trade_cal 优先；失败按「当月最后工作日」兜底）。"""
+    try:
+        from datetime import date as _date, timedelta as _td
+        import calendar as _cal
+        import data.fetcher as data_fetcher
+
+        today = _now_bj().strftime("%Y%m%d")
+        y, m = int(today[:4]), int(today[4:6])
+        if getattr(data_fetcher, "pro", None) is not None:
+            cal = data_fetcher.retry_api(data_fetcher.pro.trade_cal)(
+                exchange="SSE", is_open="1", start_date=today,
+                end_date=f"{y}{m:02d}{_cal.monthrange(y, m)[1]:02d}",
+            )
+            if cal is not None and len(cal):
+                ds = [str(x).replace("-", "")[:8] for x in cal["cal_date"].tolist()]
+                if ds:
+                    return max(ds) == today
+        d = _date(y, m, _cal.monthrange(y, m)[1])
+        while d.weekday() >= 5:
+            d -= _td(days=1)
+        return d.strftime("%Y%m%d") == today
+    except Exception as e:  # noqa: BLE001
+        logger.debug("[研究前进组合] 月末交易日判断失败（不执行）: %s", e)
+        return False
+
+
+def _job_research_forward_paper_monthly() -> None:
+    """月末最后交易日 15:20：H1 前进虚拟组合净值 → research/forward_paper_nav。
+
+    只读研究库（先增量刷新新交易日 daily/daily_basic）、只写 research/ 独立表；
+    不碰主库 / config.yaml / 交易主链；异常全吞。
+    """
+    if _maintenance_mode_skip("研究前进组合(月末)"):
+        return
+    if not _barrier_trading_day_or_skip("研究前进组合(月末)"):
+        return
+    try:
+        if not _is_last_trading_day_of_month():
+            return
+        from tools import research_forward_paper as _rfp
+
+        out = _rfp.run_forward(strategy="H1", refresh=True)
+        logger.info("[研究前进组合] 月末记录: %s", str(out)[:300])
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[研究前进组合] 月末记录异常（已吞）: %s", e)
+
+
 def _job_daily_pulse() -> None:
     """15:12 每日一句话（负期望止血 + 数据健康）。只读状态文件，不碰库。"""
     if _maintenance_mode_skip("每日一句话"):
@@ -5781,6 +5829,8 @@ def register_schedules() -> None:
     # 二者都是只读研究输出，幂等按日期去重（catchup 重跑不重复轰炸），异常全吞不影响主链路。
     _register_bj_daily("15:10", _job_paper_daily_review, "模拟盘盘后复盘", catchup_minutes=120)
     _register_bj_daily("15:12", _job_daily_pulse, "每日一句话", catchup_minutes=120)
+    # 【2026-12-19】月末最后交易日 15:20：H1 前进虚拟组合净值 → research/forward_paper_nav（只读研究库）
+    _register_bj_daily("15:20", _job_research_forward_paper_monthly, "研究前进组合(月末)", catchup_minutes=180)
     # 一次性补推：启动后延迟 90 秒，把当日已成交但未推送过的买入补推一条企微汇总。
     # 幂等（状态文件按日期去重），跨重启不会重复补推。
     schedule.every(90).seconds.do(_job_paper_buy_backfill_once)

@@ -1,0 +1,119 @@
+{
+ "ok": true,
+ "generated_at": "2026-12-19 15:30:53",
+ "lookback_days": 30,
+ "n_trades": 1180,
+ "n_events": 61432,
+ "event_type_counts": {
+  "name_st": 930,
+  "unlock_share_float": 21371,
+  "holder_reduce": 23785,
+  "earnings_warning_negative": 15344,
+  "dividend_cancel": 2
+ },
+ "veto": {
+  "n_trades": 1180,
+  "n_vetoed": 31,
+  "n_vetoed_loss": 12,
+  "n_vetoed_win": 19,
+  "avoided_loss_pct": 49.087,
+  "missed_gain_pct": 76.062,
+  "net_avoided_pct": -26.975,
+  "veto_precision": 0.3871,
+  "baseline_loss_rate_kept": 0.497,
+  "precision_excess_vs_baseline": -0.1099,
+  "by_event_type": {
+   "earnings_warning_negative": {
+    "n": 6,
+    "n_loss": 3,
+    "net_avoided_pct": 5.857
+   },
+   "holder_reduce": {
+    "n": 17,
+    "n_loss": 5,
+    "net_avoided_pct": -26.072
+   },
+   "unlock_share_float": {
+    "n": 8,
+    "n_loss": 4,
+    "net_avoided_pct": -6.76
+   }
+  },
+  "examples": [
+   {
+    "code": "601766.SH",
+    "entry_date": "20220505",
+    "pnl_pct": 0.085,
+    "event_type": "earnings_warning_negative",
+    "event_date": "20220413"
+   },
+   {
+    "code": "600018.SH",
+    "entry_date": "20220901",
+    "pnl_pct": 1.528,
+    "event_type": "holder_reduce",
+    "event_date": "20220830"
+   },
+   {
+    "code": "601166.SH",
+    "entry_date": "20221010",
+    "pnl_pct": -9.322,
+    "event_type": "holder_reduce",
+    "event_date": "20221001"
+   },
+   {
+    "code": "601229.SH",
+    "entry_date": "20221201",
+    "pnl_pct": -1.805,
+    "event_type": "unlock_share_float",
+    "event_date": "20221111"
+   },
+   {
+    "code": "601077.SH",
+    "entry_date": "20230103",
+    "pnl_pct": 1.666,
+    "event_type": "holder_reduce",
+    "event_date": "20221224"
+   },
+   {
+    "code": "601857.SH",
+    "entry_date": "20230103",
+    "pnl_pct": 3.693,
+    "event_type": "holder_reduce",
+    "event_date": "20221210"
+   },
+   {
+    "code": "601009.SH",
+    "entry_date": "20230504",
+    "pnl_pct": -9.533,
+    "event_type": "unlock_share_float",
+    "event_date": "20230418"
+   },
+   {
+    "code": "601919.SH",
+    "entry_date": "20230504",
+    "pnl_pct": -6.087,
+    "event_type": "earnings_warning_negative",
+    "event_date": "20230411"
+   },
+   {
+    "code": "601998.SH",
+    "entry_date": "20230504",
+    "pnl_pct": 0.776,
+    "event_type": "holder_reduce",
+    "event_date": "20230429"
+   },
+   {
+    "code": "600919.SH",
+    "entry_date": "20230601",
+    "pnl_pct": -0.985,
+    "event_type": "holder_reduce",
+    "event_date": "20230516"
+   }
+  ],
+  "lookback_days": 30,
+  "note": "shadow 回放，仅研究；不等于建议 enforce。"
+ },
+ "dict_version": "EVENT_DICT_V1",
+ "note": "影子回放（shadow）；不自动进交易路径、不构成结论；enforce 需预注册+影子差集显著(FDR/DSR)后由人决定"
+}

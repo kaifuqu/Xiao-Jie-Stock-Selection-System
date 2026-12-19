@@ -285,7 +285,8 @@ def _stats(monthly: List[Dict[str, Any]]) -> Dict[str, Any]:
 
 
 def run(db: str = DEFAULT_DB, top_n: int = 20, cost_mult: float = 1.0,
-        start: Optional[str] = None, end: Optional[str] = None) -> Dict[str, Any]:
+        start: Optional[str] = None, end: Optional[str] = None,
+        include_trades: bool = False) -> Dict[str, Any]:
     con = _connect(db)
     dates = _trade_dates(con)
     if not dates:
@@ -427,6 +428,7 @@ def run(db: str = DEFAULT_DB, top_n: int = 20, cost_mult: float = 1.0,
         # ---- 月度收益（含费用/滑点/红利税）----
         rets = []
         div_tax_total = 0.0
+        trade_recs = []
         for c in picks:
             pi = end_row[c][0]
             po = px_out[c]
@@ -454,6 +456,13 @@ def run(db: str = DEFAULT_DB, top_n: int = 20, cost_mult: float = 1.0,
             div_tax_total += tax
             net = (shares * sell_px - comm_s - stamp - transfer - tax) - (cost + comm_b)
             rets.append(net / cost)
+            if include_trades:
+                trade_recs.append({
+                    "code": str(c),
+                    "entry_date": entry_day,
+                    "exit_date": exd_actual,
+                    "pnl_pct": round((net / cost) * 100.0, 4),
+                })
         if not rets:
             continue
         port_ret = sum(rets) / len(rets)
@@ -491,6 +500,7 @@ def run(db: str = DEFAULT_DB, top_n: int = 20, cost_mult: float = 1.0,
             "portfolio_ret": round(port_ret, 6),
             "benchmark_ret": (round(bench_ret, 6) if bench_ret is not None else None),
             "excess_ret": (round(port_ret - bench_ret, 6) if bench_ret is not None else None),
+            **({"trades": trade_recs} if include_trades else {}),
             "skipped_limit_up": skipped_limit,
             "skipped_suspend": skipped_suspend,
             "dividend_tax_total": round(div_tax_total, 2),
@@ -524,9 +534,11 @@ def main(argv=None) -> int:
     ap.add_argument("--start", default="")
     ap.add_argument("--end", default="")
     ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--include-trades", action="store_true", help="月度结果附带逐笔交易明细")
     args = ap.parse_args(argv)
     res = run(db=args.db, top_n=args.top, cost_mult=args.cost_mult,
-              start=(args.start or None), end=(args.end or None))
+              start=(args.start or None), end=(args.end or None),
+              include_trades=bool(args.include_trades))
     try:
         os.makedirs(os.path.dirname(args.out), exist_ok=True)
         with open(args.out, "w", encoding="utf-8") as f:

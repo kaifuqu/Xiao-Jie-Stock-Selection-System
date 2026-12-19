@@ -38,5 +38,8 @@
   - `share_float` 707,250 / `stk_holdertrade` 165,714 / `suspend_d` 53,875 / `namechange` 3,419 / `dividend` 25,125（H3 事件/分红/ST 名称历史）
   - `index_daily` 4,848 行（000300 / 000905 / 000852 / **000922.CSI 中证红利全收益**，各 1,212）；`etf_daily` 2,424 行（红利 ETF 510880/515080 各 1,212）
 - **原型 v1（正式检验口径）**：`tools/research_lowturnover_candidate.py` 含 ST 过滤 / 停牌涨跌停 / 红利税 / walk-forward / block bootstrap / DSR / Holm-FDR。59 个月、月均净超额 +0.95%（31/59 正）、p=0.184、CI 95% 下界 −0.55%、IS +1.57% / OOS −0.08%、2× 成本 +0.64% → **未过线，未证实，不上真钱**。结果见 `lowturnover_v1_result*.json`。
-- **前进虚拟组合**：`tools/research_forward_paper.py` 写 `forward_paper_nav`（202610/H1/nav=1.019505 已写入），2027-01 起逐月一行。
+- **H3 事件字典 v1 + veto 影子回放**（`docs/UPGRADE_EVENT_DICT_V1.md` + `tools/research_event_veto_shadow.py`）：61,432 负向事件；H1 v1 1,180 笔交易 vetoed=31、precision 0.3871 < 基线 0.497、net_avoided −26.98 → **v1 阈值无效，仅 shadow**（`event_veto_shadow_result.json`）。
+- **H2 PEAD 预备原型 v0**（`tools/research_pead_candidate.py`）：59 个月净超额 −0.60%（p=0.87，CI 下界 −1.35%）→ 未过线（`pead_v0_result.json`）。
+- **H4a 多因子等权 / H4b 指数动量轮动 v0**（`tools/research_h4_candidates.py`）：H4a +0.38%（p=0.358，CI 下界 −1.04%）、H4b −0.87%（p=0.85，CI 下界 −2.34%）→ 均未过线（`h4a_v0_result.json` / `h4b_v0_result.json`）。
+- **前进虚拟组合**：`tools/research_forward_paper.py` 写 `forward_paper_nav`（202610/H1/nav=1.019505 已写入），带 `--refresh` 增量刷新；已挂到 daemon **每月最后交易日 15:20**（只读研究库）。
 - 详见 `docs/UPGRADE_ENV_PROBE_20261218.md` 与 `docs/UPGRADE_PREREG_20261218_S0.md`。

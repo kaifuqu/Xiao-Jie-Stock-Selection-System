@@ -1,0 +1,604 @@
+{
+ "ok": true,
+ "variant": "H4b_index_momentum",
+ "params": {
+  "indices": [
+   "000300.SH",
+   "000905.SH",
+   "000852.SH",
+   "000922.CSI"
+  ],
+  "lookback_days": 120,
+  "cost_mult": 1.0
+ },
+ "summary": {
+  "months": 53,
+  "mean_portfolio_ret": -0.006826,
+  "mean_excess_ret": -0.008731,
+  "std_excess_ret": 0.061307,
+  "positive_excess_months": 25,
+  "p_value_one_sided": 0.850093,
+  "dsr": 0.15221,
+  "block_bootstrap": {
+   "ok": true,
+   "n_months": 53,
+   "block_len": 3,
+   "n_boot": 5000,
+   "mean": -0.008731,
+   "ci_95_two_sided": [
+    -0.026535,
+    0.004703
+   ],
+   "lower_95_one_sided": -0.023378
+  },
+  "note": "Plan B 预备原型 v0（未预注册、无结果判据、不构成投资结论）"
+ },
+ "summary_is": {
+  "months": 31,
+  "mean_portfolio_ret": -0.014915,
+  "mean_excess_ret": -0.014664,
+  "std_excess_ret": 0.072016,
+  "positive_excess_months": 15,
+  "p_value_one_sided": 0.871546,
+  "dsr": 0.132362
+ },
+ "summary_oos": {
+  "months": 22,
+  "mean_portfolio_ret": 0.004571,
+  "mean_excess_ret": -0.000371,
+  "std_excess_ret": 0.042101,
+  "positive_excess_months": 10,
+  "p_value_one_sided": 0.516491,
+  "dsr": 0.483888
+ },
+ "block_bootstrap": {
+  "ok": true,
+  "n_months": 53,
+  "block_len": 3,
+  "n_boot": 5000,
+  "mean": -0.008731,
+  "ci_95_two_sided": [
+   -0.026535,
+   0.004703
+  ],
+  "lower_95_one_sided": -0.023378
+ },
+ "picks_count": {
+  "000852.SH": 13,
+  "000922.CSI": 13,
+  "000300.SH": 3,
+  "000905.SH": 10
+ },
+ "monthly": [
+  {
+   "signal_day": "20220630",
+   "entry_day": "20220701",
+   "exit_day": "20220801",
+   "pick": "CASH",
+   "pick_mom120": -0.0105,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.030168,
+   "excess_ret": 0.030168
+  },
+  {
+   "signal_day": "20220729",
+   "entry_day": "20220801",
+   "exit_day": "20220901",
+   "pick": "000852.SH",
+   "pick_mom120": 0.0226,
+   "portfolio_ret": -0.050906,
+   "benchmark_ret": -0.018258,
+   "excess_ret": -0.032648
+  },
+  {
+   "signal_day": "20220831",
+   "entry_day": "20220901",
+   "exit_day": "20221010",
+   "pick": "CASH",
+   "pick_mom120": -0.0158,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.062674,
+   "excess_ret": 0.062674
+  },
+  {
+   "signal_day": "20220930",
+   "entry_day": "20221010",
+   "exit_day": "20221101",
+   "pick": "CASH",
+   "pick_mom120": -0.0685,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.024565,
+   "excess_ret": 0.024565
+  },
+  {
+   "signal_day": "20221031",
+   "entry_day": "20221101",
+   "exit_day": "20221201",
+   "pick": "000852.SH",
+   "pick_mom120": 0.0781,
+   "portfolio_ret": 0.052291,
+   "benchmark_ret": 0.090857,
+   "excess_ret": -0.038566
+  },
+  {
+   "signal_day": "20221130",
+   "entry_day": "20221201",
+   "exit_day": "20230103",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0064,
+   "portfolio_ret": -0.046002,
+   "benchmark_ret": -0.042041,
+   "excess_ret": -0.00396
+  },
+  {
+   "signal_day": "20221230",
+   "entry_day": "20230103",
+   "exit_day": "20230201",
+   "pick": "CASH",
+   "pick_mom120": -0.0305,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": 0.068654,
+   "excess_ret": -0.068654
+  },
+  {
+   "signal_day": "20230131",
+   "entry_day": "20230201",
+   "exit_day": "20230301",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0362,
+   "portfolio_ret": 0.025936,
+   "benchmark_ret": 0.008442,
+   "excess_ret": 0.017493
+  },
+  {
+   "signal_day": "20230228",
+   "entry_day": "20230301",
+   "exit_day": "20230403",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0386,
+   "portfolio_ret": -0.016079,
+   "benchmark_ret": -0.007104,
+   "excess_ret": -0.008974
+  },
+  {
+   "signal_day": "20230331",
+   "entry_day": "20230403",
+   "exit_day": "20230504",
+   "pick": "000852.SH",
+   "pick_mom120": 0.1039,
+   "portfolio_ret": -0.028222,
+   "benchmark_ret": -0.004186,
+   "excess_ret": -0.024036
+  },
+  {
+   "signal_day": "20230428",
+   "entry_day": "20230504",
+   "exit_day": "20230601",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.1572,
+   "portfolio_ret": -0.036361,
+   "benchmark_ret": -0.036328,
+   "excess_ret": -3.3e-05
+  },
+  {
+   "signal_day": "20230531",
+   "entry_day": "20230601",
+   "exit_day": "20230703",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0184,
+   "portfolio_ret": -0.02627,
+   "benchmark_ret": 0.000505,
+   "excess_ret": -0.026774
+  },
+  {
+   "signal_day": "20230630",
+   "entry_day": "20230703",
+   "exit_day": "20230801",
+   "pick": "000852.SH",
+   "pick_mom120": 0.0532,
+   "portfolio_ret": -0.018274,
+   "benchmark_ret": 0.019072,
+   "excess_ret": -0.037346
+  },
+  {
+   "signal_day": "20230731",
+   "entry_day": "20230801",
+   "exit_day": "20230901",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0394,
+   "portfolio_ret": -0.041847,
+   "benchmark_ret": -0.053721,
+   "excess_ret": 0.011874
+  },
+  {
+   "signal_day": "20230831",
+   "entry_day": "20230901",
+   "exit_day": "20231009",
+   "pick": "CASH",
+   "pick_mom120": -0.0392,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.007438,
+   "excess_ret": 0.007438
+  },
+  {
+   "signal_day": "20230928",
+   "entry_day": "20231009",
+   "exit_day": "20231101",
+   "pick": "CASH",
+   "pick_mom120": -0.0047,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.022427,
+   "excess_ret": 0.022427
+  },
+  {
+   "signal_day": "20231031",
+   "entry_day": "20231101",
+   "exit_day": "20231201",
+   "pick": "CASH",
+   "pick_mom120": -0.095,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.002523,
+   "excess_ret": 0.002523
+  },
+  {
+   "signal_day": "20231130",
+   "entry_day": "20231201",
+   "exit_day": "20240102",
+   "pick": "CASH",
+   "pick_mom120": -0.0464,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.019453,
+   "excess_ret": 0.019453
+  },
+  {
+   "signal_day": "20231229",
+   "entry_day": "20240102",
+   "exit_day": "20240201",
+   "pick": "CASH",
+   "pick_mom120": -0.0167,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.095571,
+   "excess_ret": 0.095571
+  },
+  {
+   "signal_day": "20240131",
+   "entry_day": "20240201",
+   "exit_day": "20240301",
+   "pick": "CASH",
+   "pick_mom120": -0.0238,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": 0.110034,
+   "excess_ret": -0.110034
+  },
+  {
+   "signal_day": "20240229",
+   "entry_day": "20240301",
+   "exit_day": "20240401",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0529,
+   "portfolio_ret": -0.009271,
+   "benchmark_ret": 0.003998,
+   "excess_ret": -0.013269
+  },
+  {
+   "signal_day": "20240329",
+   "entry_day": "20240401",
+   "exit_day": "20240506",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0391,
+   "portfolio_ret": 0.02761,
+   "benchmark_ret": 0.028116,
+   "excess_ret": -0.000505
+  },
+  {
+   "signal_day": "20240430",
+   "entry_day": "20240506",
+   "exit_day": "20240603",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.1015,
+   "portfolio_ret": 0.021108,
+   "benchmark_ret": -0.017661,
+   "excess_ret": 0.038769
+  },
+  {
+   "signal_day": "20240531",
+   "entry_day": "20240603",
+   "exit_day": "20240701",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.1357,
+   "portfolio_ret": -0.057209,
+   "benchmark_ret": -0.060151,
+   "excess_ret": 0.002942
+  },
+  {
+   "signal_day": "20240628",
+   "entry_day": "20240701",
+   "exit_day": "20240801",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.088,
+   "portfolio_ret": -0.046809,
+   "benchmark_ret": -0.01468,
+   "excess_ret": -0.032129
+  },
+  {
+   "signal_day": "20240731",
+   "entry_day": "20240801",
+   "exit_day": "20240902",
+   "pick": "000300.SH",
+   "pick_mom120": 0.0418,
+   "portfolio_ret": -0.041901,
+   "benchmark_ret": -0.04589,
+   "excess_ret": 0.003989
+  },
+  {
+   "signal_day": "20240830",
+   "entry_day": "20240902",
+   "exit_day": "20241008",
+   "pick": "CASH",
+   "pick_mom120": -0.059,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": 0.345292,
+   "excess_ret": -0.345292
+  },
+  {
+   "signal_day": "20240930",
+   "entry_day": "20241008",
+   "exit_day": "20241101",
+   "pick": "000300.SH",
+   "pick_mom120": 0.1261,
+   "portfolio_ret": -0.129953,
+   "benchmark_ret": -0.101255,
+   "excess_ret": -0.028697
+  },
+  {
+   "signal_day": "20241031",
+   "entry_day": "20241101",
+   "exit_day": "20241202",
+   "pick": "000852.SH",
+   "pick_mom120": 0.0909,
+   "portfolio_ret": 0.011799,
+   "benchmark_ret": 0.007759,
+   "excess_ret": 0.00404
+  },
+  {
+   "signal_day": "20241129",
+   "entry_day": "20241202",
+   "exit_day": "20250102",
+   "pick": "000852.SH",
+   "pick_mom120": 0.1647,
+   "portfolio_ret": -0.04132,
+   "benchmark_ret": -0.005738,
+   "excess_ret": -0.035581
+  },
+  {
+   "signal_day": "20241231",
+   "entry_day": "20250102",
+   "exit_day": "20250205",
+   "pick": "000852.SH",
+   "pick_mom120": 0.2384,
+   "portfolio_ret": -0.010679,
+   "benchmark_ret": -0.018658,
+   "excess_ret": 0.007979
+  },
+  {
+   "signal_day": "20250127",
+   "entry_day": "20250205",
+   "exit_day": "20250303",
+   "pick": "000852.SH",
+   "pick_mom120": 0.1957,
+   "portfolio_ret": 0.063457,
+   "benchmark_ret": 0.026054,
+   "excess_ret": 0.037403
+  },
+  {
+   "signal_day": "20250228",
+   "entry_day": "20250303",
+   "exit_day": "20250401",
+   "pick": "000852.SH",
+   "pick_mom120": 0.3894,
+   "portfolio_ret": -0.010368,
+   "benchmark_ret": 0.002181,
+   "excess_ret": -0.012549
+  },
+  {
+   "signal_day": "20250331",
+   "entry_day": "20250401",
+   "exit_day": "20250506",
+   "pick": "000852.SH",
+   "pick_mom120": 0.2775,
+   "portfolio_ret": -0.042367,
+   "benchmark_ret": -0.027562,
+   "excess_ret": -0.014805
+  },
+  {
+   "signal_day": "20250430",
+   "entry_day": "20250506",
+   "exit_day": "20250603",
+   "pick": "000852.SH",
+   "pick_mom120": 0.0034,
+   "portfolio_ret": 4.1e-05,
+   "benchmark_ret": 0.006318,
+   "excess_ret": -0.006277
+  },
+  {
+   "signal_day": "20250530",
+   "entry_day": "20250603",
+   "exit_day": "20250701",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0163,
+   "portfolio_ret": -0.007368,
+   "benchmark_ret": 0.031592,
+   "excess_ret": -0.03896
+  },
+  {
+   "signal_day": "20250630",
+   "entry_day": "20250701",
+   "exit_day": "20250801",
+   "pick": "000852.SH",
+   "pick_mom120": 0.0318,
+   "portfolio_ret": 0.045682,
+   "benchmark_ret": 0.036685,
+   "excess_ret": 0.008997
+  },
+  {
+   "signal_day": "20250731",
+   "entry_day": "20250801",
+   "exit_day": "20250901",
+   "pick": "000852.SH",
+   "pick_mom120": 0.1025,
+   "portfolio_ret": 0.118582,
+   "benchmark_ret": 0.095371,
+   "excess_ret": 0.023211
+  },
+  {
+   "signal_day": "20250829",
+   "entry_day": "20250901",
+   "exit_day": "20251009",
+   "pick": "000905.SH",
+   "pick_mom120": 0.1713,
+   "portfolio_ret": 0.051234,
+   "benchmark_ret": 0.022962,
+   "excess_ret": 0.028273
+  },
+  {
+   "signal_day": "20250930",
+   "entry_day": "20251009",
+   "exit_day": "20251103",
+   "pick": "000905.SH",
+   "pick_mom120": 0.3626,
+   "portfolio_ret": -0.021693,
+   "benchmark_ret": -0.002118,
+   "excess_ret": -0.019575
+  },
+  {
+   "signal_day": "20251031",
+   "entry_day": "20251103",
+   "exit_day": "20251201",
+   "pick": "000905.SH",
+   "pick_mom120": 0.2749,
+   "portfolio_ret": -0.03982,
+   "benchmark_ret": -0.022998,
+   "excess_ret": -0.016821
+  },
+  {
+   "signal_day": "20251128",
+   "entry_day": "20251201",
+   "exit_day": "20260105",
+   "pick": "000905.SH",
+   "pick_mom120": 0.2186,
+   "portfolio_ret": 0.063903,
+   "benchmark_ret": 0.031169,
+   "excess_ret": 0.032735
+  },
+  {
+   "signal_day": "20251231",
+   "entry_day": "20260105",
+   "exit_day": "20260202",
+   "pick": "000905.SH",
+   "pick_mom120": 0.2489,
+   "portfolio_ret": 0.09766,
+   "benchmark_ret": 0.048499,
+   "excess_ret": 0.049161
+  },
+  {
+   "signal_day": "20260130",
+   "entry_day": "20260202",
+   "exit_day": "20260302",
+   "pick": "000905.SH",
+   "pick_mom120": 0.328,
+   "portfolio_ret": 0.034303,
+   "benchmark_ret": 0.028786,
+   "excess_ret": 0.005516
+  },
+  {
+   "signal_day": "20260227",
+   "entry_day": "20260302",
+   "exit_day": "20260401",
+   "pick": "000905.SH",
+   "pick_mom120": 0.2455,
+   "portfolio_ret": -0.098089,
+   "benchmark_ret": -0.058331,
+   "excess_ret": -0.039758
+  },
+  {
+   "signal_day": "20260331",
+   "entry_day": "20260401",
+   "exit_day": "20260506",
+   "pick": "000922.CSI",
+   "pick_mom120": 0.0477,
+   "portfolio_ret": 0.015634,
+   "benchmark_ret": 0.067543,
+   "excess_ret": -0.05191
+  },
+  {
+   "signal_day": "20260430",
+   "entry_day": "20260506",
+   "exit_day": "20260601",
+   "pick": "000905.SH",
+   "pick_mom120": 0.1389,
+   "portfolio_ret": -0.012394,
+   "benchmark_ret": -0.013955,
+   "excess_ret": 0.001561
+  },
+  {
+   "signal_day": "20260529",
+   "entry_day": "20260601",
+   "exit_day": "20260701",
+   "pick": "000905.SH",
+   "pick_mom120": 0.2002,
+   "portfolio_ret": 0.080213,
+   "benchmark_ret": 0.012145,
+   "excess_ret": 0.068067
+  },
+  {
+   "signal_day": "20260630",
+   "entry_day": "20260701",
+   "exit_day": "20260803",
+   "pick": "000905.SH",
+   "pick_mom120": 0.2187,
+   "portfolio_ret": -0.178441,
+   "benchmark_ret": -0.088566,
+   "excess_ret": -0.089875
+  },
+  {
+   "signal_day": "20260731",
+   "entry_day": "20260803",
+   "exit_day": "20260901",
+   "pick": "CASH",
+   "pick_mom120": -0.0327,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": 0.052,
+   "excess_ret": -0.052
+  },
+  {
+   "signal_day": "20260831",
+   "entry_day": "20260901",
+   "exit_day": "20261008",
+   "pick": "000300.SH",
+   "pick_mom120": 0.0021,
+   "portfolio_ret": -0.0596,
+   "benchmark_ret": -0.054581,
+   "excess_ret": -0.005019
+  },
+  {
+   "signal_day": "20260930",
+   "entry_day": "20261008",
+   "exit_day": "20261102",
+   "pick": "CASH",
+   "pick_mom120": -0.0402,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": -0.092254,
+   "excess_ret": 0.092254
+  },
+  {
+   "signal_day": "20261030",
+   "entry_day": "20261102",
+   "exit_day": "20261201",
+   "pick": "CASH",
+   "pick_mom120": -0.0492,
+   "portfolio_ret": 0.0,
+   "benchmark_ret": 0.007794,
+   "excess_ret": -0.007794
+  }
+ ]
+}

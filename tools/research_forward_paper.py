@@ -46,10 +46,36 @@ def _ensure_table(con) -> None:
     )
 
 
+def _refresh_research_data(years: int = 5) -> Dict[str, Any]:
+    """月末调度前增量刷新研究库：只拉「新的待拉交易日」的 daily_data + daily_basic。
+
+    复用 research_tushare_probe 的断点续传函数；token 只从环境变量/.env 读取（不打印值）；
+    只写 research DB、不碰主库 / daemon / config。
+    """
+    try:
+        from tools import research_tushare_probe as rp
+
+        token, src = rp._load_token()
+        if not token:
+            return {"ok": False, "reason": "NO_TOKEN"}
+        import tushare as ts
+
+        pro = ts.pro_api(token)
+        d = rp.fetch_daily(pro, max_dates=0, years=years)
+        b = rp.fetch_daily_basic(pro, max_dates=0, years=years)
+        return {"ok": True, "token_source": src, "daily": d, "daily_basic": b}
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "reason": f"{type(e).__name__}: {str(e)[:200]}"}
+
+
 def run_forward(db: str = DEFAULT_DB, strategy: str = "H1", top_n: int = 20,
-                cost_mult: float = 1.0, dry_run: bool = False) -> Dict[str, Any]:
+                cost_mult: float = 1.0, dry_run: bool = False,
+                refresh: bool = False, years: int = 5) -> Dict[str, Any]:
     from tools import research_lowturnover_candidate as h1
 
+    refresh_info: Optional[Dict[str, Any]] = None
+    if refresh and not dry_run:
+        refresh_info = _refresh_research_data(years=years)
     res = h1.run(db=db, top_n=top_n, cost_mult=cost_mult)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error")}
@@ -101,10 +127,13 @@ def main(argv=None) -> int:
     ap.add_argument("--top", type=int, default=20)
     ap.add_argument("--cost-mult", type=float, default=1.0)
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--refresh", action="store_true", help="先增量刷新研究库新交易日 daily/daily_basic")
+    ap.add_argument("--years", type=int, default=5)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args(argv)
     out = run_forward(db=args.db, strategy=args.strategy, top_n=args.top,
-                      cost_mult=args.cost_mult, dry_run=args.dry_run)
+                      cost_mult=args.cost_mult, dry_run=args.dry_run,
+                      refresh=args.refresh, years=args.years)
     if args.json:
         print(json.dumps(out, ensure_ascii=False, indent=1, default=str))
     elif out.get("ok"):

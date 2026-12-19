@@ -75,7 +75,11 @@
 - [x] `tools/research_lowturnover_candidate.py` v1 正式检验口径已跑（只读研究库）：含 ST 过滤（PIT namechange）/ 停牌与涨跌停不可交易 / 红利税（10%–20% 档）/ 20 日均额≥1 亿元 / walk-forward / block bootstrap / DSR / Holm-FDR。**59 个月、月均净超额 +0.95%（31/59 正）、单侧 p=0.184、DSR=0.81、block bootstrap 95% 下界 −0.55%、IS +1.57% / OOS −0.08%、2× 成本 +0.64%**；**未过线 → 未证实，不上真钱**（`research/lowturnover_v1_result*.json`）
 - [x] `tools/research_forward_paper.py` 已建并写入 `forward_paper_nav` 首行（202610/H1/nav=1.019505）；2027-01 起逐月一行
 - [x] S0 预注册已由 kaifu 于 2026-12-19 确认登记（`preregistered_by` 已填；代码指纹已写入 H1 算子规格）
-- [ ] 事件字典 v1 + veto 回放：事件数据（share_float/stk_holdertrade/suspend_d/namechange/dividend）已入库；事件字典文档与 veto 回放脚本仍未做 → 顺延
+- [x] **H3 事件字典 v1 + veto 影子回放**：`docs/UPGRADE_EVENT_DICT_V1.md` + `tools/research_event_veto_shadow.py`（事件 61,432 条：name_st 930 / unlock_share_float 21,371 / holder_reduce 23,785 / earnings_warning_negative 15,344 / dividend_cancel 2；H1 v1 交易 1,180 笔）。影子回放：vetoed=31、precision=0.3871 **<** 基线亏损率 0.4970、`net_avoided_pct=-26.98`（避免亏损 49.09 / 错失收益 76.06）→ **v1 阈值无效，仅 shadow 不 enforce**（`research/event_veto_shadow_result.json`）
+- [x] **H2 业绩超预期 PEAD 预备原型 v0**（`tools/research_pead_candidate.py`，forecast/express/fina_indicator PIT）：59 个月、月均净超额 **−0.60%**（27/59 正）、p=0.87、CI 下界 −1.35%、OOS −0.72% → **未过线**（`research/pead_v0_result.json`）
+- [x] **H4a 多因子等权预备原型 v0**（`tools/research_h4_candidates.py`，roe/pb/pe_ttm/mom120/vol60 等权百分位）：53 个月、月均净超额 **+0.38%**（25/53 正）、p=0.358、CI 下界 **−1.04%** → 未过线（`research/h4a_v0_result.json`）
+- [x] **H4b 指数动量轮动预备原型 v0**（000300/000905/000852/000922.CSI，120 日动量选最强 1 个）：53 个月、月均净超额 **−0.87%**（25/53 正）、p=0.85、CI 下界 −2.34% → 未过线（`research/h4b_v0_result.json`）
+- [x] `tools/research_forward_paper.py` 已加入研究库增量刷新（`--refresh`）并挂到 daemon **每月最后交易日 15:20**（`_job_research_forward_paper_monthly` + `_is_last_trading_day_of_month`；仅写 `research/forward_paper_nav`）
 
 **最硬一条**
 - [x] 全程零真钱交易、零新增战法、零调参（本轮只补数据管道/生成任务/文档/只读脚本）
