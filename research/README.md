@@ -36,4 +36,5 @@
   - `daily_basic`：1,212 个交易日、6,370,531 行（dv_ratio / pe_ttm / pb / turnover_rate_f / circ_mv 等）
   - `index_daily`：3 个指数（000300 / 000905 / 000852）各 1,212 行 = 3,636 行
 - **仍缺**：财务/预告/解禁/减持等事件数据（H2/H3）；`000922` 红利全收益探针 0 行待复核。
+- **原型 v0**：`tools/research_lowturnover_candidate.py` 已在研究库跑通（59 个月 / 每月 20 只 / 月均净超额 +1.08%，2× 成本 +0.77%）——**仅阶段 A 预备观察，非结论**；未计红利税、未过滤 ST、未做 walk-forward/CI/多重检验。结果见 `lowturnover_v0_result*.json`。
 - 详见 `docs/UPGRADE_ENV_PROBE_20261218.md`。

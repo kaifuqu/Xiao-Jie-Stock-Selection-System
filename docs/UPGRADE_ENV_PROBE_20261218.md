@@ -72,7 +72,7 @@
 - [x] `strategy_audit.py` 已重跑（只读）：注册 69 / 从未触发 24 / 统计交易日 36 / 停用清单 `['P5-07','P5-08','P5-09','P5-17','P5-18']`（`STRATEGY_SCORECARD.md` / `STRATEGY_TRIGGER_DIAG.md` 已刷新）
 - [x] `validate_release.py` 已跑：**verdict=REJECT**（trades=780；未通过项：data_contract、min_sample_years、yearly_stability、pessimistic_expectancy>0、profit_factor、bootstrap_ci_lower>0、max_drawdown、param_robustness、preregistered、multiple_testing、oos_walkforward、human_live_approval）→ 与 go_live_gate allowed=false 一致，符合冻结纪律（不投入真钱）
 - [x] 独立研究库 5 年日线拉取完成：1,212 交易日、6,378,838 行、20211220–20261218、0 错误（指数 3 个×1,212 行）
-- [ ] `tools/research_lowturnover_candidate.py` v0：未做（扩展因子数据 daily_basic/财务/事件 待拉；顺延 2027-01 第一周）
+- [x] `tools/research_lowturnover_candidate.py` v0 原型已跑（只读研究库，**非结论、未预注册签字**）：59 个月、每月 20 只、可投资域 1,217–3,586 只；月均组合毛收益 +0.54%、月均净超额 +1.08%（31/59 月为正）；**2× 成本压力测试后月均净超额 +0.77%（31/59）**。v0 缺口：未计红利税、未过滤 ST、未做涨停买不到/跌停卖不出、未做 block bootstrap CI/多重检验/walk-forward；**不得据此上真钱**（详见 `research/lowturnover_v0_result*.json`）
 - [ ] 事件字典 v1 + veto 回放：未做 → 顺延
 
 **最硬一条**
