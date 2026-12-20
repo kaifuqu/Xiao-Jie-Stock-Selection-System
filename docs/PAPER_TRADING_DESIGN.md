@@ -247,3 +247,12 @@ D:\xiaojie\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py
 - 同步清空旧信号/策略统计 9 张表（`signal_log` / `signal_strategy_ledger` / `signal_pnl` / `signal_scorecard` / `strategy_effectiveness` / `signal_log_quarantine` / tscode 备份 / `p3_first_trigger_snapshot`）和旧推送/风控状态（paper `_push/_backfill`、`strategy_audit`、`strategy_brief_push`、`strategy_effectiveness_*`、`strategy_weight_recommendation`、`strategy_stop`、`project_stop`、`intraday_breaker`、`cb_state`）；`go_live_gate` 重置为无样本且 `allowed=false`，新观察期首次盘后可正常推送。
 - 新观察期自 **2026-12-21** 起约 2 个月（计划评估日 2027-02-20 前后）；期间只做模拟仓，不投入真金白银，暂不改参数/权重/止损止盈。
 - **每日 P2–P6 持仓推送**：`notify_paper_review` 的 `build_payload()` 新增 `positions`（含代码、名称、池、股数、成本、现价、市值、浮盈、收益率）与 `n_positions`；`format_paper_review()` 输出「📦 当前持仓（P2–P6，N只）」并按 P2 / P3 / P4 / P5 / P6中线 / P6长线分组列出全部在仓。买入/卖出成交推送沿用 7.1（覆盖 P2–P6，含 P6L）。
+
+## 11. 观测与数据治理接入（2026-12-20）
+
+- `core/observation/passport.py` 为每条数据/信号/复盘提供数据护照，记录来源、源时间、采集时间、交易日、复权、覆盖率、回退链、缺失字段和 `quality_status`。
+- 模拟盘 `_on_signals_tx()` 在风险/评分/现金等门禁前增加数据护照硬闸：`stale` 只允许观察，`incomplete/invalid` 拒绝 `buy`；`XJ_DATA_PASSPORT_STRICT=1` 时无护照也拒绝。
+- `data/signal_logger.py` 落库信号时写护照侧车与 `candidate` 证据生命周期；`core/observation/evidence.py` 管理未确认/待确认/候选/已确认/失效/数据不足/过期状态与版本快照。
+- 盘后复盘 payload 输出 `data_passport` 和 `market_snapshot`；每日市场快照由 `tools/market_snapshot.py` 生成，含宽度、涨跌停、连板高度、成交前排和题材时间线。
+- 70 条策略卡片由 `tools/strategy_cards.py` 生成 `docs/STRATEGY_CARDS.md` 与 `data/runtime/state/strategy_cards.json`；多平台热榜特征和受控 AI 研究入口只读，不可作为买入放行依据。
+

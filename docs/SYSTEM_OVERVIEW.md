@@ -3467,6 +3467,14 @@ D:\xiaojie\_pyenv\logs\backup_stage5\
 - `_snapshots/src_20261114_140932.zip`（1.7 MB）为当前唯一源码回滚备份；如确认不再需要，建议先执行 `git init` 建立版本管理后再删除。
 - `config.yaml` 明文密钥与 `data/runtime/` ACL 属历史已知项（见 10.6），本轮未处理。
 
+
+### 11.6 观测治理层（2026-12-20 增补）
+
+- 新增 `core/observation/`：数据护照、证据生命周期、市场快照、策略卡片、热榜特征和受控 AI 研究。
+- 信号落库、模拟盘买入、盘后复盘和企业微信消息接入数据状态；新增工具 `tools/strategy_cards.py`、`tools/market_snapshot.py`、`tools/ai_research.py`。
+- 策略卡片目录：`docs/STRATEGY_CARDS.md`；运行时产物：`data/runtime/state/strategy_cards.json`、`market_snapshot.json`、`data_passports.jsonl`、`signal_evidence_lifecycle.jsonl`。
+
+
 ---
 
 *文档生成时间：2026-10-12；最近更新：2026-11-17（全系统审计与清理：代码规模刷新 / 清理清单 / 体检结论见第十一章）*

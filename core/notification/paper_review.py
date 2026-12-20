@@ -49,6 +49,22 @@ def _fmt_money(v: Any) -> str:
     return f"{_f(v):+,.0f}"
 
 
+def _load_current_passport_optional() -> Dict[str, Any]:
+    try:
+        from core.observation.passport import load_current_passport
+        return load_current_passport() or {}
+    except Exception:
+        return {}
+
+
+def _load_market_snapshot_optional() -> Dict[str, Any]:
+    try:
+        from core.observation.market_snapshot import load_snapshot
+        return load_snapshot() or {}
+    except Exception:
+        return {}
+
+
 def build_payload(snap: Dict[str, Any]) -> Dict[str, Any]:
     """从快照抽出复盘所需的数字摘要（纯函数，便于测试）。"""
     snap = snap if isinstance(snap, dict) else {}
@@ -120,6 +136,10 @@ def build_payload(snap: Dict[str, Any]) -> Dict[str, Any]:
         "orders_today": today.get("orders_today") or {},
         "skip_reasons": (today.get("skip_reasons") or [])[:2],
         "pending": today.get("pending") or {},
+        "data_passport": (snap.get("data_passport") if isinstance(snap.get("data_passport"), dict)
+                          and snap.get("data_passport") else _load_current_passport_optional()),
+        "market_snapshot": (snap.get("market_snapshot") if isinstance(snap.get("market_snapshot"), dict)
+                            and snap.get("market_snapshot") else _load_market_snapshot_optional()),
     }
 
 
@@ -302,6 +322,24 @@ def format_paper_review(p: Dict[str, Any], narrative: Optional[str] = None) -> s
     )
     if g.get("h1_score") is not None:
         lines.append(f"**🌡 情绪**：H1 {g.get('h1_score')}（{g.get('h1_state') or '—'}）")
+    lines.append("")
+    # 数据护照 / 市场快照
+    pp = p.get("data_passport") or {}
+    if pp:
+        lines.append(
+            f"**🗂 数据状态**：{pp.get('quality_status', 'unknown')}｜来源 {pp.get('source', '—')}"
+            f"｜交易日 {pp.get('trade_date', '—')}｜覆盖 {_f(pp.get('coverage_ratio')) * 100:.1f}%"
+            f"｜采集 {pp.get('fetched_at', '—')}"
+        )
+    ms = p.get("market_snapshot") or {}
+    if ms:
+        b = ms.get("breadth") or {}
+        lm = ms.get("limit") or {}
+        lines.append(
+            f"**📊 市场快照**：涨 {b.get('up', 0)} / 跌 {b.get('down', 0)}｜"
+            f"涨停 {lm.get('up', 0)} / 跌停 {lm.get('down', 0)}｜最高 {lm.get('max_height', 0)} 板"
+            f"｜数据日 {ms.get('trade_date', '—')}"
+        )
     lines.append("")
     # 点评
     text = (narrative or "").strip() or fallback_narrative(p)

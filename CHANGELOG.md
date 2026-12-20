@@ -2,6 +2,13 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-20 · feat(observability)：数据护照、证据生命周期、策略卡片、市场快照与受控 AI
+
+- 新增 `core/observation/` 观测治理层：数据护照/质量门禁、信号证据生命周期、每日市场快照、70 条策略卡片、多平台热榜特征、受控 AI 研究入口。
+- 接入 `data/signal_logger.py`、`core/paper_trading/engine.py`、`core/notification/paper_review.py`：数据不足/过期/回退来源拒绝新开模拟仓，复盘输出数据状态与市场快照。
+- 新增文档 `docs/STRATEGY_CARDS.md` 与工具 `tools/strategy_cards.py`、`tools/market_snapshot.py`、`tools/ai_research.py`。
+- 热榜只做 `feature_only` 辅助特征；AI 输出强制 `trade_eligible=false`，永不直接进入买入门禁。
+
 ## 2026-12-20 · feat(strategy-refactor)：删除负策略、全量重编号、P4/P5 各增3条、模拟盘清零与每日P2–P6持仓推送
 
 - **策略清理与重编号**：删除旧 P5-07/08/09/17/18（证据为负）及其代码/注册/标签；其余 P5 从旧 01~33 连续重编号为 01~28；P4 新增 P4-18/19/20，P5 新增 P5-29/30/31；现行 70 条（P2 4 / P3 15 / P4 20 / P5 31），`strategy_catalog` 自测断言 `4/15/20/31=70`。

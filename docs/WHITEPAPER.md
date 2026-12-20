@@ -3150,6 +3150,20 @@ python tools\config_snapshot.py --list
 - 买入/卖出成交推送已覆盖 `p2 / p3 / p4 / p5 / p6_midterm / p6_longterm`。
 - 每日 15:10 盘后复盘 `notify_paper_review` 的 payload 新增 `positions` / `n_positions`，消息中新增「📦 当前持仓（P2–P6）」段落：按 P2 / P3 / P4 / P5 / P6中线 / P6长线分组列出每只持仓的代码、名称、股数、浮盈金额与收益率。
 
+
+### 15.5 观测治理层：数据护照、证据生命周期与受控 AI（2026-12-20）
+
+新增 `core/observation/` 观测治理层，把“数据从哪来、是否完整、何时采集、是否允许进入模拟仓、证据处于什么状态、AI 是否只能做研究”固化为代码契约：
+
+- **数据护照 `passport.py`**：统一字段 `source / source_time / fetched_at / trade_date / adjustment / coverage_ratio / fallback_used / missing_fields / missing_reason / quality_status`；`quality_status ∈ ok / incomplete / stale / degraded / invalid`。`evaluate_passport()` 输出 `buy / watch_only / data_insufficient` 三态。
+- **接入纪律**：信号落库 `data/signal_logger.py` 写入数据护照侧车并登记 `candidate` 生命周期；模拟盘买入 `_on_signals_tx()` 增加数据护照硬闸，数据过期/不完整/回退来源禁止新开仓（`XJ_DATA_PASSPORT_STRICT=1` 时缺失护照也拦）；盘后复盘 payload 与企微消息输出数据状态与市场快照。
+- **证据生命周期 `evidence.py`**：状态机 `unconfirmed → pending → candidate → confirmed / invalidated / data_insufficient / expired`，每次变更写 JSONL 快照与版本号，防止把数据不足当无信号、把旧信号当新候选。
+- **每日市场快照 `market_snapshot.py`**：宽度、涨跌停、连板高度、成交额前排、题材异动时间线；工具 `tools/market_snapshot.py`，状态文件 `data/runtime/state/market_snapshot.json`。
+- **策略卡片 `strategy_cards.py`**：70 条策略统一输出名称、类别/档位、核心条件、持有周期、样本/独立日、胜率、净期望、PF、回撤、红牌、覆盖率和模拟盘许可；`tools/strategy_cards.py` 生成 `data/runtime/state/strategy_cards.json` 与 `docs/STRATEGY_CARDS.md`。
+- **多平台热榜 `hot_rank.py`**：跨平台排名/共识/分歧/热度变化，强制 `feature_only=true`、`tradable_signal=false`，只能作辅助特征，不能绕过红牌/风控/估值。
+- **受控 AI 研究 `ai_research.py`**：模型供应商状态、Prompt 版本、引用快照、耗时记录、密钥脱敏、费用确认；所有输出强制 `trade_eligible=false` 且 `must_pass_deterministic_gate=true`，AI 永不直接进入买入门禁。工具 `tools/ai_research.py`、`tools/hot_features.py`。
+
+
 ---
 
 *文档版本 V33.0-WP2（2026-12-20 补：策略重构/全量编号/模拟盘与旧统计清零/每日P2–P6持仓推送）｜ 对应系统 V33.0*

@@ -1788,6 +1788,18 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; & $PY $m 
 - 买入/卖出：`core/paper_trading/engine.py` 的 `_notify_paper_buys_safe` / `_notify_paper_sells_safe` 覆盖 `p2/p3/p4/p5/panel/p6_midterm/p6_longterm`。
 - 每日 15:10 盘后复盘：`core/notification/paper_review.py` 的 `build_payload()` 输出 `positions`/`n_positions`，`format_paper_review()` 渲染「📦 当前持仓（P2–P6）」并按 P2/P3/P4/P5/P6中线/P6长线分组；自检：`python -m core.notification.paper_review`。
 
+
+### 16.4 观测治理层接口与运维
+
+- 模块：`core/observation/{passport,evidence,market_snapshot,strategy_cards,hot_rank,ai_research}.py`。
+- 数据护照字段：`source/source_time/fetched_at/trade_date/adjustment/coverage_ratio/fallback_used/missing_fields/missing_reason/quality_status`；策略：覆盖率不足、过期、缺失字段、质量异常或未声明回退来源均不得进入 `buy` 权限。
+- 模拟盘接入：`core/paper_trading/engine.py` 在入场分数闸前读取信号 `data_passport` 或当前护照；不通过写 `DATA_PASSPORT:*` skip 流水。兼容旧数据默认只对已带护照/当前护照生效；严格模式设 `XJ_DATA_PASSPORT_STRICT=1`，缺失护照也拦。
+- 信号接入：`data/signal_logger.py` 写 `data/runtime/state/data_passports.jsonl` 并记录证据生命周期 `candidate`；证据状态机及版本快照见 `evidence.py`。
+- 复盘接入：`core/notification/paper_review.py` 的 payload 新增 `data_passport` / `market_snapshot`，消息输出数据状态和市场快照摘要。
+- 运维命令：`python tools/strategy_cards.py`（70 卡片 JSON/Markdown）、`python tools/market_snapshot.py`（市场快照）、`python tools/ai_research.py providers|prompt|run`、`python tools/hot_features.py`。
+- 策略卡片文件：`docs/STRATEGY_CARDS.md`、`data/runtime/state/strategy_cards.json`。
+
+
 ---
 
 *文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）*

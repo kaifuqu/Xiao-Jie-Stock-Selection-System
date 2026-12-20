@@ -1592,6 +1592,31 @@ def log_signal(
             "red_card_blocked": str(it.get("red_card_blocked") or ""),
             "created_at": now_iso,
         })
+        try:
+            from core.observation.passport import make_passport, record_passport
+            from core.observation.evidence import record_evidence
+            _flags = []
+            try:
+                _flags = json.loads(quality_json) if isinstance(quality_json, str) else quality_json
+            except Exception:
+                _flags = []
+            _pp = it.get("data_passport") if isinstance(it.get("data_passport"), dict) else make_passport(
+                source=str(it.get("source") or f"signal:{pool}"),
+                trade_date=date_iso,
+                source_time=str(it.get("source_time") or now_iso),
+                fetched_at=now_iso,
+                coverage_ratio=it.get("data_coverage_ratio", 1.0),
+                fallback_used=bool(it.get("fallback_used")),
+                missing_fields=it.get("missing_fields") or [],
+                missing_reason=str(it.get("missing_reason") or ""),
+                quality_flags=_flags,
+                stale=bool(it.get("stale") or it.get("data_stale")),
+            )
+            _uid = str(rows[-1]["signal_uid"])
+            record_passport("signal", _pp, key=_uid)
+            record_evidence(_uid, "candidate", evidence={"data_passport": _pp}, version=1)
+        except Exception:
+            pass
 
     if not rows:
         return 0
