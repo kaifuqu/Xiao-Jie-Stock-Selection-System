@@ -390,7 +390,7 @@ def _self_test() -> None:
         ("P5-02", "★量价放量", "2026-11-04", 45, 45, 30, 0.667, 0.644,
          2.90, 2.87, 1.10, 1.05, 0.95, 71.0, 10, 10, "[1,2,5,10]",
          0.71, 0.69, 0.68, 0.667),
-        ("P5-19", "★均线发散确认", "2026-11-04", 8, 8, 6, 0.75, 0.75,
+        ("P5-14", "★均线发散确认", "2026-11-04", 8, 8, 6, 0.75, 0.75,
          4.10, 4.05, 1.90, 1.85, 1.70, 88.0, 10, 10, "[1,2,5,10]",
          0.75, 0.75, 0.75, 0.75),
         # 【P0 修复 2026-11-13】样本充足（60 条，已按 2026-11-28 上调门槛）但净亏 -3.5% → 必须红牌
@@ -422,14 +422,14 @@ def _self_test() -> None:
     assert abs(r["P5-02"]["t1_win_rate"] - 71.0) < 0.5, r["P5-02"]
     # 样本门槛
     assert r["P5-02"]["sample_ok"] is True
-    assert r["P5-19"]["sample_ok"] is False
+    assert r["P5-14"]["sample_ok"] is False
     # 最优战法只从样本充足里选
     assert lb["best"]["strategy_id"] == "P5-02", lb["best"]
 
     # 【P0 修复 2026-11-13】红牌回归：样本充足但净亏的战法必须被打标并排除出「最优」
     assert r["P5-07"]["red_card"] is True, r["P5-07"]
     assert r["P5-02"]["red_card"] is False
-    assert r["P5-19"]["red_card"] is False, "样本不足不得红牌"
+    assert r["P5-14"]["red_card"] is False, "样本不足不得红牌"
     assert len(lb["red_cards"]) == 1, lb["red_cards"]
     assert lb["red_cards"][0]["strategy_id"] == "P5-07"
     assert lb["best"]["strategy_id"] != "P5-07"

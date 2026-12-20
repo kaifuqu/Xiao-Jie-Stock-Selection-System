@@ -160,8 +160,8 @@ def test_hits_actionable_core_strategy():
 
 def test_hits_actionable_observe_only_does_not_pass():
     """【核心契约】只有观察档命中 → 不能进池（👁️ 观察路径走模拟盘验证）。"""
-    assert m.p5_hits_are_actionable(["P5-17·★均线粘合"]) is False
-    assert m.p5_hits_are_actionable(["P5-26·★首板低开候补"]) is False
+    assert m.p5_hits_are_actionable(["P5-16·★高位旗形蓄势"]) is False
+    assert m.p5_hits_are_actionable(["P5-21·★首板低开候补"]) is False
 
 
 def test_hits_actionable_unknown_name_passes():
@@ -170,14 +170,14 @@ def test_hits_actionable_unknown_name_passes():
 
 
 def test_hits_actionable_mixed_observe_and_core():
-    assert m.p5_hits_are_actionable(["P5-17·★均线粘合", "P5-01·★量价趋势"]) is True
+    assert m.p5_hits_are_actionable(["P5-16·★高位旗形蓄势", "P5-01·★量价趋势"]) is True
 
 
 def test_action_priority_is_single_source():
-    """动作清单必须是唯一来源，且 P5-26/27 观察档必须登记为「观察」。"""
+    """动作清单必须是唯一来源，且 P5-21/22 观察档必须登记为「观察」。"""
     labels = dict(m._P5_ACTION_PRIORITY)
-    assert labels["P5-26·★首板低开候补"] == "观察"
-    assert labels["P5-27·★龙头首阴低吸"] == "观察"
+    assert labels["P5-21·★首板低开候补"] == "观察"
+    assert labels["P5-22·★龙头首阴低吸"] == "观察"
     assert labels["P5-01·★量价趋势"] != "观察"
 
 
@@ -425,10 +425,10 @@ def test_strategy_masks_all_series_bool():
 
 
 def test_strategy_masks_missing_cols_fail_closed():
-    """缺少 250 日列时 P5-14 欧奈尔必须全 False（fail-closed），不能抛异常。"""
+    """缺少 250 日列时 P5-11 欧奈尔必须全 False（fail-closed），不能抛异常。"""
     prep = prepared_panel().drop(columns=["ma120", "ma250"])
     masks = m.strategy_masks_p5(prep, m.P5PostmarketConfig())
-    assert bool(masks["P5-14·★欧奈尔趋势模板"].any()) is False
+    assert bool(masks["P5-11·★欧奈尔趋势模板"].any()) is False
 
 
 def test_strategy_masks_vwap_is_not_a_strategy():

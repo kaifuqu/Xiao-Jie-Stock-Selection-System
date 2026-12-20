@@ -428,11 +428,11 @@ def _self_test() -> None:
     assert ci_lower_bound([1.0]) is None
 
     # 红牌：样本够 + 期望 <= -1% 才红牌；样本不足不红牌
-    # 【V35】fixtures 用新编号（旧05A→P5-07、旧13C→P5-19、旧08→P5-13）
+    # 【V35】fixtures 用新编号（旧05A→P5-07、旧13C→P5-14、旧08→P5-10）
     reds = build_red_cards([
         {"strategy_id": "P5-07", "n": 35, "avg_pnl_pct": -3.1, "win_rate": 20.0, "profit_factor": 0.4},
-        {"strategy_id": "P5-19", "n": 5, "avg_pnl_pct": -9.0, "win_rate": 0.0, "profit_factor": 0.0},
-        {"strategy_id": "P5-13", "n": 30, "avg_pnl_pct": -0.5, "win_rate": 45.0, "profit_factor": 0.9},
+        {"strategy_id": "P5-14", "n": 5, "avg_pnl_pct": -9.0, "win_rate": 0.0, "profit_factor": 0.0},
+        {"strategy_id": "P5-10", "n": 30, "avg_pnl_pct": -0.5, "win_rate": 45.0, "profit_factor": 0.9},
     ])
     assert [c["strategy_id"] for c in reds] == ["P5-07"], reds
 

@@ -545,14 +545,14 @@ class P5Postmarket:
             bias20 = _p5_safe_float(_p5_row_get(row, "bias_20"), 0.0)
             vr = _p5_safe_float(_p5_row_get(row, "vol_ratio"), 0.0)
             s_vol = self._map_vr(vr, wr, bias20)
-            # 【V35 编号重整】三向共振维度清单同步为新编号（旧号→新号见 p5_postmarket_screener 模块头）：
-            #   A 资金底座 = 资金方向/质量/确认（P5-04/05/06）+ 超级中军点火（P5-13；旧08，外资旧07 已删）
-            #   B 结构买点 = 箱体/均线/缩量低吸/旗形/布林/新高（P5-15~P5-21、P5-23、P5-24）+ 日记回踩承接（P5-28~P5-31，2026-11-19 转买入档）
-            #   C 趋势量价 = 量价/趋势/四因子/单峰/双均线/MACD/欧奈尔（P5-01~P5-03、P5-07~P5-11、P5-14、P5-22、P5-25）
+            # 【2026-12-19 重编号】三向共振维度清单同步为现行编号：
+            #   A 资金底座 = 资金方向/质量/确认（P5-04/05/06）+ 超级中军点火（P5-10）
+            #   B 结构买点 = 箱体/均线发散确认/缩量低吸/旗形/双均线/布林/新高/日记回踩/十日线回踩
+            #   C 趋势量价 = 量价家族/四因子/单峰/机构龙虎/欧奈尔/MACD/新量价资金/低波趋势
             dim_map = {
-                "A资金底座": any(any(k in h for k in ["P5-04", "P5-05", "P5-06", "P5-13"]) for h in hits),
-                "B结构买点": any(any(k in h for k in ["P5-15", "P5-16", "P5-17", "P5-18", "P5-19", "P5-20", "P5-21", "P5-23", "P5-24", "P5-28", "P5-29", "P5-30", "P5-31"]) for h in hits),
-                "C趋势量价": any(any(k in h for k in ["P5-01", "P5-02", "P5-03", "P5-07", "P5-08", "P5-09", "P5-10", "P5-11", "P5-22", "P5-25", "P5-14"]) for h in hits),
+                "A资金底座": any(any(k in h for k in ["P5-04", "P5-05", "P5-06", "P5-10"]) for h in hits),
+                "B结构买点": any(any(k in h for k in ["P5-12", "P5-13", "P5-14", "P5-15", "P5-16", "P5-17", "P5-18", "P5-19", "P5-21", "P5-22", "P5-23", "P5-24", "P5-25", "P5-26", "P5-27", "P5-28", "P5-30"]) for h in hits),
+                "C趋势量价": any(any(k in h for k in ["P5-01", "P5-02", "P5-03", "P5-07", "P5-08", "P5-09", "P5-11", "P5-20", "P5-29", "P5-31"]) for h in hits),
             }
             sector_beta = 1.0
             if isinstance(rt.get("sector_beta"), (int, float)) and not pd.isna(rt.get("sector_beta")):
@@ -773,9 +773,9 @@ class P5Postmarket:
             res["detail"]["跟风拉升嫌疑"] = bool(sector_beta < 1.0 and pct_close > 3.0 and vr < 1.8)
 
             # 【V37】命中战法的全局惩罚豁免标记（见 core/strategy_intent.py）。
-            # 关键例子：P5-27 龙头首阴要求「收盘自最高回落 ≥2.4%」——
+            # 关键例子：P5-22 龙头首阴要求「收盘自最高回落 ≥2.4%」——
             # 这个形态在下面④/⑤/⑥ 里会被当成「尾盘脉冲兑现 / 弱于VWAP / 跟风拉升」连罚三次；
-            # P5-28 龙回头要求「高位回调」，会被③「全天回落」罚 25 分。
+            # P5-23 龙回头要求「高位回调」，会被③「全天回落」罚 25 分。
             # 这些不是风控，是把战法自己的前提当成缺点。
             try:
                 from core.strategy_intent import relief_for_hits as _p5_relief_for_hits
@@ -901,7 +901,7 @@ class P5Postmarket:
             res["secondary_actions"] = secondary_actions
             res["market_status"] = market_status
             res["risk_level"] = risk_level
-            # 【V34 P1】能否进池由「命中档位」决定：观察档（P5-17 均线粘合、P5-21 高位旗形蓄势）
+            # 【V34 P1】能否进池由「命中档位」决定：观察档（P5-17 均线粘合、P5-16 高位旗形蓄势）
             # 只出信息，不再绕过金门禁。原实现只要 hits 非空就置 True ⇒
             # 叠加 VWAP 防伪 mask 时「零战法也进池」（已实测复现）。
             # 判定委托给 screener 的 p5_hits_are_actionable：对清单外战法名一律放行，
@@ -915,37 +915,45 @@ class P5Postmarket:
             res["detail"]["市场状态"] = market_status
             res["detail"]["风险等级"] = risk_level
             entry_reason = "主线前排，次日延续更稳"
-            if any("P5-15" in h or "P5-16" in h for h in hits):
+            if any("P5-12" in h or "P5-13" in h for h in hits):
                 entry_reason = "箱体回踩确认，延续更稳"
-            elif any("P5-17" in h or "P5-18" in h or "P5-19" in h for h in hits):
+            elif any("P5-14" in h for h in hits):
                 entry_reason = "均线发散确认，趋势更顺"
             elif any("P5-07" in h or "P5-08" in h or "P5-09" in h for h in hits):
-                entry_reason = "趋势确认较强，延续更顺"
-            elif any("P5-20" in h for h in hits):
+                entry_reason = "核心四因子/单峰/机构资金共振，趋势更顺"
+            elif any("P5-15" in h for h in hits):
                 entry_reason = "缩量分歧低吸，等次日确认"
-            elif any("P5-21" in h for h in hits):
+            elif any("P5-16" in h for h in hits):
                 entry_reason = "高位旗形缩量蓄势，等放量突破确认"
-            elif any("P5-22" in h for h in hits):
+            elif any("P5-17" in h for h in hits):
                 entry_reason = "5日线上穿20日线，趋势转折确认"
-            elif any("P5-23" in h for h in hits):
+            elif any("P5-18" in h for h in hits):
                 entry_reason = "突破布林上轨，动能转强"
-            elif any("P5-24" in h for h in hits):
+            elif any("P5-19" in h for h in hits):
                 entry_reason = "放量创20日新高，突破有效"
-            elif any("P5-25" in h for h in hits):
+            elif any("P5-20" in h for h in hits):
                 entry_reason = "MACD金叉上攻，动能确认"
-            elif any("P5-26" in h for h in hits):
+            elif any("P5-21" in h for h in hits):
                 entry_reason = "首板封板质量好，观察次日低开承接"
-            elif any("P5-27" in h for h in hits):
+            elif any("P5-22" in h for h in hits):
                 entry_reason = "龙头冲高回落首阴，观察低吸承接"
-            elif any("P5-28" in h for h in hits):
+            elif any("P5-23" in h for h in hits):
                 entry_reason = "龙回头长下影承接，回调末端低吸点"
-            elif any("P5-29" in h for h in hits):
+            elif any("P5-24" in h for h in hits):
                 entry_reason = "首板回踩情绪点缩量企稳，低吸点"
-            elif any("P5-30" in h for h in hits):
+            elif any("P5-25" in h for h in hits):
                 entry_reason = "缩量回踩高量柱安全线，沿攻防线低吸"
-            elif any("P5-31" in h for h in hits):
+            elif any("P5-26" in h for h in hits):
                 entry_reason = "金叉共振缩量回踩企稳，低吸点"
-            elif any("P5-14" in h for h in hits):
+            elif any("P5-27" in h or "P5-30" in h for h in hits):
+                entry_reason = "缩量回踩十日线企稳，趋势延续"
+            elif any("P5-28" in h or "P5-29" in h for h in hits):
+                entry_reason = "量价新高/资金配合，趋势与资金共振"
+            elif any("P5-31" in h for h in hits):
+                entry_reason = "低波趋势稳步向上，防守型趋势配置"
+            elif any("P5-10" in h for h in hits):
+                entry_reason = "中军股放量点火，主线带节奏"
+            elif any("P5-11" in h for h in hits):
                 entry_reason = "欧奈尔趋势模板成立，趋势股配置"
             elif res.get("burst_score", 0.0) >= 85.0 and "假强" not in "|".join(res["risk_tags"]):
                 entry_reason = "主线前排，次日延续更稳"
@@ -955,31 +963,39 @@ class P5Postmarket:
                 entry_reason = "主线偏强，次日看强"
             res["detail"]["入池理由"] = entry_reason
             buy_hint = "次日先看能否站稳关键位，确认后再考虑加仓。"
-            if any("P5-15" in h or "P5-16" in h for h in hits):
+            if any("P5-12" in h or "P5-13" in h for h in hits):
                 buy_hint = "箱体回踩确认后再看，稳住箱体上沿更好。"
-            elif any("P5-17" in h or "P5-18" in h or "P5-19" in h for h in hits):
-                buy_hint = "均线发散确认后再跟，先看承接是否持续。"
-            elif any("P5-20" in h for h in hits):
-                buy_hint = "缩量分歧低吸型，先等企稳不破关键位后再试仓。"
-            elif any("P5-21" in h for h in hits):
-                buy_hint = "高位旗形蓄势型，尚未突破；等放量站上前高再跟，勿提前埋伏。"
-            elif any("P5-22" in h for h in hits):
-                buy_hint = "双均线金叉确认型，次日沿MA5持有；跌破MA5收盘0.5%止损。"
-            elif any("P5-23" in h for h in hits):
-                buy_hint = "布林上轨突破型，次日回踩上轨不破可加仓；跌回中轨减仓。"
-            elif any("P5-24" in h for h in hits):
-                buy_hint = "量价新高突破型，次日站稳突破位持有；跌回20日高点半仓观察。"
-            elif any("P5-25" in h for h in hits):
-                buy_hint = "MACD金叉趋势型，次日站稳MA20持有；死叉或跌破MA20离场。"
-            elif any("P5-28" in h for h in hits):
-                buy_hint = "龙回头型：次日涨跌幅2%内小阴小阳且不破昨日下影最低再跟；破下影最低放弃。"
-            elif any("P5-29" in h for h in hits):
-                buy_hint = "首板回踩型：回调3-5日内尾盘低吸，破首板低点止损，破5日线止盈。"
-            elif any("P5-30" in h for h in hits):
-                buy_hint = "高量柱型：沿安全线（高量柱顶）低吸持有，有效跌破风险线（实底）离场。"
-            elif any("P5-31" in h for h in hits):
-                buy_hint = "金叉回踩型：阳包阴企稳确认后再跟，收盘破MA10离场。"
             elif any("P5-14" in h for h in hits):
+                buy_hint = "均线发散确认后再跟，先看承接是否持续。"
+            elif any("P5-15" in h for h in hits):
+                buy_hint = "缩量分歧低吸型，先等企稳不破关键位后再试仓。"
+            elif any("P5-16" in h for h in hits):
+                buy_hint = "高位旗形蓄势型，尚未突破；等放量站上前高再跟，勿提前埋伏。"
+            elif any("P5-17" in h for h in hits):
+                buy_hint = "双均线金叉确认型，次日沿MA5持有；跌破MA5收盘0.5%止损。"
+            elif any("P5-18" in h for h in hits):
+                buy_hint = "布林上轨突破型，次日回踩上轨不破可加仓；跌回中轨减仓。"
+            elif any("P5-19" in h for h in hits):
+                buy_hint = "量价新高突破型，次日站稳突破位持有；跌回20日高点半仓观察。"
+            elif any("P5-20" in h for h in hits):
+                buy_hint = "MACD金叉趋势型，次日站稳MA20持有；死叉或跌破MA20离场。"
+            elif any("P5-23" in h for h in hits):
+                buy_hint = "龙回头型：次日涨跌幅2%内小阴小阳且不破昨日下影最低再跟；破下影最低放弃。"
+            elif any("P5-24" in h for h in hits):
+                buy_hint = "首板回踩型：回调3-5日内尾盘低吸，破首板低点止损，破5日线止盈。"
+            elif any("P5-25" in h for h in hits):
+                buy_hint = "高量柱型：沿安全线（高量柱顶）低吸持有，有效跌破风险线（实底）离场。"
+            elif any("P5-26" in h for h in hits):
+                buy_hint = "金叉回踩型：阳包阴企稳确认后再跟，收盘破MA10离场。"
+            elif any("P5-27" in h or "P5-30" in h for h in hits):
+                buy_hint = "缩量回踩十日线型：企稳后再跟，收盘跌破MA10离场。"
+            elif any("P5-28" in h or "P5-29" in h for h in hits):
+                buy_hint = "量价新高/资金配合型：站稳突破位持有，跌回20日高点半仓观察。"
+            elif any("P5-31" in h for h in hits):
+                buy_hint = "低波趋势型：沿MA20趋势持有，跌破MA20收盘1%止损。"
+            elif any("P5-10" in h for h in hits):
+                buy_hint = "中军点火型：次日确认放量延续再跟，缩量回落放弃。"
+            elif any("P5-11" in h for h in hits):
                 buy_hint = "欧奈尔趋势模板型，沿MA60趋势持有；跌破MA60收盘1%止损。"
             elif primary_action in ("追涨", "核心") and "高位爆量派发" not in "|".join(res["risk_tags"]):
                 buy_hint = "主线真龙可次日轻仓跟随，回踩VWAP或5日线确认后再加。"

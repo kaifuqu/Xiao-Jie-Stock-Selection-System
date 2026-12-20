@@ -435,7 +435,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             rt_map_mfl = None
 
     # ---------- 【V37】反向域救援通道（Rescue Lane）----------
-    # 背景：P3-11 RSI 超跌反转 / P4-11 长下影破位收回 / P5-26 首板低开 / P5-28 龙回头
+    # 背景：P3-11 RSI 超跌反转 / P4-11 长下影破位收回 / P5-21 首板低开 / P5-23 龙回头
     # 这些战法的设计前提与 P1 的准入前提**相反**（RSI≤30 就是「在跌」，而 P1 要求站上 MA60）。
     # 把它们挂在 P1 池上 = 结构性恒 0 命中，且日志里看不出原因。
     # 这里额外准备一份「不走 P1 形态闸、只走市值/致命项」的救援票源，
@@ -1182,7 +1182,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         and hit_res.get("p4_obs_only", False)
                     )
 
-                    # 【V36】P5 观察档单发路径：仅观察档（P5-26/P5-27）命中时放行观察信号
+                    # 【V36】P5 观察档单发路径：仅观察档（P5-21/P5-22）命中时放行观察信号
                     p5_obs_signal_only = bool(
                         pool_key == "p5"
                         and isinstance(hit_res, dict)

@@ -1,16 +1,20 @@
 # -*- coding: utf-8 -*-
-"""core/strategy_catalog.py — 69 条注册战法的权威清单 + 停用清单（只读目录）
+"""core/strategy_catalog.py — 70 条注册战法的权威清单 + 停用清单（只读目录）
 
 【为什么需要】
 「3 个月优胜劣汰」的前提是：先有一张**权威的注册战法清单**，才能回答
 「哪些战法从未触发、哪些一直亏、哪些胜率高」。此前清单散落在四个 screener
 模块的局部变量里（P2 的 strat_defs / P3 的 strats / P4 的注册表 / P5 的
-_P5_ACTION_PRIORITY），没有任何一处能一次列出全部 69 条 —— 所以「未触发」
+_P5_ACTION_PRIORITY），没有任何一处能一次列出全部 70 条 —— 所以「未触发」
 的统计永远是靠人肉 grep 拼的。
 
+【2026-12-19 策略重构】删除 5 条长期为负 P5 战法（旧 P5-07/08/09/17/18：趋势结构 /
+趋势质量 / 趋势确认 / 均线粘合 / 均线发散起点），其余策略连续重编号；P4 新增
+3 条（P4-18/19/20）、P5 新增 3 条（P5-29/30/31）。现行总数 70 = 4+15+20+31。
+
 本模块只做三件事（全部只读）：
-  1. `load_registry()`  —— 从源码解析出 69 条权威清单（id / 标签 / 池 / 档位），
-     并在自测里断言「4 + 15 + 17 + 33 = 69」，防止哪天加了战法而清单悄悄漏项；
+  1. `load_registry()`  —— 从源码解析出 70 条权威清单（id / 标签 / 池 / 档位），
+     并在自测里断言「4 + 15 + 20 + 31 = 70」，防止哪天加了战法而清单悄悄漏项；
   2. `disabled_ids()`  —— 读 config.yaml 的 `strategies.disabled_ids`（人工停用清单），
      **缺失/写坏一律按空集**（fail-open，不拦任何票）；
   3. `match_disabled()` —— 供交易层（模拟盘引擎）拦截命中停用战法的信号。
@@ -49,13 +53,13 @@ _SPECS: Dict[str, Dict[str, Any]] = {
     "p4": {
         "path": "core/strategies/p4_tail_screener.py",
         "regex": r'\(\s*"(P4-\d{2}·[^"]+)"',
-        "expect": 17,
+        "expect": 20,
     },
     "p5": {
         "path": "core/strategies/p5_postmarket_screener.py",
-        # P5 的注册表有 33 条：01~31 在 _P5_ACTION_PRIORITY，32/33 通过 masks 单独注册
+        # P5 的注册表有 31 条（删 5 条负策略 + 新增 3 条后）
         "regex": r'"(P5-\d{2}·[^"]+)"',
-        "expect": 33,
+        "expect": 31,
         "exclude": {"P5-00"},  # VWAP 分时防伪是 mask，不是战法
     },
 }
@@ -69,8 +73,8 @@ _P3_OBS_KW = ("缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步�
 # P4 观察档（与 pipeline 的 p4_obs_only 口径一致：仅观察档命中时放行观察信号）
 _P4_OBS_IDS = frozenset({"P4-09", "P4-10"})
 
-# P5 观察档（p5_postmarket_screener 里由 _P5_ACTION_PRIORITY 第三列声明"观察"）
-_P5_OBS_IDS = frozenset({"P5-17", "P5-21", "P5-26", "P5-27", "P5-33"})
+# P5 观察档（2026-12-19 重编号后：P5-16 高位旗形 / P5-21 首板低开 / P5-22 龙头首阴 / P5-28 温和放量新高）
+_P5_OBS_IDS = frozenset({"P5-16", "P5-21", "P5-22", "P5-28"})
 
 _CACHE: Dict[str, Any] = {"mtime": None, "registry": None}
 
@@ -105,7 +109,7 @@ def _src_mtime() -> float:
 
 
 def load_registry(force: bool = False) -> List[Dict[str, Any]]:
-    """解析 69 条注册战法（按源码 mtime 缓存）。任何解析失败返回空列表（fail-open）。"""
+    """解析 70 条注册战法（按源码 mtime 缓存）。任何解析失败返回空列表（fail-open）。"""
     try:
         mtime = _src_mtime()
         if (
@@ -253,15 +257,15 @@ def describe() -> str:
 def _self_test() -> None:
     reg = load_registry(force=True)
     pools = {p: sum(1 for r in reg if r["pool"] == p) for p in ("p2", "p3", "p4", "p5")}
-    assert len(reg) == 69, ("注册战法总数应为 69", len(reg), pools)
-    assert pools == {"p2": 4, "p3": 15, "p4": 17, "p5": 33}, pools
+    assert len(reg) == 70, ("注册战法总数应为 70", len(reg), pools)
+    assert pools == {"p2": 4, "p3": 15, "p4": 20, "p5": 31}, pools
     assert all(r["tier"] in ("core", "aux", "obs") for r in reg), reg[:3]
     assert "P5-00" not in all_ids(), "P5-00 是防伪 mask，不是战法"
     # 停用清单默认应为空（未配置），且 match_disabled 对未知 ID 必须安全返回 None
     _DIS_CACHE.update(mtime=None, ids=frozenset(), loaded_at=0.0)
     assert match_disabled("P5-07,P3-01") is None, "默认空清单不应拦任何战法"
     assert filter_enabled(["P5-07", "P3-01"]) == ["P5-07", "P3-01"]
-    print("[strategy_catalog] self-test OK | 69 条注册（4/15/17/33）| 停用清单默认空")
+    print("[strategy_catalog] self-test OK | 70 条注册（4/15/20/31）| 停用清单默认空")
 
 
 if __name__ == "__main__":

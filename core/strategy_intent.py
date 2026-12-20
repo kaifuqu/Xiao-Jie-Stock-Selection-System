@@ -10,8 +10,8 @@
 
   · P3-11 RSI 超跌反转：要求 RSI≤30 —— 也就是近期在跌。P1 要求站上 MA60。
   · P4-11 长下影破位收回：要求盘中跌破 20 日支撑 —— P1 把「连续 2 日破 MA20」当死因。
-  · P5-26 首板低开候补：原帖是 20 亿小票口径 —— P1 的下限是 120 亿。
-  · P5-28 龙回头下影承接：要求「近 20 日涨 ≥28% 后 A 字回调」 —— 回调本身就触发 P1 的深回撤闸。
+  · P5-21 首板低开候补：原帖是 20 亿小票口径 —— P1 的下限是 120 亿。
+  · P5-23 龙回头下影承接：要求「近 20 日涨 ≥28% 后 A 字回调」 —— 回调本身就触发 P1 的深回撤闸。
 
 把这些战法挂在一套反向前提的准入闸后面，结果不是「选得严」，而是**结构性出不了票**：
 策略写完了、测试过了、注册表里也有，但生产上永远 0 命中，而且日志里看不出原因
@@ -155,20 +155,30 @@ REGISTRY: Dict[str, StrategyIntent] = {it.sid: it for it in (
        "缩量回踩十日线（MA10>MA20 + 回踩触及 MA10 + 收盘站回 + 缩量）："
        "Oneil/Minervini 口径的上升趋势首次回踩，与 P1 多头前提同向。"
        "2026-11-30 用户明确定档为「直接买入档」（正选、单发进池）。"),
+    # 【2026-12-19 策略重构新增三条 P4 战法】均与 P1 趋势前提同向
+    _i("P4-18", DOMAIN_TREND, (),
+       "尾盘资金回流收强（涨幅温和 + 收近日高 + 量比≥1 + 主力净流入 + MA20>MA60 + MACD正）："
+       "趋势与资金同向确认。"),
+    _i("P4-19", DOMAIN_TREND, (),
+       "尾盘放量突破20日新高（收盘突破前20日高点 + 量比≥1.3 + MA20>MA60 + MACD正）："
+       "突破追涨口径，与 P1 趋势前提同向。"),
+    _i("P4-20", DOMAIN_TREND, (),
+       "尾盘强势缩量整理（MA5>MA10>MA20 + 涨幅 -1~2% + 量比≤1 + MACD正）："
+       "上升趋势中的缩量蓄势，与 P1 多头前提同向。"),
     # ---------------- P5 ----------------
-    _i("P5-12", DOMAIN_MIXED, (R_NEGATIVE_PCT, R_DEEP_SEA, R_NEAR_MA20),
+    _i("P5-09", DOMAIN_MIXED, (R_NEGATIVE_PCT, R_DEEP_SEA, R_NEAR_MA20),
        "机构龙虎缩量回踩的定义就是「当日 pct ≤ 0 的缩量回踩」，"
        "P1 的波段涨幅分项与深海防线都在惩罚这个动作本身。"),
-    _i("P5-26", DOMAIN_COUNTER_TREND, (R_TURNOVER, R_HIGH_BIAS),
+    _i("P5-21", DOMAIN_COUNTER_TREND, (R_TURNOVER, R_HIGH_BIAS),
        "首板低开候补：原帖 20 亿流通市值口径，与 P1 的 120 亿下限直接矛盾（已被票池掩盖）。"
        "已在 config.yaml 把 s26_circ_mv_min_wan 对齐到 120 亿 —— 这是让参数第一次真正生效。"
        "归入反向域是为了在全局地板被下调时仍能被独立评估；"
        "p5 救援通道默认关闭（见 core/scan/rescue_lane.py 的 _rescue_cap_for_pool），"
        "因为首板票在 P1 池里本就存在，问题只在打分。"),
-    _i("P5-27", DOMAIN_MIXED, (R_UPPER_SHADOW, R_CROWDING),
+    _i("P5-22", DOMAIN_MIXED, (R_UPPER_SHADOW, R_CROWDING),
        "龙头首阴低吸要求「开盘即最高、收盘回落 ≥2.4%」，这必然生成一根长上影；"
        "P1 的一日游高位长上影扣 4 分正是扣它。"),
-    _i("P5-28", DOMAIN_MIXED, (R_DRAWDOWN, R_HIGH_BIAS, R_DEEP_SEA, R_CROWDING, R_UPPER_SHADOW),
+    _i("P5-23", DOMAIN_MIXED, (R_DRAWDOWN, R_HIGH_BIAS, R_DEEP_SEA, R_CROWDING, R_UPPER_SHADOW),
        "龙回头下影承接要求「近 20 日涨 ≥28% 后 A 字回调」，"
        "回调阶段必然触发 P1 的 60 日深回撤闸（≥20%）与高位熔断。"
        "判 mixed 而非 counter_trend：回调时往往仍在 MA20 上方，P1 entry 闸能放行，"
@@ -177,13 +187,23 @@ REGISTRY: Dict[str, StrategyIntent] = {it.sid: it for it in (
     # 注意：旧实现它们**不在** _P5_ACTION_PRIORITY 里，而 p5_hits_are_actionable 对
     # 清单外战法「保守放行」⇒ 档位摘要显示「观察」但门禁判「可交易」，两个口径打架。
     # 现已在 _P5_ACTION_PRIORITY 补登为「低吸」，与实际接线一致。
-    _i("P5-32", DOMAIN_TREND, (),
+    _i("P5-27", DOMAIN_TREND, (),
        "缩量回踩十日线（MA5>MA10>MA20 + 回踩触及 MA10 + 缩量 + MA20 上行）："
        "与 P1 多头前提同向。2026-11-30 用户明确定档为「直接买入档」（低吸档、单发进池）。"),
-    _i("P5-33", DOMAIN_TREND, (),
+    _i("P5-28", DOMAIN_TREND, (),
        "温和放量新高·资金配合（20 日新高 + 量比 1.0~2.2 + 主力/机构净买同向 + MA60 上方）："
        "O'Neil pivot breakout 叠加资金面确认，与 P1 趋势前提同向。"
        "2026-11-30 用户明确定档为「直接买入档」（追涨档、单发进池）。"),
+    # 【2026-12-19 策略重构新增三条 P5 战法】均按右侧趋势/资金确认口径，与 P1 前提同向。
+    _i("P5-29", DOMAIN_TREND, (),
+       "量价齐升·资金回流（主力净流入阈值之上 + 量比≥1.2 + 涨幅 1~6% + 站上 MA20 + 机构/获利盘健康）："
+       "趋势与资金同向确认，与 P1 趋势前提一致。"),
+    _i("P5-30", DOMAIN_TREND, (),
+       "多头缩量回踩十日线（MA5>MA10>MA20>MA60 + 回踩 MA10 缩量企稳 + MACD 柱>0）："
+       "强势趋势中的回踩低吸，与 P1 多头前提同向。"),
+    _i("P5-31", DOMAIN_TREND, (),
+       "低波趋势稳步向上（ATR≤4 + MA20>MA60 + 收盘>MA20 + 温和量比 + 获利盘≥50）："
+       "低波动趋势跟随，与 P1 趋势前提同向。"),
 )}
 
 

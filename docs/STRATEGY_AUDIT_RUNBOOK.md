@@ -30,7 +30,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 
 | 文件 | 内容 |
 |---|---|
-| `docs/STRATEGY_TRIGGER_DIAG.md` | 69 条注册战法 × 触发次数 / 触发日数 / 最后触发日 / 观察% / 推送% / 被拦原因 / 字段健康 + P2、P3-01/04/07 专项诊断 |
+| `docs/STRATEGY_TRIGGER_DIAG.md` | 70 条注册战法 × 触发次数 / 触发日数 / 最后触发日 / 观察% / 推送% / 被拦原因 / 字段健康 + P2、P3-01/04/07 专项诊断 |
 | `docs/STRATEGY_SCORECARD.md` | 逐战法体检表：触发 / 已评估 / 胜率 / 净期望 / PF / 净超额 / 均最大回撤 / 样本可信度 / 现状标签 + 判卷汇总 |
 | `data/runtime/state/strategy_audit.json` | 机器可读结果（供 UI / 后续自动化读取） |
 
@@ -132,3 +132,9 @@ restart_daemon_clean.bat
 # 归档删除前回归
 python -m pytest tests -q
 ```
+
+## 2026-12-20 现行编号与重置说明
+
+- 现行 70 条：P2 4 / P3 15 / P4 20 / P5 31。2026-12-19 删除旧 P5-07/08/09/17/18（长期为负）并全量重编号；旧 P5→新映射见 `docs/STRATEGY_RESEARCH_REVIEW_20261220.md`。
+- `STRATEGY_SCORECARD.md` / `STRATEGY_TRIGGER_DIAG.md` 是 **2026-12-19 重构前旧 69 条快照**；2026-12-20 模拟盘数据清零后，新的判卷与诊断从 0 开始，待观察期结束后重跑 `python tools\strategy_audit.py`。
+- 已删策略不需要再写入 `strategies.disabled_ids`；后续若有新证据为负的保留策略，仍按「停用不删代码 → 观察 → 归档」流程执行。

@@ -2047,6 +2047,83 @@ def _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg) -> T
         return False, f"异常:{ex}"
 
 
+def _strategy_tail_fund_reflow(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-18 ★尾盘资金回流收强（2026-12-19 策略重构新增）。
+
+    强势股尾盘资金回流：涨幅温和、收盘贴近日高、量比放大、主力净流入为正、趋势向上。
+    """
+    try:
+        if not (1.0 <= pct <= 5.0):
+            return False, f"涨幅 {pct:.2f}% 不在 1~5%"
+        high_d = _safe_float(rt.get("high"), close_live)
+        if high_d > 0 and close_live < high_d * 0.975:
+            return False, "收盘未收在日高附近"
+        vr = _field_rt_or_y(rt, y, "vol_ratio")
+        if vr < 1.0:
+            return False, f"量比 {vr:.2f} < 1.0"
+        nm = _safe_float(rt.get("net_main_amount"), _safe_float(y.get("net_main_amount"), 0.0))
+        if nm <= 0:
+            return False, "主力净流入 ≤ 0"
+        ma20 = _field_rt_or_y(rt, y, "ma20")
+        ma60 = _field_rt_or_y(rt, y, "ma60")
+        if ma20 > 0 and ma60 > 0 and not (ma20 > ma60):
+            return False, "MA20 未高于 MA60"
+        if _macd_hist_row(y) <= 0:
+            return False, "MACD柱 ≤ 0"
+        return True, f"尾盘资金回流收强: 涨{pct:.2f}% 量比{vr:.2f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-19 ★尾盘放量突破20日新高（2026-12-19 策略重构新增）。"""
+    try:
+        high_prev = _high_20_prev(df, y)
+        if high_prev <= 0:
+            return False, "缺少前20日高点基准"
+        if close_live <= high_prev:
+            return False, f"收盘 {close_live:.2f} 未突破前20日高点 {high_prev:.2f}"
+        if not (0.5 <= pct <= 6.0):
+            return False, f"涨幅 {pct:.2f}% 不在 0.5~6%"
+        vr = _field_rt_or_y(rt, y, "vol_ratio")
+        if vr < 1.3:
+            return False, f"量比 {vr:.2f} < 1.3"
+        ma20 = _field_rt_or_y(rt, y, "ma20")
+        ma60 = _field_rt_or_y(rt, y, "ma60")
+        if ma20 > 0 and ma60 > 0 and not (ma20 > ma60):
+            return False, "MA20 未高于 MA60"
+        if _macd_hist_row(y) <= 0:
+            return False, "MACD柱 ≤ 0"
+        return True, f"放量突破20日新高: 收盘{close_live:.2f}>{high_prev:.2f} 量比{vr:.2f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-20 ★尾盘强势缩量整理（2026-12-19 策略重构新增）。
+
+    强势趋势中的缩量横盘/小幅整理：均线多头、涨幅温和、量比收缩、MACD 动能仍正。
+    """
+    try:
+        ma5 = _field_rt_or_y(rt, y, "ma5")
+        ma10 = _field_rt_or_y(rt, y, "ma10")
+        ma20 = _field_rt_or_y(rt, y, "ma20")
+        if ma5 <= 0 or ma10 <= 0 or ma20 <= 0 or not (ma5 > ma10 and ma10 > ma20):
+            return False, "均线未多头排列"
+        if not (-1.0 <= pct <= 2.0):
+            return False, f"涨幅 {pct:.2f}% 不在 -1~2%（缩量整理日）"
+        if close_live < ma10 * 0.995:
+            return False, "收盘跌破 MA10"
+        vr = _field_rt_or_y(rt, y, "vol_ratio")
+        if vr > 1.0:
+            return False, f"量比 {vr:.2f} > 1.0（需缩量）"
+        if _macd_hist_row(y) <= 0:
+            return False, "MACD柱 ≤ 0"
+        return True, f"尾盘强势缩量整理: 涨{pct:.2f}% 量比{vr:.2f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
 def evaluate_p4_tail_screener(
     df: pd.DataFrame,
     rt: Dict[str, Any],
@@ -2106,6 +2183,10 @@ def evaluate_p4_tail_screener(
         # 【2026-11-30 全球实践新增 · 模拟盘验证档】MOC 收高 / 缩量贴线企稳（不独占正选门禁豁免）
         ("P4-16·★尾盘放量收高", lambda: _strategy_close_high_volume(df, rt, y, close_live, pct, cfg)),
         ("P4-17·★缩量回踩十日线", lambda: _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg)),
+        # 【2026-12-19 策略重构新增三条】资金回流收强 / 放量突破20日新高 / 强势缩量整理
+        ("P4-18·★尾盘资金回流收强", lambda: _strategy_tail_fund_reflow(df, rt, y, close_live, pct, cfg)),
+        ("P4-19·★尾盘放量突破20日新高", lambda: _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg)),
+        ("P4-20·★尾盘强势缩量整理", lambda: _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg)),
     ]
 
     # 【V36 观察档新增】来自 D:\量化 档案的两条改造确认战法：

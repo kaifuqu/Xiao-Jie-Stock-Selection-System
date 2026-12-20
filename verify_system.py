@@ -396,6 +396,21 @@ def check_duckdb() -> None:
             table_names = {t[0] for t in tables}
             p_info(f"已建表: {len(table_names)} 张")
 
+            # 【2026-12-20 新观察期】paper_account.start_date 记录本轮实验首日；
+            # 按要求清零旧模拟/统计后，首日前 signal_log=0 属预期，不应阻断 daemon。
+            _obs_start = ""
+            _obs_day_index = 0
+            if "paper_account" in table_names:
+                try:
+                    _ar = con.execute(
+                        "SELECT start_date, trading_day_index FROM paper_account LIMIT 1"
+                    ).fetchone()
+                    if _ar:
+                        _obs_start = str(_ar[0] or "").strip()
+                        _obs_day_index = int(_ar[1] or 0)
+                except Exception:  # noqa: BLE001
+                    pass
+
             # 【V29 2026-10-15】原先只查 4 张老表，漏掉 V26/V28 实际依赖的关键表，
             # 会让 dim_security / signal_log 等缺失仍显示 PASS。
             # 表名取自 data/db_core/_schema_v26.py 与各模块真实 SQL，不含本项目不存在的表。
@@ -423,7 +438,16 @@ def check_duckdb() -> None:
                 try:
                     n_rows = con.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]
                     if n_rows < min_rows:
-                        p_fail(f"表 {t} 存在但仅 {n_rows} 行（阈值 {min_rows}），数据未落库或已被清空")
+                        # 【2026-12-20 新观察期】历史 signal_log 已按要求清空；
+                        # 观察期首日且尚未开始（trading_day_index=0）时只告警，不阻断 daemon。
+                        # 进入新交易日后由 P0-14 继续做「扫描信号落库」闭环硬校验。
+                        if t == "signal_log" and _obs_start and _obs_day_index == 0:
+                            p_warn(
+                                f"表 {t} 当前 {n_rows} 行：新观察期 {_obs_start} 旧数据已按要求清零，"
+                                f"trading_day_index=0 尚未开始；转告警（P0-14 盘后闭环校验）"
+                            )
+                        else:
+                            p_fail(f"表 {t} 存在但仅 {n_rows} 行（阈值 {min_rows}），数据未落库或已被清空")
                     else:
                         p_ok(f"表 {t} 行数 {n_rows}（>= {min_rows}）")
                 except Exception as _e2:
@@ -1232,6 +1256,28 @@ def check_signal_log_landed() -> None:
             return
         if not (len(p5_date) == 8 and p5_date.isdigit()):
             p_fail(f"last_p5_ok_bj_date 非法（{p5_date!r}），无法校验信号落库 — 阻塞项")
+            return
+
+        # 【2026-12-20 新观察期】旧模拟盘与旧信号/策略统计已按要求清零；
+        # 若 pipeline_state 里仍是首日前的旧 P5 样本，不能拿它去要求“历史上必须已有 signal_log”。
+        _obs_start = ""
+        _obs_day_index = 0
+        try:
+            with _qc_ro_conn() as _con:
+                _row = _con.execute(
+                    "SELECT start_date, trading_day_index FROM paper_account LIMIT 1"
+                ).fetchone()
+            if _row:
+                _obs_start = str(_row[0] or "").strip()
+                _obs_day_index = int(_row[1] or 0)
+        except Exception:  # noqa: BLE001
+            _obs_start = ""
+            _obs_day_index = 0
+        if _obs_start and p5_date < _obs_start and _obs_day_index == 0:
+            p_info(
+                f"P5 样本日 {p5_date} 早于新观察期首日 {_obs_start}（历史已按要求清零、"
+                f"trading_day_index=0）→ 跳过 P0-14；新交易日后继续闭环校验"
+            )
             return
 
         expected_latest, _days, _src = _expected_latest_trade_date()

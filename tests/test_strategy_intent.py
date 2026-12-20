@@ -7,8 +7,8 @@
 「中期多头 + 站上 MA60 + 近端没在破 MA20」。这套前提与**一部分战法的设计前提相反**：
 
   P3-11 RSI 超跌反转    —— RSI≤30 就是「在跌」，与「站上 MA60」数学互斥
-  P5-26 首板低开候补    —— 原帖 20 亿小票，与 120 亿地板矛盾
-  P5-28 龙回头下影承接  —— 「涨28%后A字回调」，回调本身触发深回撤闸
+  P5-21 首板低开候补    —— 原帖 20 亿小票，与 120 亿地板矛盾
+  P5-23 龙回头下影承接  —— 「涨28%后A字回调」，回调本身触发深回撤闸
 
 这类战法挂在这套准入后面 → 恒 0 命中，而且日志里完全看不出来
 （看起来只是「今天没合适标的」）。所以必须有一张显式登记表，
@@ -85,7 +85,7 @@ def test_relief_for_hits_only_from_hits():
 
 
 def test_relief_union_across_hits():
-    r = si.relief_for_hits(["P4-13", "P5-27"])
+    r = si.relief_for_hits(["P4-13", "P5-22"])
     assert si.R_HIGH_BIAS in r      # 来自 P4-13
     assert si.R_UPPER_SHADOW in r   # 两者都有
 
@@ -114,10 +114,10 @@ KNOWN_UNREGISTERED = {
         # P5-00 是「◆VWAP分时防伪」—— 非战法降权掩码，永远不进 hits（见 _P5_NON_STRATEGY_MASKS）
         "P5-00",
         "P5-01", "P5-02", "P5-03", "P5-04", "P5-05", "P5-06",
-        "P5-07", "P5-08", "P5-09", "P5-10", "P5-11",
-        "P5-13", "P5-14", "P5-15", "P5-16", "P5-17", "P5-18", "P5-19",
-        "P5-20", "P5-21", "P5-22", "P5-23", "P5-24", "P5-25",
-        "P5-29", "P5-30", "P5-31",
+        "P5-07", "P5-08", "P5-09", "P5-07", "P5-08",
+        "P5-10", "P5-11", "P5-12", "P5-13", "P5-17", "P5-18", "P5-14",
+        "P5-15", "P5-16", "P5-17", "P5-18", "P5-19", "P5-20",
+        "P5-24", "P5-25", "P5-26",
     },
 }
 
@@ -195,11 +195,11 @@ def test_counter_trend_ids_expected():
     """反向域名单是本模块的核心结论，必须显式固定下来。
 
     只有「在 P1 池里结构性不可能出票」的战法才进反向域。
-    P4-11 长下影收回 / P5-28 龙回头 判定为 mixed：
+    P4-11 长下影收回 / P5-23 龙回头 判定为 mixed：
     收回/回调后往往仍在 MA20 附近，P1 的 entry 闸能放行，吃亏的是打分侧 →
     靠 relief 处理，不需要换票源（换票源会让它们失去 P1 的结构保护，得不偿失）。
     """
-    assert si.counter_trend_ids() == frozenset({"P3-11", "P5-26"})
+    assert si.counter_trend_ids() == frozenset({"P3-11", "P5-21"})
 
 
 def test_long_lower_shadow_is_mixed_not_counter_trend():
@@ -207,7 +207,7 @@ def test_long_lower_shadow_is_mixed_not_counter_trend():
 
 
 def test_dragon_return_is_mixed_not_counter_trend():
-    assert si.domain_of("P5-28·★龙回头下影承接") == si.DOMAIN_MIXED
+    assert si.domain_of("P5-23·★龙回头下影承接") == si.DOMAIN_MIXED
 
 
 def test_rsi_reversal_is_counter_trend():

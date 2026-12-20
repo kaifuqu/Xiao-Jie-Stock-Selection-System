@@ -6,7 +6,7 @@
 - 门禁未过一律 REJECT（退出码 2），绝不「自动放行」。
 
 用法示例：
-  python tools\\validate_release.py --strategy P5-33 --start 2026-09-01 --end 2026-12-17 --include-oos
+  python tools\\validate_release.py --strategy P5-28 --start 2026-09-01 --end 2026-12-17 --include-oos
   python tools\\validate_release.py --source paper --n-trials 69 --preregistered --data-contract-ok --live-approved
 """
 

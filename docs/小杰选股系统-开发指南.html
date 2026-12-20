@@ -140,6 +140,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <a href="#sec17"><span class="dot" style="background:#f59e0b"></span>十四·补二、可用性收口（2026-12-17<span class="s">UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</span></a>
 <a href="#sec18"><span class="dot" style="background:#ec4899"></span>十四·补三、验证层与事件/智能体增强（P0/P1/P2，2026-12-17）</a>
 <a href="#sec19"><span class="dot" style="background:#10b981"></span>十五 · 附录</a>
+<a href="#sec20"><span class="dot" style="background:#0ea5e9"></span>十六 · 2026-12-19/20 策略重构与模拟盘清零运维卡</a>
 </nav>
 <main>
 <header class="hero" id="cover"><div class="inner">
@@ -173,8 +174,9 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <li><span class="n" style="--c:#f59e0b">17</span><span class="t">十四·补二、可用性收口（2026-12-17</span><span class="s">UI 主题化 / 首屏提速 / 快照回退 / 通知分片 / 票源口径）</span></li>
 <li><span class="n" style="--c:#ec4899">18</span><span class="t">十四·补三、验证层与事件/智能体增强（P0/P1/P2，2026-12-17）</span><span class="s"></span></li>
 <li><span class="n" style="--c:#10b981">十五</span><span class="t">附录</span><span class="s"></span></li>
+<li><span class="n" style="--c:#0ea5e9">十六</span><span class="t">2026-12-19/20 策略重构与模拟盘清零运维卡</span><span class="s"></span></li>
 </ol>
-<div class="foot">共 20 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+<div class="foot">共 21 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>DEVELOPER_GUIDE.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
 </div>
 <section class="ch" id="sec00" style="--ch:#2563eb">
 <div class="ch-head" style="border-color:#2563eb">
@@ -298,8 +300,8 @@ $env:PYTHONPATH = "D:\xiaojie"
 │   ├── p2_auction_screener.py # P2 4 条 + 全局否决
 │   ├── p3_intraday_screener.py# P3 15 条 + 分档门禁
 │   ├── p3_aux_strategies.py   # P3-10 B1 辅助子策略
-│   ├── p4_tail_screener.py    # P4 17 条 + 观察档
-│   ├── p5_postmarket_screener.py # P5 33 条（向量化）+ _P5_ACTION_PRIORITY
+│   ├── p4_tail_screener.py    # P4 20 条（2026-12-19 重构后）+ 观察档
+│   ├── p5_postmarket_screener.py # P5 31 条（删除5条负策略后重编号；向量化）+ _P5_ACTION_PRIORITY
 │   ├── fund_mv_utils.py       # ★ 动态资金门槛 + 换手口径（唯一真值）
 │   ├── score_calibration.py   # P1 多维平滑评分 + 百分位 + 爆发压缩
 │   ├── macd_unified.py        # MACD 口径统一
@@ -328,7 +330,7 @@ $env:PYTHONPATH = "D:\xiaojie"
 ├── p1_front_gate.py           # ★ P1 底仓 vs P2–P5 准入解耦
 ├── strategy_intent.py         # ★ 战法意图登记表
 ├── strategy_generations.py    # ★ P5 编号代际（唯一映射）
-├── strategy_catalog.py        # ★ 69 条注册战法权威清单 + 停用清单（disabled_ids / match_disabled）
+├── strategy_catalog.py        # ★ 70 条注册战法权威清单 + 停用清单（disabled_ids / match_disabled）
 ├── red_card_gate.py           # 红牌硬闸
 ├── sentiment_shadow.py        # H1 情绪影子 + entry_gate
 ├── go_live_gate.py            # 实盘放行门禁
@@ -574,7 +576,7 @@ obs_strats = [
 <h4>2.3 三处同步（很容易忘）</h4>
 <table class="tbl">
 <tr><th>位置</th><th>内容</th></tr>
-<tr><td><code>core/strategy_catalog.py</code> 自测</td><td><code>python core\strategy_catalog.py</code>：断言 <code>4/15/17/33 = 69</code>（新增/删除战法后注册数不符会立刻报错）</td></tr>
+<tr><td><code>core/strategy_catalog.py</code> 自测</td><td><code>python core\strategy_catalog.py</code>：断言 <code>4/15/20/31 = 70</code>（新增/删除战法后注册数不符会立刻报错）</td></tr>
 <tr><td><code>docs/WHITEPAPER.md</code> 第五章</td><td>战法注册表总表（数字 + 编号范围）</td></tr>
 <tr><td><code>docs/WHITEPAPER.md</code> 对应池的小节</td><td>新战法的条件行</td></tr>
 <tr><td><code>docs/STRATEGY_TRIGGER_DIAG.md</code> / <code>STRATEGY_SCORECARD.md</code></td><td>重跑 <code>python tools\strategy_audit.py</code> 刷新判卷材料</td></tr>
@@ -883,7 +885,7 @@ if _mode in ("shadow", "enforce"):
 <tr><td><code>_test_data_coverage.py</code></td><td>数据覆盖</td></tr>
 <tr><td><code>_test_shadow_mode.py</code> / <code>_test_pipeline_block.py</code> / <code>_test_field_extract.py</code></td><td>信号过滤器 shadow 语义 / 接入块 / 字段提取</td></tr>
 <tr><td><code>_test_no_side_effects.py</code> / <code>_test_no_signal_persist.py</code></td><td>QA 副作用隔离（前后快照 0 变化）</td></tr>
-<tr><td><code>strategy_audit.py</code></td><td>69 条战法触发诊断 + 逐战法体检判卷（只读；产出 <code>docs/STRATEGY_TRIGGER_DIAG.md</code> / <code>docs/STRATEGY_SCORECARD.md</code> + state JSON）</td></tr>
+<tr><td><code>strategy_audit.py</code></td><td>70 条战法触发诊断 + 逐战法体检判卷（只读；产出 <code>docs/STRATEGY_TRIGGER_DIAG.md</code> / <code>docs/STRATEGY_SCORECARD.md</code> + state JSON）</td></tr>
 <tr><td><code>replay_entry_timing.py</code></td><td>入场时序四臂对照（只读；产出 <code>docs/REPLAY_ENTRY_TIMING.md</code>）</td></tr>
 </table>
 <h3>8.5 隔离 QA 库（重要）</h3>
@@ -1720,7 +1722,33 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; &amp; $PY
 <li><b>如果你想把系统推上真钱</b>：<code>assert_live_allowed()</code> 会拦你。它不是障碍，它是<b>唯一在你不冷静时还保持冷静的东西</b>。</li>
 </ol>
 <hr class="sep">
-<p><i>文档版本 V33.1-DG4（2026-12-17：新增 §14.补二「可用性收口」；页头/页脚版本统一）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
+</section>
+<section class="ch" id="sec20" style="--ch:#0ea5e9">
+<div class="ch-head" style="border-color:#0ea5e9">
+<div class="ch-num" style="background:linear-gradient(135deg,#0ea5e9,#7acdf2)">十六</div>
+<div class="ch-title">2026-12-19/20 策略重构与模拟盘清零运维卡</div>
+</div>
+<h3>16.1 现行编号约定（新增/删除策略必读）</h3>
+<ul>
+<li>现行原子战法总数 <b>70</b>：P2 01–04（4）、P3 01–15（15）、P4 01–20（20）、P5 01–31（31）；P6 01–03、P6L 01–04 不参与 P2–P5 原子编号。</li>
+<li>2026-12-19 删除旧 P5-07/08/09/17/18（长期为负），其余 P5 连续重编号；详细旧→新映射见 <code>docs/STRATEGY_RESEARCH_REVIEW_20261220.md</code> 与白皮书第十五章。</li>
+<li>修改策略后需同步：<code>core/strategies/p*_screener.py</code>、<code>core/strategy_catalog.py</code>（断言数量）、<code>core/paper_trading/strategy_labels.py</code>、<code>core/strategy_intent.py</code>、<code>tests/test_p5_postmarket_screener.py</code> / <code>tests/test_strategy_intent.py</code>，然后跑 <code>pytest tests -q</code>。</li>
+<li><code>config.yaml → strategies.disabled_ids</code> 当前为 <code>[]</code>：已删除的负策略直接从代码删除，不再挂停用清单；保留策略中有证据为负时仍先用 <code>disabled_ids</code> 停新开仓、再走归档流程。</li>
+</ul>
+<h3>16.2 模拟盘清零（2026-12-20 已执行）</h3>
+<pre><span class="c"># 仅在 daemon/supervisor 停止后执行（DuckDB 单写者）</span>
+.\_pyenv\venv\Scripts\python.exe tools\reset_paper_simulation.py --confirm --start-date 20261221</pre>
+<ul>
+<li>清零范围：模拟盘账本（<code>paper_position</code> / <code>paper_order</code> / <code>paper_equity_daily</code> / <code>paper_pending_signal</code> / <code>paper_capital_event</code>，账户本金复位 3,000,000、<code>trading_day_index=0</code>、<code>start_date=20261221</code>）；旧信号/策略统计 9 表（<code>signal_log</code> / <code>signal_strategy_ledger</code> / <code>signal_pnl</code> / <code>signal_scorecard</code> / <code>strategy_effectiveness</code> / <code>signal_log_quarantine</code> / 两张 tscode 备份 / <code>p3_first_trigger_snapshot</code>，保留表结构并重建 <code>signal_log_uk_v29</code> 索引）；paper <code>_push/_backfill</code>、<code>strategy_audit</code>、<code>strategy_brief_push</code>、<code>strategy_effectiveness_*</code>、<code>strategy_weight_recommendation</code>、<code>strategy_stop</code> / <code>project_stop</code> / <code>intraday_breaker</code> / <code>cb_state</code> 状态文件；<code>go_live_gate</code> 重置为无样本、<code>allowed=false</code>（不放行真钱）。</li>
+<li>观察期约 2 个月（至 2027-02-20 前后），期间不改权重/阈值/风控参数，继续模拟仓运行与每日企微推送。</li>
+</ul>
+<h3>16.3 每日 P2–P6 推送检查</h3>
+<ul>
+<li>买入/卖出：<code>core/paper_trading/engine.py</code> 的 <code>_notify_paper_buys_safe</code> / <code>_notify_paper_sells_safe</code> 覆盖 <code>p2/p3/p4/p5/panel/p6_midterm/p6_longterm</code>。</li>
+<li>每日 15:10 盘后复盘：<code>core/notification/paper_review.py</code> 的 <code>build_payload()</code> 输出 <code>positions</code>/<code>n_positions</code>，<code>format_paper_review()</code> 渲染「📦 当前持仓（P2–P6）」并按 P2/P3/P4/P5/P6中线/P6长线分组；自检：<code>python -m core.notification.paper_review</code>。</li>
+</ul>
+<hr class="sep">
+<p><i>文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
 </section>
 </div>
 <footer><div class="wrap"><div>小杰AI选股系统 Pro · 开发指南</div><div>输出为程序化统计结果，不构成投资建议 · 本文件由 tools/build_docs.py 从 DEVELOPER_GUIDE.md 自动生成，请勿手工编辑</div></div></footer>

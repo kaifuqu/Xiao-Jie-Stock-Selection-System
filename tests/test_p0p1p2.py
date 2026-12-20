@@ -36,7 +36,7 @@ def test_preregistration_roundtrip(tmp_path):
                                  sample_start="20260901", sample_end="20261217", path=ledger)
     assert res["preregistered"] is True
     # 策略不一致 → 不匹配
-    assert pr.check_preregistered(strategy="P5-33", sample_start="20260901",
+    assert pr.check_preregistered(strategy="P5-28", sample_start="20260901",
                                   sample_end="20261217", path=ledger)["preregistered"] is False
     # 评估起点早于预注册起点 → 区间不覆盖 → 不匹配
     assert pr.check_preregistered(strategy="P4-06", sample_start="20250101",
@@ -285,11 +285,11 @@ def test_preregistration_count_family(tmp_path):
     for i in range(2):
         pr.register(f"hyp{i}", {"min_trades": 80}, strategy="P4-06", rule_version="v1",
                     sample_start="2026-09-01", sample_end="2026-12-17", path=ledger)
-    pr.register("other", {"min_trades": 80}, strategy="P5-33", sample_start="2026-09-01",
+    pr.register("other", {"min_trades": 80}, strategy="P5-28", sample_start="2026-09-01",
                 sample_end="2026-12-17", path=ledger)
     assert pr.count_family(strategy="P4-06", rule_version="v1",
                            sample_start="2026-09-01", sample_end="2026-12-17", path=ledger) == 2
-    assert pr.count_family(strategy="P5-33", sample_start="2026-09-01",
+    assert pr.count_family(strategy="P5-28", sample_start="2026-09-01",
                            sample_end="2026-12-17", path=ledger) == 1
 
 

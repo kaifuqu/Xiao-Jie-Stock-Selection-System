@@ -157,8 +157,8 @@ core/
 │   ├── p2_auction_screener.py # P2 4 条 + 全局否决
 │   ├── p3_intraday_screener.py# P3 15 条 + 分档门禁
 │   ├── p3_aux_strategies.py   # P3-10 B1 辅助子策略
-│   ├── p4_tail_screener.py    # P4 17 条 + 观察档
-│   ├── p5_postmarket_screener.py # P5 33 条（向量化）+ _P5_ACTION_PRIORITY
+│   ├── p4_tail_screener.py    # P4 20 条（2026-12-19 重构后）+ 观察档
+│   ├── p5_postmarket_screener.py # P5 31 条（删除5条负策略后重编号；向量化）+ _P5_ACTION_PRIORITY
 │   ├── fund_mv_utils.py       # ★ 动态资金门槛 + 换手口径（唯一真值）
 │   ├── score_calibration.py   # P1 多维平滑评分 + 百分位 + 爆发压缩
 │   ├── macd_unified.py        # MACD 口径统一
@@ -187,7 +187,7 @@ core/
 ├── p1_front_gate.py           # ★ P1 底仓 vs P2–P5 准入解耦
 ├── strategy_intent.py         # ★ 战法意图登记表
 ├── strategy_generations.py    # ★ P5 编号代际（唯一映射）
-├── strategy_catalog.py        # ★ 69 条注册战法权威清单 + 停用清单（disabled_ids / match_disabled）
+├── strategy_catalog.py        # ★ 70 条注册战法权威清单 + 停用清单（disabled_ids / match_disabled）
 ├── red_card_gate.py           # 红牌硬闸
 ├── sentiment_shadow.py        # H1 情绪影子 + entry_gate
 ├── go_live_gate.py            # 实盘放行门禁
@@ -473,7 +473,7 @@ _P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
 
 | 位置 | 内容 |
 | --- | --- |
-| `core/strategy_catalog.py` 自测 | `python core\strategy_catalog.py`：断言 `4/15/17/33 = 69`（新增/删除战法后注册数不符会立刻报错） |
+| `core/strategy_catalog.py` 自测 | `python core\strategy_catalog.py`：断言 `4/15/20/31 = 70`（新增/删除战法后注册数不符会立刻报错） |
 | `docs/WHITEPAPER.md` 第五章 | 战法注册表总表（数字 + 编号范围） |
 | `docs/WHITEPAPER.md` 对应池的小节 | 新战法的条件行 |
 | `docs/STRATEGY_TRIGGER_DIAG.md` / `STRATEGY_SCORECARD.md` | 重跑 `python tools\strategy_audit.py` 刷新判卷材料 |
@@ -835,7 +835,7 @@ my_gate_mode: enforce      # 回滚：改成 shadow 即恢复旧行为，无需�
 | `_test_data_coverage.py` | 数据覆盖 |
 | `_test_shadow_mode.py` / `_test_pipeline_block.py` / `_test_field_extract.py` | 信号过滤器 shadow 语义 / 接入块 / 字段提取 |
 | `_test_no_side_effects.py` / `_test_no_signal_persist.py` | QA 副作用隔离（前后快照 0 变化） |
-| `strategy_audit.py` | 69 条战法触发诊断 + 逐战法体检判卷（只读；产出 `docs/STRATEGY_TRIGGER_DIAG.md` / `docs/STRATEGY_SCORECARD.md` + state JSON） |
+| `strategy_audit.py` | 70 条战法触发诊断 + 逐战法体检判卷（只读；产出 `docs/STRATEGY_TRIGGER_DIAG.md` / `docs/STRATEGY_SCORECARD.md` + state JSON） |
 | `replay_entry_timing.py` | 入场时序四臂对照（只读；产出 `docs/REPLAY_ENTRY_TIMING.md`） |
 
 ### 8.5 隔离 QA 库（重要）
@@ -1761,8 +1761,35 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; & $PY $m 
 4. **如果你觉得「样本差不多了」**：数独立信号日，不要数笔数。349 笔落在 22 天里 = 22 个样本。
 5. **如果你想把系统推上真钱**：`assert_live_allowed()` 会拦你。它不是障碍，它是**唯一在你不冷静时还保持冷静的东西**。
 
+
 ---
 
-*文档版本 V33.1-DG4（2026-12-17：新增 §14.补二「可用性收口」；页头/页脚版本统一）｜ 对应系统 V33.0（发布口径）*
+## 十六、2026-12-19/20 策略重构与模拟盘清零运维卡
+
+### 16.1 现行编号约定（新增/删除策略必读）
+
+- 现行原子战法总数 **70**：P2 01–04（4）、P3 01–15（15）、P4 01–20（20）、P5 01–31（31）；P6 01–03、P6L 01–04 不参与 P2–P5 原子编号。
+- 2026-12-19 删除旧 P5-07/08/09/17/18（长期为负），其余 P5 连续重编号；详细旧→新映射见 `docs/STRATEGY_RESEARCH_REVIEW_20261220.md` 与白皮书第十五章。
+- 修改策略后需同步：`core/strategies/p*_screener.py`、`core/strategy_catalog.py`（断言数量）、`core/paper_trading/strategy_labels.py`、`core/strategy_intent.py`、`tests/test_p5_postmarket_screener.py` / `tests/test_strategy_intent.py`，然后跑 `pytest tests -q`。
+- `config.yaml → strategies.disabled_ids` 当前为 `[]`：已删除的负策略直接从代码删除，不再挂停用清单；保留策略中有证据为负时仍先用 `disabled_ids` 停新开仓、再走归档流程。
+
+### 16.2 模拟盘清零（2026-12-20 已执行）
+
+```powershell
+# 仅在 daemon/supervisor 停止后执行（DuckDB 单写者）
+.\_pyenv\venv\Scripts\python.exe tools\reset_paper_simulation.py --confirm --start-date 20261221
+```
+
+- 清零范围：模拟盘账本（`paper_position` / `paper_order` / `paper_equity_daily` / `paper_pending_signal` / `paper_capital_event`，账户本金复位 3,000,000、`trading_day_index=0`、`start_date=20261221`）；旧信号/策略统计 9 表（`signal_log` / `signal_strategy_ledger` / `signal_pnl` / `signal_scorecard` / `strategy_effectiveness` / `signal_log_quarantine` / 两张 tscode 备份 / `p3_first_trigger_snapshot`，保留表结构并重建 `signal_log_uk_v29` 索引）；paper `_push/_backfill`、`strategy_audit`、`strategy_brief_push`、`strategy_effectiveness_*`、`strategy_weight_recommendation`、`strategy_stop` / `project_stop` / `intraday_breaker` / `cb_state` 状态文件；`go_live_gate` 重置为无样本、`allowed=false`（不放行真钱）。
+- 观察期约 2 个月（至 2027-02-20 前后），期间不改权重/阈值/风控参数，继续模拟仓运行与每日企微推送。
+
+### 16.3 每日 P2–P6 推送检查
+
+- 买入/卖出：`core/paper_trading/engine.py` 的 `_notify_paper_buys_safe` / `_notify_paper_sells_safe` 覆盖 `p2/p3/p4/p5/panel/p6_midterm/p6_longterm`。
+- 每日 15:10 盘后复盘：`core/notification/paper_review.py` 的 `build_payload()` 输出 `positions`/`n_positions`，`format_paper_review()` 渲染「📦 当前持仓（P2–P6）」并按 P2/P3/P4/P5/P6中线/P6长线分组；自检：`python -m core.notification.paper_review`。
+
+---
+
+*文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）*
 *本文档不含任何密钥明文*
 *本文档为工程说明，**不构成投资建议***

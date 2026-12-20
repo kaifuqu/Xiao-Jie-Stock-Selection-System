@@ -69,12 +69,29 @@ def build_payload(snap: Dict[str, Any]) -> Dict[str, Any]:
         exits[k] = exits.get(k, 0) + 1
     worst = min(sells, key=lambda x: _f(x.get("pnl")), default=None)
     best = max(sells, key=lambda x: _f(x.get("pnl")), default=None)
+    positions = snap.get("positions") or []
+    pos_brief = [
+        {
+            "code": p.get("code"),
+            "name": p.get("name"),
+            "pool": p.get("pool") or "—",
+            "shares": int(p.get("shares") or 0),
+            "buy_price": round(_f(p.get("buy_price")), 3),
+            "price": round(_f(p.get("price")), 3),
+            "market_value": round(_f(p.get("market_value")), 2),
+            "unrealized_pnl": round(_f(p.get("unrealized_pnl")), 2),
+            "unrealized_pnl_pct": round(_f(p.get("unrealized_pnl_pct")) * 100.0, 2),
+        }
+        for p in positions
+    ]
     return {
         "date": str(today.get("date") or ""),
         "buys": [{"code": b.get("code"), "name": b.get("name"), "pool": b.get("pool"),
                   "strategy_names": b.get("strategy_names")} for b in buys][:12],
         "n_buys": len(buys),
         "n_sells": len(sells),
+        "positions": pos_brief,
+        "n_positions": len(pos_brief),
         "realized_today": round(realized_today, 2),
         "win_today_n": win_n,
         "exit_dist": exits,
@@ -243,6 +260,31 @@ def format_paper_review(p: Dict[str, Any], narrative: Optional[str] = None) -> s
             lines.append(f"· 最好：{best.get('name') or best.get('code')} {_fmt_money(best.get('pnl'))} 元（{_f(best.get('pnl_pct')):.2f}%）· {best.get('exit_reason')}")
         if worst and worst is not best:
             lines.append(f"· 最差：{worst.get('name') or worst.get('code')} {_fmt_money(worst.get('pnl'))} 元（{_f(worst.get('pnl_pct')):.2f}%）· {worst.get('exit_reason')}")
+        lines.append("")
+    # 当前持仓（P2–P6 全池，含 P6 中线 / P6L 长线）
+    pos_list = p.get("positions") or []
+    if pos_list:
+        order = ("p2", "p3", "p4", "p5", "p6", "p6_midterm", "p6_longterm", "panel")
+        pool_names = {
+            "p2": "P2竞价", "p3": "P3盘中", "p4": "P4尾盘", "p5": "P5盘后",
+            "p6": "P6中线", "p6_midterm": "P6中线", "p6_longterm": "P6长线", "panel": "面板",
+        }
+        groups: Dict[str, List[Dict[str, Any]]] = {}
+        for pos in pos_list:
+            k = str(pos.get("pool") or "—").strip() or "—"
+            groups.setdefault(k, []).append(pos)
+        ordered_keys = [k for k in order if k in groups] + [k for k in groups if k not in order]
+        lines.append(f"**📦 当前持仓（P2–P6，{p.get('n_positions', len(pos_list))} 只）**")
+        for k in ordered_keys:
+            rows = groups.get(k) or []
+            lines.append(f"· **{pool_names.get(k, k)}**（{len(rows)}只）")
+            for r in rows:
+                code = r.get("code") or ""
+                name = r.get("name") or code
+                sh = int(r.get("shares") or 0)
+                pnl = _f(r.get("unrealized_pnl"))
+                pct = _f(r.get("unrealized_pnl_pct"))
+                lines.append(f"  - {code} {name} {sh}股 浮盈 {pnl:+,.0f} 元（{pct:+.2f}%）")
         lines.append("")
     if p.get("skip_reasons"):
         sk = "；".join(f"{s.get('reason')}×{s.get('count')}" for s in p["skip_reasons"])

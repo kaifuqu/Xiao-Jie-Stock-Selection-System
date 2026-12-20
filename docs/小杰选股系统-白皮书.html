@@ -136,6 +136,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <a href="#sec13"><span class="dot" style="background:#475569"></span>十三 · 已知限制与诚实条款</a>
 <a href="#sec14"><span class="dot" style="background:#2563eb"></span>十四 · 复刻规格（实现级 · 不给源码也能重写）</a>
 <a href="#sec15"><span class="dot" style="background:#14b8a6"></span>十五 · 附录</a>
+<a href="#sec16"><span class="dot" style="background:#8b5cf6"></span>十五 · 2026-12-19/20 策略重构、调研与模拟盘清零</a>
 </nav>
 <main>
 <header class="hero" id="cover"><div class="inner">
@@ -165,8 +166,9 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <li><span class="n" style="--c:#475569">十三</span><span class="t">已知限制与诚实条款</span><span class="s"></span></li>
 <li><span class="n" style="--c:#2563eb">十四</span><span class="t">复刻规格（实现级 · 不给源码也能重写）</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">十五</span><span class="t">附录</span><span class="s"></span></li>
+<li><span class="n" style="--c:#8b5cf6">十五</span><span class="t">2026-12-19/20 策略重构、调研与模拟盘清零</span><span class="s"></span></li>
 </ol>
-<div class="foot">共 16 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>WHITEPAPER.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
+<div class="foot">共 17 章 ｜ 由 <code>tools/build_docs.py</code> 从 <code>WHITEPAPER.md</code> 自动生成<br>输出为程序化统计结果，不构成投资建议</div>
 </div>
 <section class="ch" id="sec00" style="--ch:#2563eb">
 <div class="ch-head" style="border-color:#2563eb">
@@ -185,11 +187,11 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <tr><th>维度</th><th>现状（2026-12-01 实测）</th></tr>
 <tr><td>代码规模</td><td>320 个 <code>.py</code> / 133,259 行（排除 <code>_pyenv</code>、<code>_ext_repos</code>、<code>__pycache__</code>、<code>xuanguchi</code>；2026-12-01 实测）</td></tr>
 <tr><td>数据规模</td><td>DuckDB 单文件 <code>data/quant_data.duckdb</code>，<b>244.5 MiB</b></td></tr>
-<tr><td>原子战法</td><td><b>69 条</b>（P2 4 / P3 15 / P4 17 / P5 33）+ P1 综合评分 + P5-00 防伪 mask</td></tr>
+<tr><td>原子战法</td><td><b>70 条</b>（P2 4 / P3 15 / P4 20 / P5 31）+ P1 综合评分 + P5-00 防伪 mask（2026-12-19 重构后）</td></tr>
 <tr><td>守护进程</td><td>24×7 单实例，京东自调度链 + 错过整分自动补跑</td></tr>
 <tr><td>模拟盘</td><td>ATR 阶梯 v3 已上线（<code>exit_mode: atr</code>），<code>rule_version: v2026-12-01A</code></td></tr>
 <tr><td>实盘放行</td><td><b>未放行</b>（<code>go_live_gate.json</code>：619 笔 / 悲观期望 −0.62%/笔 / PF 0.72，2026-12-16 18:30 口径）</td></tr>
-<tr><td>战法体检</td><td><b>69 条注册 / 45 条有触发 / 24 条从未触发</b>（2026-12-17；<code>python tools\strategy_audit.py</code>，详见 §10.4c）</td></tr>
+<tr><td>战法体检</td><td><b>重构前旧 69 条快照：45 有触发 / 24 从未触发</b>；2026-12-19 已删 5 条长期为负策略并重编号为 70 条，2026-12-20 模拟盘清零后重新统计</td></tr>
 <tr><td>项目停机条件</td><td>学费回撤 12% / 反证判卷日 2027-01-25（写死在 <code>core/paper_trading/governance.py</code>）</td></tr>
 </table>
 <div class="box note">
@@ -721,7 +723,7 @@ obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 →
 </table>
 <div class="box note">
 <b class="t">机器校验（2026-12-17 新增）</b>
-<p>本表的权威清单已由 <code>core/strategy_catalog.py</code> 从源码解析并在自测中<b>断言 <code>4/15/17/33 = 69</code></b>；配套判卷工具 <code>tools/strategy_audit.py</code>（只读）会同时输出触发诊断表与逐战法体检表。任何新增/删除战法若未同步注册表，自测与体检表会立刻暴露（注册数 ≠ 69）。</p>
+<p>本表的权威清单已由 <code>core/strategy_catalog.py</code> 从源码解析并在自测中<b>断言现行 <code>4/15/20/31 = 70</code></b>（重构前旧快照为 4/15/17/33=69）；配套判卷工具 <code>tools/strategy_audit.py</code>（只读）会同时输出触发诊断表与逐战法体检表。任何新增/删除战法若未同步注册表，自测与体检表会立刻暴露（注册数 ≠ 69）。</p>
 </div>
 <h3>5.2 P3 分档映射（代码里的 <code>_p3_hit_tier_cn</code>）</h3>
 <table class="tbl">
@@ -1443,7 +1445,7 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <p>配对（vs B，乐观口径）：D <b>+0.538pp</b> / A −0.451pp / C −0.409pp。<b>四臂悲观期望全负、无一跨过预注册门槛（PF≥1.2 / 期望≥+0.15% / 独立日≥60）→ 只调入场时点不足以把期望拉正</b>；D 臂成交率约 67%，高收益伴随空仓机会成本。产物：<code>docs/REPLAY_ENTRY_TIMING.md</code> + <code>tools/replay_entry_timing.py</code>。</p>
 <p><b>战法体检与淘汰判卷（ADR-26）</b></p>
 <ul>
-<li>69 条注册 / 45 条有触发 / <b>24 条从未触发</b>；已评估 n≥20 的仅 6 条（P5-07 82、P5-09 79、P5-08 59、P5-17 57、P5-18 40、P4-06 27）；</li>
+<li>（重构前旧 69 条快照）69 条注册 / 45 条有触发 / <b>24 条从未触发</b>；已评估 n≥20 的仅 6 条（P5-07 82、P5-09 79、P5-08 59、P5-17 57、P5-18 40、P4-06 27）；</li>
 <li>按预注册判据（净期望 ≥+0.15%/笔 且 PF ≥1.2 且胜率 ≥50% → 保留），当前仅 <b>P4-06 判「保留（达标）」</b>（n=27，T+2 净期望 +0.265%/笔，PF 1.49）；其余为观察/样本不足；</li>
 <li><b>P2 四臂全 0 与 P3-01/04/07 0 触发</b>：均为「停用候选（待诊断）」，不是判死——数据侧证据指向「票源被 P1 前置闸收窄（<code>block_on_p1_smooth_fail=true</code>）+ 竞价快照表 0 行 / 扫描窗口有限」，需先做放行影子对照（诊断四步见 runbook）；</li>
 <li>停用机制：<code>config.yaml → strategies.disabled_ids</code>（只拦新开仓、<code>signal_log</code> 照常落库保样本），引擎买入/P5 入队双入口拦截；</li>
@@ -1930,8 +1932,8 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <p><b>动机</b>：3 个月实验的产出必须是「逐条战法有证据的保留/停用/删除」，而不是凭印象删代码；且删除前必须保证样本不被冻结、结论可复核。</p>
 <p><b>做法</b>：</p>
 <ul>
-<li><code>core/strategy_catalog.py</code>：从源码解析 69 条注册战法权威清单（自测断言 4/15/17/33=69），并提供 <code>disabled_ids()</code>（读 <code>config.yaml → strategies.disabled_ids</code>，fail-open）与 <code>match_disabled()</code>；</li>
-<li><code>tools/strategy_audit.py</code>：只读产出「触发诊断表」（69 条 × 触发次数/触发日数/最后触发日/被拦原因/字段健康 + P2、P3-01/04/07 专项诊断）与「逐战法体检表」（触发/已评估/胜率/净期望/PF/净超额/最大回撤/样本可信度/现状标签），判据<b>预注册冻结</b>；</li>
+<li><code>core/strategy_catalog.py</code>：从源码解析 70 条注册战法权威清单（自测断言 4/15/20/31=70），并提供 <code>disabled_ids()</code>（读 <code>config.yaml → strategies.disabled_ids</code>，fail-open）与 <code>match_disabled()</code>；</li>
+<li><code>tools/strategy_audit.py</code>：只读产出「触发诊断表」（70 条 × 触发次数/触发日数/最后触发日/被拦原因/字段健康 + P2、P3-01/04/07 专项诊断）与「逐战法体检表」（触发/已评估/胜率/净期望/PF/净超额/最大回撤/样本可信度/现状标签），判据<b>预注册冻结</b>；</li>
 <li>停用机制：引擎买入与 P5 入队双入口拦截 <code>DISABLED_STRATEGY:&lt;id&gt;</code>，<b><code>signal_log</code> 照常落库</b>（样本继续累积、归因与判卷不被冻结）；存量持仓照常出场。</li>
 </ul>
 <p><b>纪律（写死）</b>：</p>
@@ -2795,7 +2797,7 @@ python tools\config_snapshot.py --list</pre>
 <tr><td><a href="VERDICT_TEMPLATE_U18_20261201.md">VERDICT_TEMPLATE_U18</a></td><td>预注册判卷模板</td><td>决策者</td></tr>
 <tr><td><a href="BIWEEKLY_CHECK_U19_20261201.md">BIWEEKLY_CHECK_U19</a></td><td>双周体检节律</td><td>决策者</td></tr>
 <tr><td><a href="REPLAY_ENTRY_TIMING.md">REPLAY_ENTRY_TIMING</a></td><td>入场时序对照实验（A 实验）结果页（2026-12-17）</td><td>决策者</td></tr>
-<tr><td><a href="STRATEGY_TRIGGER_DIAG.md">STRATEGY_TRIGGER_DIAG</a></td><td>69 条战法触发诊断表（含 P2/P3 0 触发专项诊断）</td><td>开发者 / 决策者</td></tr>
+<tr><td><a href="STRATEGY_TRIGGER_DIAG.md">STRATEGY_TRIGGER_DIAG</a></td><td>70 条战法触发诊断表（旧 69 条快照见文件内历史说明）（含 P2/P3 0 触发专项诊断）</td><td>开发者 / 决策者</td></tr>
 <tr><td><a href="STRATEGY_SCORECARD.md">STRATEGY_SCORECARD</a></td><td>逐战法体检判卷表（预注册判据）</td><td>决策者</td></tr>
 <tr><td><a href="STRATEGY_AUDIT_RUNBOOK.md">STRATEGY_AUDIT_RUNBOOK</a></td><td>战法停用 → 观察 → 归档删除的纪律与操作</td><td>开发者</td></tr>
 <tr><td><a href="TRADER_DAILY_WORKFLOW.md">TRADER_DAILY_WORKFLOW</a></td><td>交易员每日人工清单</td><td>使用者</td></tr>
@@ -2804,7 +2806,35 @@ python tools\config_snapshot.py --list</pre>
 </table>
 <p><b>排版版产物</b>：本文与开发指南各有一份 HTML 与 PDF（<code>docs/小杰选股系统-白皮书.html/.pdf</code>、<code>docs/小杰选股系统-开发指南.html/.pdf</code>），由 <code>python tools\build_docs.py</code> 从 Markdown 单向生成（PDF 走本机 Chrome/Edge 的 headless 打印）。 <b>这两份排版文件不可手工编辑</b>——改了 Markdown 就重跑构建；<code>python tools\build_docs.py --check</code> 会对「HTML 落后于 Markdown」直接报错。理由很朴素：手工维护两份内容，一定会在某一次改动后静默分叉。</p>
 <hr class="sep">
-<p><i>文档版本 V33.0-WP2（2026-12-01 补：新增第十四章「复刻规格」；2026-12-17 补：新增 ADR-27「可观测性与可读性收口」）｜ 对应系统 V33.0</i> <i>本文档不含任何密钥明文，所有凭据位置均标注为「已配置」</i> <i>本文档为技术说明，<b>不构成投资建议</b></i></p>
+</section>
+<section class="ch" id="sec16" style="--ch:#8b5cf6">
+<div class="ch-head" style="border-color:#8b5cf6">
+<div class="ch-num" style="background:linear-gradient(135deg,#8b5cf6,#bfa5fa)">十五</div>
+<div class="ch-title">2026-12-19/20 策略重构、调研与模拟盘清零</div>
+</div>
+<h3>15.1 删除、重编号与新增</h3>
+<ul>
+<li><b>删除长期为负的旧 P5 战法 5 条</b>：旧 P5-07（趋势结构）、P5-08（趋势质量）、P5-09（趋势确认）、P5-17（均线粘合）、P5-18（均线发散起点）。依据为旧版 <code>docs/STRATEGY_SCORECARD.md</code> 的「有证据为负」体检结果；样本不足、0 触发的策略保持原样。</li>
+<li><b>全量连续重编号</b>：P2=01–04（4 条）；P3=01–15（15 条）；P4=01–20（20 条）；P5=01–31（31 条）；现行合计 <b>70 条</b>（4+15+20+31）。P6=01–03、P6L=01–04 保持不变。P5 旧→新映射：旧 01–06 保持；旧 10→07、11→08、12→09、13→10、14→11、15→12、16→13、19→14、20→15、21→16、22→17、23→18、24→19、25→20、26→21、27→22、28→23、29→24、30→25、31→26、32→27、33→28。</li>
+<li><b>P4 新增 3 条</b>：P4-18 尾盘资金回流收强、P4-19 尾盘放量突破20日新高、P4-20 尾盘强势缩量整理。</li>
+<li><b>P5 新增 3 条</b>：P5-29 量价齐升·资金回流、P5-30 多头缩量回踩十日线、P5-31 低波趋势稳步向上。</li>
+<li>登记已同步：<code>core/strategy_catalog.py</code>、<code>core/strategies/p4_tail_screener.py</code>、<code>core/strategies/p5_postmarket_screener.py</code>、<code>core/paper_trading/strategy_labels.py</code>、<code>core/strategy_intent.py</code>。<code>config.yaml → strategies.disabled_ids</code> 已清空（删除策略不再由停用清单兜底）。</li>
+</ul>
+<h3>15.2 策略调研与问题清单</h3>
+<p>详见新增报告 <code>docs/STRATEGY_RESEARCH_REVIEW_20261220.md</code>。核心问题：策略维度高度相关、样本严重不足、参数拟合与多重检验风险、A 股 T+1/涨跌停/滑点约束、组合层重复持仓与资金集中，以及历史编号兼容风险。本轮不继续堆战法，先让 70 条策略在统一口径下产出可判卷样本。</p>
+<h3>15.3 模拟盘清零与 2 个月观察</h3>
+<ul>
+<li>2026-12-20 执行 <code>tools/reset_paper_simulation.py --confirm --start-date 20261221</code>：清空模拟盘账本（<code>paper_position</code> / <code>paper_order</code> / <code>paper_equity_daily</code> / <code>paper_pending_signal</code> / <code>paper_capital_event</code>）与旧信号/策略统计 9 张表（<code>signal_log</code> / <code>signal_strategy_ledger</code> / <code>signal_pnl</code> / <code>signal_scorecard</code> / <code>strategy_effectiveness</code> / <code>signal_log_quarantine</code> / 两张 tscode 备份 / <code>p3_first_trigger_snapshot</code>，保留表结构并重建 <code>signal_log_uk_v29</code> 索引）；账户本金复位 <b>3,000,000 元</b>、<code>trading_day_index=0</code>、<code>start_date=20261221</code>。</li>
+<li>清理旧推送/统计/风控状态：paper <code>_push/_backfill</code> 标记、<code>strategy_audit.json</code>、<code>strategy_brief_push.json</code>、<code>strategy_effectiveness_*.json/.md</code>、<code>strategy_weight_recommendation.json</code>、<code>strategy_stop.json</code> / <code>project_stop.json</code> / <code>intraday_breaker.json</code> / <code>cb_state.json</code>；<code>go_live_gate.json</code> 重置为「新观察期无样本、<code>allowed=false</code>」。</li>
+<li>观察窗口：<b>2026-12-21 起约 2 个月</b>（计划评估日 2027-02-20 前后，约 40 个交易日）。期间只跑模拟仓，不投入真金白银；暂不调整权重、止损止盈或风控阈值。</li>
+</ul>
+<h3>15.4 每日企微推送（P2–P6）</h3>
+<ul>
+<li>买入/卖出成交推送已覆盖 <code>p2 / p3 / p4 / p5 / p6_midterm / p6_longterm</code>。</li>
+<li>每日 15:10 盘后复盘 <code>notify_paper_review</code> 的 payload 新增 <code>positions</code> / <code>n_positions</code>，消息中新增「📦 当前持仓（P2–P6）」段落：按 P2 / P3 / P4 / P5 / P6中线 / P6长线分组列出每只持仓的代码、名称、股数、浮盈金额与收益率。</li>
+</ul>
+<hr class="sep">
+<p><i>文档版本 V33.0-WP2（2026-12-20 补：策略重构/全量编号/模拟盘与旧统计清零/每日P2–P6持仓推送）｜ 对应系统 V33.0</i> <i>本文档不含任何密钥明文，所有凭据位置均标注为「已配置」</i> <i>本文档为技术说明，<b>不构成投资建议</b></i></p>
 </section>
 </div>
 <footer><div class="wrap"><div>小杰AI选股系统 Pro · 技术白皮书</div><div>输出为程序化统计结果，不构成投资建议 · 本文件由 tools/build_docs.py 从 WHITEPAPER.md 自动生成，请勿手工编辑</div></div></footer>

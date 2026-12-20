@@ -2,6 +2,15 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-20 · feat(strategy-refactor)：删除负策略、全量重编号、P4/P5 各增3条、模拟盘清零与每日P2–P6持仓推送
+
+- **策略清理与重编号**：删除旧 P5-07/08/09/17/18（证据为负）及其代码/注册/标签；其余 P5 从旧 01~33 连续重编号为 01~28；P4 新增 P4-18/19/20，P5 新增 P5-29/30/31；现行 70 条（P2 4 / P3 15 / P4 20 / P5 31），`strategy_catalog` 自测断言 `4/15/20/31=70`。
+- **策略调研**：新增 `docs/STRATEGY_RESEARCH_REVIEW_20261220.md`，列出全网/公开研究对照、策略体系问题（相关性/样本不足/过拟合/交易约束/组合重复/编号兼容）与新增策略依据。
+- **模拟盘与统计清零**：2026-12-20 执行 `tools/reset_paper_simulation.py --confirm --start-date 20261221`，清空 paper 六表账本、旧信号/策略统计 9 表（`signal_log` / `signal_strategy_ledger` / `signal_pnl` / `signal_scorecard` / `strategy_effectiveness` 等）、paper `_push/_backfill` 与旧统计/风控状态（`strategy_stop` / `project_stop` / `intraday_breaker` / `cb_state` / `strategy_audit` 等），账户复位 300万、`start_date=20261221`；`go_live_gate` 重置为无样本且 `allowed=false`。观察期约 2 个月（至 2027-02-20 前后），期间仅模拟仓、不投入真钱。
+- **每日企微推送**：`paper_review` payload 新增 P2–P6 当前持仓明细，盘后推送新增「📦 当前持仓（P2–P6）」按池分组展示；买入/卖出成交推送继续覆盖 P2–P6（含 P6L）。
+- **文档同步**：README / WHITEPAPER / DEVELOPER_GUIDE / USER_MANUAL / SYSTEM_OVERVIEW / PAPER_TRADING_DESIGN / STRATEGY_AUDIT_RUNBOOK / CHANGELOG 与 HTML/PDF 已重建。
+- **边界**：未上真钱；`go_live_gate` 保持 `allowed=false`（仅重置旧样本指标）；未改动止损止盈/风控参数；P6/P6L 每日任务保留。
+
 ## 2026-12-19 · feat(upgrade-plan)：2026 年度升级计划 v4 最小交付 + P4/P5/P6 全进模拟盘/企微提示
 
 - **P6 / P6L 每日产物生成与新鲜度守卫**（不改交易参数）：daemon 新增 `20:06 P6中线池产物`、`20:12 P6长线池产物`（只读取数生成；缺/过期自动补），20:10 / 20:15 喂入前校验「当日产物」；P6L 4 子池 20261218 选出 120 只（30/池）。P6 中线（温斯坦需 MA250）因库内仅 182 个交易日暂选不出票（记入 GAP G1，待数据回补）。

@@ -490,19 +490,19 @@ def _self_test() -> None:
     fake = {
         "available": True,
         "rows": [
-            {"strategy_id": "P5-13", "n": 65, "win_rate": 65.7, "avg_pnl_pct": 3.21,
+            {"strategy_id": "P5-10", "n": 65, "win_rate": 65.7, "avg_pnl_pct": 3.21,
              "take_rate": 60.0, "stop_rate": 25.7, "avg_hold_days": 3.2,
              "profit_factor": 2.4, "sample_ok": True, "sample_label": "样本充足"},
             {"strategy_id": "P5-07", "n": 80, "win_rate": 33.3, "avg_pnl_pct": -5.1,
              "take_rate": 20.0, "stop_rate": 70.0, "avg_hold_days": 2.1,
              "profit_factor": 0.55, "sample_ok": True, "sample_label": "样本充足"},
-            {"strategy_id": "P5-19", "n": 4, "win_rate": 75.0, "avg_pnl_pct": 2.0,
+            {"strategy_id": "P5-14", "n": 4, "win_rate": 75.0, "avg_pnl_pct": 2.0,
              "take_rate": 50.0, "stop_rate": 25.0, "avg_hold_days": 3.0,
              "profit_factor": 3.0, "sample_ok": False, "sample_label": "样本不足"},
         ],
         "summary": {"n_trades": 99, "win_rate": 45.5, "avg_pnl_pct": -1.2,
                     "profit_factor": 0.88, "total_pnl_amt": -12000.0},
-        "best": {"strategy_id": "P5-13", "n": 65, "win_rate": 65.7, "avg_pnl_pct": 3.21,
+        "best": {"strategy_id": "P5-10", "n": 65, "win_rate": 65.7, "avg_pnl_pct": 3.21,
                  "take_rate": 60.0, "stop_rate": 25.7, "avg_hold_days": 3.2,
                  "profit_factor": 2.4, "sample_ok": True, "sample_label": "样本充足"},
         "losing": [{"strategy_id": "P5-07", "n": 80, "win_rate": 33.3, "avg_pnl_pct": -5.1,
@@ -524,7 +524,7 @@ def _self_test() -> None:
     # 整体期望为负 → 必须出现警示，不能美化
     assert "⚠️" in body, body
     assert "诚实" in body
-    assert "P5-13" in body and "P5-07" in body
+    assert "P5-10" in body and "P5-07" in body
     # 亏损战法必须被点名披露
     assert "🚫" in body, "必须披露净亏战法"
     assert "P5-07" in body.split("🚫")[-1], "亏损战法必须在披露段"

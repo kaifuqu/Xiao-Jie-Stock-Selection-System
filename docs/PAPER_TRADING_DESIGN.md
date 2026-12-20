@@ -206,7 +206,7 @@ paper_trading:
 | 卖出推送 | `on_tick` 事务后按 `sold_details` 的 `pool` 分组调 `_notify_paper_sells_safe(pool, sells, cfg)`；ATR 分腿与 legacy 全额都收集。字段：股票(代码)/卖出价/股数/金额/盈亏及收益率/出场原因(中文)/持有天数/战法/剩余现金 |
 | P6L 专属口径 | P6L 仓位买入推送显示「P6L 专属 MA60 破位清仓（不走固定止损/止盈）」；`P6L_MA60_BREAK` → 「P6L 破 MA60（专属出场）」 |
 | 开关 | `paper_trading.notify_buys`（默认 true）、`paper_trading.notify_sells`（默认 true）+ `notification.enabled` + `wechat_webhook_url` + 企微总控 |
-| 实现 | `_format_paper_sell_message()`（纯函数，可单测）、`_notify_paper_sells_safe()`、`_notify_paper_sells_from_out()`；异常全吞、`push_markdown_async` 非阻塞 |
+| 实现 | `_format_paper_sell_message()`（纯函数，可单测）、`_notify_paper_sells_safe()`、`_notify_paper_sells_out()`；异常全吞、`push_markdown_async` 非阻塞 |
 - maintenance_mode=true 时模拟盘任务全部跳过。
 
 ## 8. 测试
@@ -240,3 +240,10 @@ D:\xiaojie\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py
 - 卖出不做部分减仓，符合需求中「100% 抛出」的要求。
 - 战法排行榜在样本重叠时不可把各战法盈亏相加。
 - 费用参数为市场通行值，未从官方公告核验，按实际券商费率调整即可。
+
+## 10. 2026-12-20 模拟盘清零与每日持仓推送
+
+- 2026-12-20 执行 `tools/reset_paper_simulation.py --confirm --start-date 20261221`：清空 `paper_position` / `paper_order` / `paper_equity_daily` / `paper_pending_signal` / `paper_capital_event`；账户 `initial_capital/start_cash/cash=3,000,000`、`trading_day_index=0`、`start_date=20261221`、`last_equity_date=NULL`。
+- 同步清空旧信号/策略统计 9 张表（`signal_log` / `signal_strategy_ledger` / `signal_pnl` / `signal_scorecard` / `strategy_effectiveness` / `signal_log_quarantine` / tscode 备份 / `p3_first_trigger_snapshot`）和旧推送/风控状态（paper `_push/_backfill`、`strategy_audit`、`strategy_brief_push`、`strategy_effectiveness_*`、`strategy_weight_recommendation`、`strategy_stop`、`project_stop`、`intraday_breaker`、`cb_state`）；`go_live_gate` 重置为无样本且 `allowed=false`，新观察期首次盘后可正常推送。
+- 新观察期自 **2026-12-21** 起约 2 个月（计划评估日 2027-02-20 前后）；期间只做模拟仓，不投入真金白银，暂不改参数/权重/止损止盈。
+- **每日 P2–P6 持仓推送**：`notify_paper_review` 的 `build_payload()` 新增 `positions`（含代码、名称、池、股数、成本、现价、市值、浮盈、收益率）与 `n_positions`；`format_paper_review()` 输出「📦 当前持仓（P2–P6，N只）」并按 P2 / P3 / P4 / P5 / P6中线 / P6长线分组列出全部在仓。买入/卖出成交推送沿用 7.1（覆盖 P2–P6，含 P6L）。
