@@ -1,7 +1,7 @@
 # UPGRADE_FREEZE_20261221 — Freeze v2
 
 - 日期：2026-12-21（观察期重启日）
-- config_sha256 = `520dacab0568c9aa6ba8f8f6a46efefc96d83c940dd0bd4efa2d187509a533b2`
+- config_sha256 = `435bc8f2f7acb0ad095afc3bc68d5600263d3bcbdfdb0463de28e6d87bbca26e`
 - 现行策略：P2 4 / P3 15 / P4 20 / P5 31 = 70；P6 3；P6L 4
 - 前进样本起点：20261221
 - 判卷口径：本观察期（实测 38 交易日）只做冒烟与筛错；正式检验另做预注册（≥36 个月数据）
