@@ -256,3 +256,10 @@ D:\xiaojie\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py
 - 盘后复盘 payload 输出 `data_passport` 和 `market_snapshot`；每日市场快照由 `tools/market_snapshot.py` 生成，含宽度、涨跌停、连板高度、成交前排和题材时间线。
 - 70 条策略卡片由 `tools/strategy_cards.py` 生成 `docs/STRATEGY_CARDS.md` 与 `data/runtime/state/strategy_cards.json`；多平台热榜特征和受控 AI 研究入口只读，不可作为买入放行依据。
 
+## 12. 市场环境快照与数据状态分层（2026-12-21）
+
+- `core/observation/market_context.py` 每日收盘后生成只读市场环境 JSON，包含宽度、涨跌停/炸板、连板高度、成交前排、行业/题材、异动时间线、全球指数与宏观风险；不参与下单。
+- `core/observation/data_status.py` 将数据异常与“无信号”分开：数据不足、过期、降级、覆盖率不足、质量异常均不计作 `no_signal`。
+- daemon 20:22 写 `market_context.json` / `market_snapshot.json`，20:28 刷新策略卡片；15:10 复盘读取并展示上一交易日环境快照。
+- `data_sources.py` 仅暴露配置/健康状态，不输出密钥；`ui/pages/5_数据源健康.py` 提供只读查看页面。
+

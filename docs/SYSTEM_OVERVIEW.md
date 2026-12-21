@@ -3475,6 +3475,15 @@ D:\xiaojie\_pyenv\logs\backup_stage5\
 - 策略卡片目录：`docs/STRATEGY_CARDS.md`；运行时产物：`data/runtime/state/strategy_cards.json`、`market_snapshot.json`、`data_passports.jsonl`、`signal_evidence_lifecycle.jsonl`。
 
 
+
+### 11.7 观测与状态分层第二轮（2026-12-21 增补）
+
+- 新增 `core/observation/{data_status,market_context,data_sources}.py`，新增 `tools/data_source_health.py` 和 `ui/pages/5_数据源健康.py`。
+- 数据状态拆分为 `signal_candidate / no_signal / data_insufficient / data_stale / data_source_degraded / coverage_insufficient / data_quality_invalid`；缺失数据不计作未命中。
+- daemon 调度新增 20:22 市场环境快照与 20:28 策略卡片刷新；盘后复盘展示市场环境段。
+- 策略卡片不再输出裸“允许”，改为“未拦截·观察中”并显示统计截至时间。
+
+
 ---
 
 *文档生成时间：2026-10-12；最近更新：2026-11-17（全系统审计与清理：代码规模刷新 / 清理清单 / 体检结论见第十一章）*

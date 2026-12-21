@@ -75,27 +75,37 @@ def test_dead_aliases_are_dropped_not_migrated(dead):
 
 
 def test_era2_ids_pass_through_unchanged():
-    """新代际（>= 2026-11-17）的编号一律原样返回 —— 绝不能再做任何映射。"""
+    """ERA2 区间（20261120）按 ERA2→ERA3 链：删除号→None，迁移号→ERA3 新号。"""
+    assert sg.canonical_for_era("P5-13", "20261120") == "P5-10"
+    assert sg.canonical_for_era("P5-07", "20261120") is None
+    assert sg.canonical_for_era("P5-19", "20261120") == "P5-14"
+
+
+def test_era3_ids_pass_through_unchanged():
+    """ERA3 区间（>=20261221）的现行编号一律原样返回。"""
     for sid in ["P5-07", "P5-08", "P5-09", "P5-13", "P5-18", "P5-19"]:
-        assert sg.canonical_for_era(sid, "20261120") == sid
+        assert sg.canonical_for_era(sid, "20261221") == sid
 
 
 def test_era1_bare_numbers_are_remapped():
-    assert sg.canonical_for_era("P5-08", "20261110") == "P5-13"     # 旧裸08=超级中军点火
-    assert sg.canonical_for_era("P5-09", "20261110") == "P5-09"     # 旧代际无09，原样保留
-    assert sg.canonical_for_era("P5-13B", "20261110") == "P5-18"
+    assert sg.canonical_for_era("P5-08", "20261110") == "P5-10"     # 旧裸08→ERA2 P5-13→ERA3 P5-10
+    assert sg.canonical_for_era("P5-09", "20261110") is None        # 旧代际无09，三代链丢弃
+    assert sg.canonical_for_era("P5-13B", "20261110") is None       # 旧13B→ERA2 P5-18→ERA3 已删
 
 
 def test_era_boundary_is_20261117():
     assert sg.is_era2("20261116") is False
     assert sg.is_era2("20261117") is True
     assert sg.is_era2("") is True   # 无法解析 → fail-open 按新代际
+    assert sg.is_era3("") is True
+    assert sg.is_era3("20261220") is False
+    assert sg.is_era3("20261221") is True
 
 
 def test_canonicalize_many_dedups_and_drops():
     got = sg.canonicalize_many(["P5-05A", "P5-07", "P5-13", "P5-05A"], "20261110")
-    # 旧 05A→07 与已存在的 P5-07 合并；旧 13 是废别名被丢弃
-    assert got == ["P5-07"]
+    # 旧05A→ERA2 07(趋势结构)→ERA3已删；旧裸07(外资已删)、旧13(聚合别名)均丢弃
+    assert got == []
 
 
 # ---------------------------------------------------------------------------

@@ -2844,6 +2844,15 @@ python tools\config_snapshot.py --list</pre>
 <li><b>多平台热榜 <code>hot_rank.py</code></b>：跨平台排名/共识/分歧/热度变化，强制 <code>feature_only=true</code>、<code>tradable_signal=false</code>，只能作辅助特征，不能绕过红牌/风控/估值。</li>
 <li><b>受控 AI 研究 <code>ai_research.py</code></b>：模型供应商状态、Prompt 版本、引用快照、耗时记录、密钥脱敏、费用确认；所有输出强制 <code>trade_eligible=false</code> 且 <code>must_pass_deterministic_gate=true</code>，AI 永不直接进入买入门禁。工具 <code>tools/ai_research.py</code>、<code>tools/hot_features.py</code>。</li>
 </ul>
+<h3>15.6 观测治理第二轮收尾（2026-12-21）</h3>
+<ul>
+<li><b>数据状态与缺失语义</b>：<code>core/observation/data_status.py</code> 将 <code>signal_candidate / no_signal / data_insufficient / data_stale / data_source_degraded / coverage_insufficient / data_quality_invalid</code> 分开记录；缺失或异常永不记为“未选中/未命中”。</li>
+<li><b>市场环境快照</b>：<code>core/observation/market_context.py</code> 输出涨跌宽度、涨停/跌停/炸板、连板高度、成交额与换手前排、行业/题材涨幅与资金、题材异动时间线、全球指数与宏观风险、regime 和 passport；只读，不产生交易指令。</li>
+<li><b>数据源健康</b>：<code>core/observation/data_sources.py</code>、<code>tools/data_source_health.py</code> 与 <code>ui/pages/5_数据源健康.py</code> 展示配置状态、最后成功时间、降级、覆盖率、权限和缺失原因；不显示 Token/API Key 明文。</li>
+<li><b>策略卡片</b>：<code>tools/strategy_cards.py</code> 接入运行态红牌/审计统计，展示统计截至时间；<code>render_cards_markdown</code> 无裸“允许”，统一显示“未拦截·观察中”，并明确不代表策略已验证。</li>
+<li><b>调度与复盘</b>：daemon 新增 20:22 市场环境快照、20:28 策略卡片刷新；15:10 盘后复盘增加市场环境段（带数据日期）。所有新增任务只读观测，不改交易参数。</li>
+<li><b>三代编号校验</b>：<code>strategy_generations</code> 增加 ERA3（20261221）+ <code>V35_TO_V36_P5</code> 33 键显式映射；<code>strategy_audit</code> 移除旧编号兜底；旧 ERA2 历史样本可按三代链正确折算，不串桶。</li>
+</ul>
 <hr class="sep">
 <p><i>文档版本 V33.0-WP2（2026-12-20 补：策略重构/全量编号/模拟盘与旧统计清零/每日P2–P6持仓推送）｜ 对应系统 V33.0</i> <i>本文档不含任何密钥明文，所有凭据位置均标注为「已配置」</i> <i>本文档为技术说明，<b>不构成投资建议</b></i></p>
 </section>

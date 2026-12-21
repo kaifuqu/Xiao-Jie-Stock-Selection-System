@@ -2,6 +2,15 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-21 · feat(observability-v2)：状态分层、市场环境快照、数据源健康与 ERA3 封口
+
+- 新增 `core/observation/data_status.py`：显式区分 `signal_candidate / no_signal / data_insufficient / data_stale / data_source_degraded / coverage_insufficient / data_quality_invalid`，缺失数据不再误记为无信号。
+- 新增 `core/observation/market_context.py` 与 daemon 20:22 调度：生成宽度、涨跌停/炸板、连板高度、成交前排、行业/题材、异动时间线、全球/宏观风险与 regime 的只读市场环境快照。
+- 新增 `core/observation/data_sources.py`、`tools/data_source_health.py`、`ui/pages/5_数据源健康.py`：数据源配置/健康/降级/覆盖率/权限脱敏展示。
+- 策略卡片接入运行态红牌/审计统计与“统计截至”时间，去除裸“允许”，改为“未拦截·观察中（不代表已验证）”；daemon 20:28 刷新。
+- ERA3：`strategy_generations` 增加 `ERA3_START=20261221`、33 键 `V35_TO_V36_P5` 与 `canonicalize_many_v3`；`strategy_audit` 移除旧编号兜底；补 ERA3 专项测试。
+- 盘后复盘新增市场环境段；全部新增观测/调度任务只读，不改 P2–P6 交易参数。
+
 ## 2026-12-20 · feat(observability)：数据护照、证据生命周期、策略卡片、市场快照与受控 AI
 
 - 新增 `core/observation/` 观测治理层：数据护照/质量门禁、信号证据生命周期、每日市场快照、70 条策略卡片、多平台热榜特征、受控 AI 研究入口。

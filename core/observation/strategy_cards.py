@@ -37,7 +37,46 @@ def _metric_stats(stats: Optional[Dict[str, Any]], sid: str) -> Dict[str, Any]:
         "net_expectancy_pct": exp, "profit_factor": pf, "max_drawdown_pct": mdd,
         "red_card": bool(red), "data_coverage_ratio": cov,
         "last_trigger": raw.get("last_trigger") or raw.get("last_signal_date") or "",
+        "stats_updated_at": raw.get("stats_updated_at") or raw.get("updated_at") or "",
     }
+
+
+def load_state_stats(state_dir: Optional[Path] = None) -> tuple[Dict[str, Any], str]:
+    """从运行态只读取红牌/冻结统计（没有文件返回空；不猜数）。"""
+    sd = Path(state_dir) if state_dir else ROOT / "data" / "runtime" / "state"
+    stats: Dict[str, Any] = {}
+    as_of = ""
+    gate_path = sd / "go_live_gate.json"
+    try:
+        if gate_path.exists():
+            gate = json.loads(gate_path.read_text(encoding="utf-8"))
+            as_of = str(gate.get("checked_at") or gate.get("updated_at") or "")
+            for rc in gate.get("red_cards") or []:
+                sid = str((rc.get("strategy_id") if isinstance(rc, dict) else rc) or "").upper()
+                if sid:
+                    stats.setdefault(sid, {})["red_card"] = "RED"
+                    stats[sid]["stats_updated_at"] = as_of
+    except Exception:
+        pass
+    audit_path = sd / "strategy_audit.json"
+    try:
+        if audit_path.exists():
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            rows = audit.get("strategies") or audit.get("rows") or audit.get("items") or {}
+            if isinstance(rows, dict):
+                for sid, rec in rows.items():
+                    if isinstance(rec, dict):
+                        stats.setdefault(str(sid).upper(), {}).update(rec)
+            elif isinstance(rows, list):
+                for rec in rows:
+                    if isinstance(rec, dict):
+                        sid = str(rec.get("strategy_id") or rec.get("id") or "").upper()
+                        if sid:
+                            stats.setdefault(sid, {}).update(rec)
+            as_of = as_of or str(audit.get("checked_at") or audit.get("updated_at") or "")
+    except Exception:
+        pass
+    return stats, as_of
 
 
 def build_strategy_cards(*, registry: Optional[List[Dict[str, Any]]] = None,
@@ -98,9 +137,9 @@ def save_cards(cards: List[Dict[str, Any]], path: Path) -> None:
                                 "cards": cards}, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
-def render_cards_markdown(cards: List[Dict[str, Any]]) -> str:
+def render_cards_markdown(cards: List[Dict[str, Any]], *, stats_as_of: str = "") -> str:
     lines = ["# 小杰策略卡片目录", "",
-             f"> 共 {len(cards)} 条；统计为缺失时显示 `—`，不把无数据误判为有效或无效。", "",
+             f"> 共 {len(cards)} 条；统计为缺失时显示 `—`，不把无数据误判为有效或无效。统计截至：{stats_as_of or '—'}", "",
              "| 策略ID | 名称 | 类别/档位 | 持有周期 | 样本/独立日 | 胜率 | 净期望 | PF | 回撤 | 红牌 | 覆盖率 | 模拟盘许可 |",
              "|---|---|---|---|---:|---:|---:|---:|---:|---|---:|---|"]
     def f(v, nd=2, suffix=""):
@@ -112,7 +151,7 @@ def render_cards_markdown(cards: List[Dict[str, Any]]) -> str:
             f(c["net_expectancy_pct"], 2, "%"), f(c["profit_factor"], 2),
             f(c["max_drawdown_pct"], 2, "%"), "是" if c["red_card"] else "否",
             "—" if c["data_coverage_ratio"] is None else f(c["data_coverage_ratio"] * 100, 1, "%"),
-            ("允许" if c["paper_buy_allowed"] else "禁止:" + c["paper_buy_gate_reason"]),
+            ("未拦截·观察中" if c["paper_buy_allowed"] else "禁止:" + c["paper_buy_gate_reason"]),
         ))
-    lines += ["", "> 规则口径以源码为准；红牌/停用/数据不足均禁止新开模拟仓。"]
+    lines += ["", "> 规则口径以源码为准；未拦截·观察中仅表示未被红牌/停用/数据不足拦截，不代表已验证；红牌/停用/数据不足均禁止新开模拟仓。"]
     return "\n".join(lines) + "\n"

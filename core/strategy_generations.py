@@ -29,6 +29,25 @@ from typing import Iterable, List, Optional
 
 # V35 新编号生效的第一个业务日（含）。2026-11-16 及以前 = 旧代际。
 ERA2_START_YYYYMMDD = "20261117"
+# ERA3：2026-12-19 删 5 条负 P5、全量连续重编号后的新代际；首个实际交易日取 2026-12-21。
+ERA3_START_YYYYMMDD = "20261221"
+
+# ERA2 → ERA3 的 P5 显式对照（33 个键，不得写成区间；None = 该 ERA2 战法已删除）。
+V35_TO_V36_P5 = {
+    "P5-01": "P5-01", "P5-02": "P5-02", "P5-03": "P5-03",
+    "P5-04": "P5-04", "P5-05": "P5-05", "P5-06": "P5-06",
+    "P5-07": None,    "P5-08": None,    "P5-09": None,
+    "P5-10": "P5-07", "P5-11": "P5-08", "P5-12": "P5-09",
+    "P5-13": "P5-10", "P5-14": "P5-11", "P5-15": "P5-12",
+    "P5-16": "P5-13", "P5-17": None,    "P5-18": None,
+    "P5-19": "P5-14", "P5-20": "P5-15", "P5-21": "P5-16",
+    "P5-22": "P5-17", "P5-23": "P5-18", "P5-24": "P5-19",
+    "P5-25": "P5-20", "P5-26": "P5-21", "P5-27": "P5-22",
+    "P5-28": "P5-23", "P5-29": "P5-24", "P5-30": "P5-25",
+    "P5-31": "P5-26", "P5-32": "P5-27", "P5-33": "P5-28",
+}
+ERA3_ONLY_P5 = frozenset({"P5-29", "P5-30", "P5-31"})
+V35_DELETED_P5 = frozenset({"P5-07", "P5-08", "P5-09", "P5-17", "P5-18"})
 
 # 旧编号 → 现行编号（对照来源：core/strategies/p5_postmarket_screener.py 模块头 docstring，
 # 2026-11 编号重整时由用户确认的官方对照）。
@@ -88,6 +107,11 @@ def is_era2(yyyymmdd: Optional[str]) -> bool:
 
 
 def canonical_for_era(sid: Optional[str], yyyymmdd: Optional[str]) -> Optional[str]:
+    """ERA3 口径（2026-12-21 起）：走三代链；空即 None。"""
+    vals = canonicalize_many_v3([sid], yyyymmdd)
+    return vals[0] if vals else None
+
+def _canonical_for_era_legacy(sid: Optional[str], yyyymmdd: Optional[str]) -> Optional[str]:
     """把历史信号行上的战法编号折算到现行编号。
 
     返回 None 表示「该编号在现行体系里没有对应战法」（已删除的别名/战法），
@@ -108,6 +132,10 @@ def canonical_for_era(sid: Optional[str], yyyymmdd: Optional[str]) -> Optional[s
 
 
 def canonicalize_many(ids: Iterable[Optional[str]], yyyymmdd: Optional[str]) -> List[str]:
+    """ERA3 口径：两段串联 + 空即丢弃（不兜底）。"""
+    return canonicalize_many_v3(ids, yyyymmdd)
+
+def _canonicalize_many_legacy(ids: Iterable[Optional[str]], yyyymmdd: Optional[str]) -> List[str]:
     """批量折算（保序去重；已删除编号被剔除）。"""
     out: List[str] = []
     seen = set()
@@ -117,6 +145,62 @@ def canonicalize_many(ids: Iterable[Optional[str]], yyyymmdd: Optional[str]) -> 
             seen.add(cid)
             out.append(cid)
     return out
+
+
+def is_era3(yyyymmdd: Optional[str]) -> bool:
+    """业务日是否属于 ERA3（>= 2026-12-21）。空日期 fail-open 归 ERA3。"""
+    s = str(yyyymmdd or "").replace("-", "").strip()[:8]
+    if not (len(s) == 8 and s.isdigit()):
+        return True
+    return s >= ERA3_START_YYYYMMDD
+
+
+def _era2_to_era3(sid: str) -> Optional[str]:
+    """ERA2 编号 → ERA3 编号；None 表示已删除。
+
+    注意：ERA3_ONLY_P5 是「ERA3 新号集合」，不同于 ERA2 的 P5-29~31（那三个在 ERA2
+    是首板回踩/高量柱/金叉回踩，需映射到 ERA3 P5-24/25/26）。所以映射必须只查
+    V35_TO_V36_P5，不能用 ERA3_ONLY_P5 短路；ERA3 行由日期分支原样通过。
+    """
+    s = str(sid or "").strip().upper()
+    if not s:
+        return None
+    if s in V35_DELETED_P5:
+        return None
+    return V35_TO_V36_P5.get(s, s)
+
+
+def canonicalize_many_v3(ids: Iterable[Optional[str]], yyyymmdd: Optional[str]) -> List[str]:
+    """两段串联折算：ERA1 → OLD_TO_NEW_P5 → V35_TO_V36_P5；空即丢弃（不兜底）。"""
+    out: List[str] = []
+    seen = set()
+    for raw in ids or ():
+        s = str(raw or "").strip().upper()
+        if not s:
+            continue
+        # 先判日期代际：ERA3 原样；ERA2 直接走 ERA2→ERA3；ERA1 走两段串联
+        if is_era3(yyyymmdd):
+            cid = s
+        elif is_era2(yyyymmdd):
+            cid = _era2_to_era3(s)
+        else:
+            if s in OLD_FAMILY_ALIASES_P5 or s in OLD_DELETED_P5:
+                cid = None
+            elif s in ERA2_ONLY_P5:
+                cid = _era2_to_era3(s)
+            else:
+                cid = OLD_TO_NEW_P5.get(s, s)
+                cid = _era2_to_era3(cid) if cid else None
+        if cid and cid not in seen:
+            seen.add(cid)
+            out.append(cid)
+    return out
+
+
+def red_id_to_current_v3(sid: Optional[str], trade_date: Optional[str]) -> Optional[str]:
+    """红牌 v3：按 trade_date 三代链折算（保留旧 legacy_red_id_to_current 语义）。"""
+    vals = canonicalize_many_v3([sid], trade_date or "")
+    return vals[0] if vals else None
 
 
 def legacy_red_id_to_current(sid: Optional[str]) -> Optional[str]:
@@ -146,6 +230,13 @@ def describe() -> str:
 
 __all__ = [
     "ERA2_START_YYYYMMDD",
+    "ERA3_START_YYYYMMDD",
+    "V35_TO_V36_P5",
+    "ERA3_ONLY_P5",
+    "V35_DELETED_P5",
+    "is_era3",
+    "canonicalize_many_v3",
+    "red_id_to_current_v3",
     "OLD_TO_NEW_P5",
     "OLD_FAMILY_ALIASES_P5",
     "OLD_DELETED_P5",

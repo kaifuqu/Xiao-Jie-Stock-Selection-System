@@ -1757,6 +1757,15 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; &amp; $PY
 <li>运维命令：<code>python tools/strategy_cards.py</code>（70 卡片 JSON/Markdown）、<code>python tools/market_snapshot.py</code>（市场快照）、<code>python tools/ai_research.py providers|prompt|run</code>、<code>python tools/hot_features.py</code>。</li>
 <li>策略卡片文件：<code>docs/STRATEGY_CARDS.md</code>、<code>data/runtime/state/strategy_cards.json</code>。</li>
 </ul>
+<h3>16.5 观测第二轮接口、页面与调度（2026-12-21）</h3>
+<ul>
+<li>状态分类：<code>from core.observation.data_status import classify_data_state, data_status_summary</code>；与 <code>no_signal</code> 分离的异常/缺失状态不计数为无信号。</li>
+<li>市场环境：<code>core.observation.market_context.build_market_context(rows, ...)</code> + <code>save_context/load_context/format_context</code>；daemon 20:22 在晚间链结束后生成 <code>data/runtime/state/market_context.json</code>。</li>
+<li>数据源健康：<code>core.observation.data_sources.get_source_health / record_source_result / test_connection / format_health_report</code>；CLI <code>python tools\data_source_health.py --json</code>；UI 页面 <code>ui/pages/5_数据源健康.py</code>。密钥只显示是否配置，不输出明文。</li>
+<li>调度：20:22 <code>_job_observation_market_context</code>，20:28 <code>_job_observation_strategy_cards</code>；仅观测，写 <code>data/runtime/state/market_context.json</code>、<code>market_snapshot.json</code>、<code>strategy_cards.json</code> 与 <code>docs/STRATEGY_CARDS.md</code>。</li>
+<li>策略卡片：<code>tools\strategy_cards.py</code> 自动读 <code>go_live_gate.json</code> 红牌与 <code>strategy_audit.json</code> 统计；无样本/统计缺失不判为有效。</li>
+<li>编号代际：ERA3 起点 20261221，映射 33 键；<code>canonical_for_era</code> 走三代链，<code>strategy_audit</code> 不再 <code>or [sid]</code> 兜底。</li>
+</ul>
 <hr class="sep">
 <p><i>文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
 </section>

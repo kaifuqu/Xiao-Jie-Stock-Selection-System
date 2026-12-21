@@ -65,6 +65,14 @@ def _load_market_snapshot_optional() -> Dict[str, Any]:
         return {}
 
 
+def _load_market_context_optional() -> Dict[str, Any]:
+    try:
+        from core.observation.market_context import load_context
+        return load_context() or {}
+    except Exception:
+        return {}
+
+
 def build_payload(snap: Dict[str, Any]) -> Dict[str, Any]:
     """从快照抽出复盘所需的数字摘要（纯函数，便于测试）。"""
     snap = snap if isinstance(snap, dict) else {}
@@ -140,6 +148,8 @@ def build_payload(snap: Dict[str, Any]) -> Dict[str, Any]:
                           and snap.get("data_passport") else _load_current_passport_optional()),
         "market_snapshot": (snap.get("market_snapshot") if isinstance(snap.get("market_snapshot"), dict)
                             and snap.get("market_snapshot") else _load_market_snapshot_optional()),
+        "market_context": (snap.get("market_context") if isinstance(snap.get("market_context"), dict)
+                           and snap.get("market_context") else _load_market_context_optional()),
     }
 
 
@@ -340,6 +350,13 @@ def format_paper_review(p: Dict[str, Any], narrative: Optional[str] = None) -> s
             f"涨停 {lm.get('up', 0)} / 跌停 {lm.get('down', 0)}｜最高 {lm.get('max_height', 0)} 板"
             f"｜数据日 {ms.get('trade_date', '—')}"
         )
+    ctx = p.get("market_context") or {}
+    if ctx:
+        try:
+            from core.observation.market_context import format_context
+            lines.extend(format_context(ctx).splitlines())
+        except Exception:
+            lines.append(f"**🗺 市场环境**：{ctx.get('regime', '—')}｜数据日 {ctx.get('trade_date', '—')}")
     lines.append("")
     # 点评
     text = (narrative or "").strip() or fallback_narrative(p)

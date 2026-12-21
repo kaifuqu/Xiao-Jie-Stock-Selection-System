@@ -76,7 +76,7 @@ def _ledger_rows(con: Any) -> List[Dict[str, Any]]:
     ).fetchall()
     out: List[Dict[str, Any]] = []
     for sid, pool, d, code, obs, pushed, label in rows:
-        for cid in (canonicalize_many([str(sid or "")], str(d or "")) or [str(sid or "")]):
+        for cid in canonicalize_many([str(sid or "")], str(d or "")):
             out.append({
                 "strategy_id": cid, "pool": str(pool or ""), "date": str(d or ""),
                 "ts_code": str(code or ""), "is_observation": bool(obs), "pushed": bool(pushed),
@@ -154,7 +154,7 @@ def _pf_from_signal_pnl(con: Any) -> Dict[str, Dict[str, Any]]:
         return out
     best: Dict[tuple, tuple] = {}
     for sid, log_date, log_id, n_days, net in rows:
-        for cid in (canonicalize_many([str(sid or "")], str(log_date or "").replace("-", "")[:8]) or [str(sid or "")]):
+        for cid in canonicalize_many([str(sid or "")], str(log_date or "").replace("-", "")[:8]):
             key = (cid, log_id)
             nd = int(_f(n_days, 99) or 99)
             score = 0 if nd == 2 else (1 if nd >= 1 else 2)
@@ -194,7 +194,8 @@ def _effectiveness_latest(con: Any) -> Dict[str, Dict[str, Any]]:
     except Exception:  # noqa: BLE001
         return out
     for sid, n_sig, n_eval, wr, net, excess, mdd, label in rows:
-        for cid in (canonicalize_many([str(sid or "")], "20261216") or [str(sid or "")]):
+        # 此处 20261216 为 ERA2 日期，故意经三代链折算，不能改成 ERA3 日期。
+        for cid in canonicalize_many([str(sid or "")], "20261216"):
             out[cid] = {
                 "n_signals": int(n_sig or 0),
                 "n_evaluated": int(n_eval or 0),

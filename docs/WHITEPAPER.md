@@ -3164,6 +3164,17 @@ python tools\config_snapshot.py --list
 - **受控 AI 研究 `ai_research.py`**：模型供应商状态、Prompt 版本、引用快照、耗时记录、密钥脱敏、费用确认；所有输出强制 `trade_eligible=false` 且 `must_pass_deterministic_gate=true`，AI 永不直接进入买入门禁。工具 `tools/ai_research.py`、`tools/hot_features.py`。
 
 
+
+### 15.6 观测治理第二轮收尾（2026-12-21）
+
+- **数据状态与缺失语义**：`core/observation/data_status.py` 将 `signal_candidate / no_signal / data_insufficient / data_stale / data_source_degraded / coverage_insufficient / data_quality_invalid` 分开记录；缺失或异常永不记为“未选中/未命中”。
+- **市场环境快照**：`core/observation/market_context.py` 输出涨跌宽度、涨停/跌停/炸板、连板高度、成交额与换手前排、行业/题材涨幅与资金、题材异动时间线、全球指数与宏观风险、regime 和 passport；只读，不产生交易指令。
+- **数据源健康**：`core/observation/data_sources.py`、`tools/data_source_health.py` 与 `ui/pages/5_数据源健康.py` 展示配置状态、最后成功时间、降级、覆盖率、权限和缺失原因；不显示 Token/API Key 明文。
+- **策略卡片**：`tools/strategy_cards.py` 接入运行态红牌/审计统计，展示统计截至时间；`render_cards_markdown` 无裸“允许”，统一显示“未拦截·观察中”，并明确不代表策略已验证。
+- **调度与复盘**：daemon 新增 20:22 市场环境快照、20:28 策略卡片刷新；15:10 盘后复盘增加市场环境段（带数据日期）。所有新增任务只读观测，不改交易参数。
+- **三代编号校验**：`strategy_generations` 增加 ERA3（20261221）+ `V35_TO_V36_P5` 33 键显式映射；`strategy_audit` 移除旧编号兜底；旧 ERA2 历史样本可按三代链正确折算，不串桶。
+
+
 ---
 
 *文档版本 V33.0-WP2（2026-12-20 补：策略重构/全量编号/模拟盘与旧统计清零/每日P2–P6持仓推送）｜ 对应系统 V33.0*

@@ -1800,6 +1800,17 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; & $PY $m 
 - 策略卡片文件：`docs/STRATEGY_CARDS.md`、`data/runtime/state/strategy_cards.json`。
 
 
+
+### 16.5 观测第二轮接口、页面与调度（2026-12-21）
+
+- 状态分类：`from core.observation.data_status import classify_data_state, data_status_summary`；与 `no_signal` 分离的异常/缺失状态不计数为无信号。
+- 市场环境：`core.observation.market_context.build_market_context(rows, ...)` + `save_context/load_context/format_context`；daemon 20:22 在晚间链结束后生成 `data/runtime/state/market_context.json`。
+- 数据源健康：`core.observation.data_sources.get_source_health / record_source_result / test_connection / format_health_report`；CLI `python tools\data_source_health.py --json`；UI 页面 `ui/pages/5_数据源健康.py`。密钥只显示是否配置，不输出明文。
+- 调度：20:22 `_job_observation_market_context`，20:28 `_job_observation_strategy_cards`；仅观测，写 `data/runtime/state/market_context.json`、`market_snapshot.json`、`strategy_cards.json` 与 `docs/STRATEGY_CARDS.md`。
+- 策略卡片：`tools\strategy_cards.py` 自动读 `go_live_gate.json` 红牌与 `strategy_audit.json` 统计；无样本/统计缺失不判为有效。
+- 编号代际：ERA3 起点 20261221，映射 33 键；`canonical_for_era` 走三代链，`strategy_audit` 不再 `or [sid]` 兜底。
+
+
 ---
 
 *文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）*

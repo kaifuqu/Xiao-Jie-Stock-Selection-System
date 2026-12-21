@@ -20,7 +20,7 @@ go_live_gate.py / honest_report 早已按「样本足够且期望为负」判出
 【数据源】
 data/runtime/state/go_live_gate.json → red_cards[].strategy_id
 
-【兼容性（两代编号）】
+【兼容性（三代编号：ERA1/ERA2/ERA3；2026-12-21 起 ERA3 为现行）】
 历史红牌表的 strategy_id 有两种脏形态：
   1) 字符串化列表的碎片：'"P5-13C"'、'["P5-12A"'、'"P5-05A"]'
      —— 由 signal_log.strategy_ids 按逗号 split 产生（已根治于 stop_rule_backtest.aggregate，
@@ -49,7 +49,7 @@ import re
 import time
 from typing import Iterable, Optional, Set, Union
 
-from core.strategy_generations import legacy_red_id_to_current
+from core.strategy_generations import legacy_red_id_to_current, red_id_to_current_v3
 
 _log = logging.getLogger(__name__)
 

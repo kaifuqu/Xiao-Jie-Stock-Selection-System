@@ -1898,6 +1898,62 @@ def _job_paper_daily_review() -> None:
         return False
 
 
+def _job_observation_market_context() -> None:
+    """20:22 收盘后生成只读市场快照与市场环境快照（不产生交易信号）。"""
+    if _maintenance_mode_skip("市场环境快照"):
+        return
+    if not _barrier_trading_day_or_skip("市场环境快照"):
+        return
+    try:
+        from data.db_core import get_read_conn
+        from core.observation.market_snapshot import build_market_snapshot, save_snapshot
+        from core.observation.market_context import build_market_context, save_context
+        with get_read_conn(max_wait_sec=60.0) as con:
+            if con is None:
+                logger.warning("[观测] 市场环境快照：只读连接不可用，跳过")
+                return False
+            row = con.execute("SELECT MAX(REPLACE(CAST(trade_date AS VARCHAR),'-','')) FROM daily_data").fetchone()
+            d = str(row[0] or "") if row else ""
+            rows = con.execute(
+                "SELECT * FROM daily_data WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
+                [d],
+            ).fetchdf().to_dict("records") if d else []
+            total_row = con.execute("SELECT COUNT(DISTINCT ts_code) FROM stock_basic").fetchone()
+            total = int(total_row[0] or 0) if total_row else 0
+        cov = (len({str(r.get("ts_code") or "") for r in rows}) / max(1, total)) if rows else 0.0
+        snap = build_market_snapshot(rows, trade_date=d, source="daily_data", source_time="15:00", coverage_ratio=cov)
+        save_snapshot(snap)
+        ctx = build_market_context(rows, trade_date=d, source="daily_data", source_time="15:00", coverage_ratio=cov)
+        save_context(ctx)
+        logger.info("[观测] 市场环境快照已生成 trade_date=%s rows=%d regime=%s", d, len(rows), ctx.get("regime"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[观测] 市场环境快照生成异常（已吞）: %s", e)
+        return False
+
+
+def _job_observation_strategy_cards() -> None:
+    """20:28 收盘后刷新 70 条策略卡片目录；只读统计/红牌，不触发交易。"""
+    if _maintenance_mode_skip("策略卡片刷新"):
+        return
+    if not _barrier_trading_day_or_skip("策略卡片刷新"):
+        return
+    try:
+        from pathlib import Path
+        from core.observation.strategy_cards import (
+            build_strategy_cards, save_cards, render_cards_markdown, load_state_stats,
+        )
+        stats, as_of = load_state_stats()
+        cards = build_strategy_cards(stats=stats)
+        root = Path(__file__).resolve().parent
+        save_cards(cards, root / "data/runtime/state/strategy_cards.json")
+        (root / "docs/STRATEGY_CARDS.md").write_text(
+            render_cards_markdown(cards, stats_as_of=as_of), encoding="utf-8", newline="\n")
+        logger.info("[观测] 策略卡片已刷新 count=%d as_of=%s", len(cards), as_of or "—")
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[观测] 策略卡片刷新异常（已吞）: %s", e)
+        return False
+
+
 def _is_last_trading_day_of_month() -> bool:
     """是否当月最后一个交易日（在线 trade_cal 优先；失败按「当月最后工作日」兜底）。"""
     try:
@@ -5831,6 +5887,8 @@ def register_schedules() -> None:
     _register_bj_daily("15:12", _job_daily_pulse, "每日一句话", catchup_minutes=120)
     # 【2026-12-19】月末最后交易日 15:20：H1 前进虚拟组合净值 → research/forward_paper_nav（只读研究库）
     _register_bj_daily("15:20", _job_research_forward_paper_monthly, "研究前进组合(月末)", catchup_minutes=180)
+    _register_bj_daily("20:22", _job_observation_market_context, "市场环境快照", catchup_minutes=120)
+    _register_bj_daily("20:28", _job_observation_strategy_cards, "策略卡片刷新", catchup_minutes=120)
     # 一次性补推：启动后延迟 90 秒，把当日已成交但未推送过的买入补推一条企微汇总。
     # 幂等（状态文件按日期去重），跨重启不会重复补推。
     schedule.every(90).seconds.do(_job_paper_buy_backfill_once)
