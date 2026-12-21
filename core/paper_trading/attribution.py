@@ -82,6 +82,32 @@ def _split(raw: Any) -> List[str]:
     return [x.strip() for x in str(raw or "").split(",") if x.strip()]
 
 
+def _entry_path(trade: Dict[str, Any]) -> str:
+    """把成交买入时间归为 11:00 前/常规/14:30 优先/未知（用于两个月后的时段比较）。"""
+    ep = str(trade.get("entry_phase") or "").strip()
+    if ep in ("before_1100", "regular_1100_1430", "priority_1430_1457", "after_1457", "unknown"):
+        return ep
+    raw = str(trade.get("buy_time") or trade.get("order_ts") or "")
+    hhmm = ""
+    try:
+        if "T" in raw:
+            hhmm = raw.split("T", 1)[1][:5]
+        elif " " in raw:
+            hhmm = raw.split(" ", 1)[1][:5]
+        else:
+            hhmm = raw[:5]
+        m = int(hhmm[:2]) * 60 + int(hhmm[3:5])
+    except Exception:
+        return "unknown"
+    if m < 11 * 60:
+        return "before_1100"
+    if m < 14 * 60 + 30:
+        return "regular_1100_1430"
+    if m < 14 * 60 + 57:
+        return "priority_1430_1457"
+    return "after_1457"
+
+
 def _median(values: List[float]) -> float:
     if not values:
         return 0.0
@@ -316,6 +342,7 @@ def _aggregate(
                 "atr_n": 0,
                 "fallback_n": 0,
                 "by_env": {},
+                "by_entry_path": {},
             }
         return agg[cid]
 
@@ -370,6 +397,12 @@ def _aggregate(
             e["win"] += 1 if pnl > 0 else 0
             e["pnl"] += pnl
             e["pcts"].append(pct)
+            ep = _entry_path(t)
+            eb = b["by_entry_path"].setdefault(ep, {"n": 0, "win": 0, "pnl": 0.0, "pcts": []})
+            eb["n"] += 1
+            eb["win"] += 1 if pnl > 0 else 0
+            eb["pnl"] += pnl
+            eb["pcts"].append(pct)
             b["pool"] = b["pool"] or str(t.get("pool") or "")
             lbl = name_map.get(cid) or cid
             if lbl and lbl not in b["names"]:
@@ -415,6 +448,15 @@ def _aggregate(
                     "pnl": v["pnl"],
                 }
                 for k, v in (b["by_env"] or {}).items()
+            },
+            "by_entry_path": {
+                k: {
+                    "n": v["n"],
+                    "win_rate": (v["win"] / v["n"] * 100.0) if v["n"] > 0 else 0.0,
+                    "expectancy_pct": (sum(v["pcts"]) / v["n"]) if v["n"] > 0 else 0.0,
+                    "pnl": v["pnl"],
+                }
+                for k, v in (b["by_entry_path"] or {}).items()
             },
             "total_pnl": b["pnl"],
             "avg_pnl": (b["pnl"] / n) if n > 0 else 0.0,

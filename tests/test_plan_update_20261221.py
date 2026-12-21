@@ -81,3 +81,19 @@ def test_latest_freeze_doc_and_hash_are_consistent():
     config = Path(ug.CONFIG_PATH)
     if config.exists():
         assert ug.parse_frozen_hash(freeze) == ug.sha256_file(str(config))
+
+
+def test_entry_window_constraints_and_snapshots():
+    from core.paper_trading.entry_window import classify_entry_time
+    from core.paper_trading.attribution import _entry_path
+    assert classify_entry_time("09:26")["allowed"] is False
+    assert classify_entry_time("10:59")["allowed"] is False
+    assert classify_entry_time("11:00")["phase"] == "regular"
+    assert classify_entry_time("14:29")["phase"] == "regular"
+    assert classify_entry_time("14:30")["phase"] == "priority"
+    assert classify_entry_time("14:56")["phase"] == "priority"
+    assert classify_entry_time("14:57")["allowed"] is False
+    assert _entry_path({"entry_phase": "priority_1430_1457", "buy_time": "09:26:00"}) == "priority_1430_1457"
+    assert _entry_path({"buy_time": "09:26:00"}) == "before_1100"
+    assert _entry_path({"buy_time": "11:05:00"}) == "regular_1100_1430"
+    assert _entry_path({"buy_time": "14:31:00"}) == "priority_1430_1457"

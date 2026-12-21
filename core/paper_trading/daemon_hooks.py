@@ -141,6 +141,14 @@ def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:
         sold = int((out or {}).get("sold") or 0)
         if sold:
             _log.info("[模拟盘] 本轮卖出 %d 笔", sold)
+        # 2026-12-21 买入时间窗：11:00 后/14:30 后把窗口外积压信号按实时价执行。
+        try:
+            from core.paper_trading.engine import settle_pending_signals
+            pend = settle_pending_signals()
+            if isinstance(out, dict) and isinstance(pend, dict):
+                out["pending_entries"] = pend
+        except Exception as e:  # noqa: BLE001
+            _log.debug("[模拟盘] 待执行窗口结算异常（已吞）: %s", e)
         return out
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘] on_tick 外层异常（已吞）: %s", e)

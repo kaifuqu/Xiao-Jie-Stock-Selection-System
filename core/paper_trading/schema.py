@@ -67,6 +67,7 @@ CREATE TABLE IF NOT EXISTS {TABLE_POSITION} (
     signal_score DOUBLE,
     buy_date VARCHAR,
     buy_time VARCHAR,
+    entry_phase VARCHAR,             -- before_1100 / regular_1100_1430 / priority_1430_1457
     buy_price_raw DOUBLE,
     buy_price_exec DOUBLE,
     shares INTEGER,
@@ -134,6 +135,7 @@ CREATE TABLE IF NOT EXISTS {TABLE_ORDER} (
     account_id VARCHAR,
     side VARCHAR,
     order_ts VARCHAR,
+    entry_phase VARCHAR,             -- 建仓时段（卖出流水原样继承，供时段归因）
     trade_date VARCHAR,
     pool VARCHAR,
     code VARCHAR,
@@ -350,6 +352,8 @@ def _migrate_columns(con: Any) -> None:
         f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS regime_primary VARCHAR",
         f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS regime_sentiment VARCHAR",
         f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS position_key VARCHAR",
+        f"ALTER TABLE {TABLE_POSITION} ADD COLUMN IF NOT EXISTS entry_phase VARCHAR",
+        f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS entry_phase VARCHAR",
         f"ALTER TABLE {TABLE_ORDER} ADD COLUMN IF NOT EXISTS position_key VARCHAR",
         # 净值侧：资金利用率 + 组合热度
         f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS cash_pct DOUBLE",

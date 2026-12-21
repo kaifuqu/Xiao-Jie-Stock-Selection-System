@@ -160,7 +160,7 @@ def count_positions(con: Any) -> int:
 def insert_position(con: Any, pos: Dict[str, Any]) -> None:
     cols = [
         "account_id", "code", "name", "pool", "strategy_ids", "strategy_names",
-        "signal_score", "buy_date", "buy_time", "buy_price_raw", "buy_price_exec",
+        "signal_score", "buy_date", "buy_time", "entry_phase", "buy_price_raw", "buy_price_exec",
         "shares", "buy_amount", "buy_commission", "buy_stamp_tax", "buy_transfer_fee",
         "net_cost", "stop_loss_price", "take_profit_price", "last_price", "price_ts",
         "unrealized_pnl", "unrealized_pnl_pct", "entry_signal_json", "sizing_scheme",
@@ -305,7 +305,7 @@ def insert_order(con: Any, order: Dict[str, Any]) -> None:
     """插入一条订单流水（只 append）。"""
     cols = [
         "order_id", "client_order_id", "account_id", "side", "order_ts", "trade_date",
-        "pool", "code", "name", "strategy_ids", "strategy_names", "signal_score",
+        "pool", "code", "name", "strategy_ids", "strategy_names", "signal_score", "entry_phase",
         "exec_price", "shares", "gross_amount", "commission", "stamp_tax", "transfer_fee",
         "total_fee", "cash_delta", "buy_price_raw", "pnl", "pnl_pct", "holding_days",
         "exit_reason", "skip_reason", "note", "sizing_scheme", "mfe_pct", "mae_pct",

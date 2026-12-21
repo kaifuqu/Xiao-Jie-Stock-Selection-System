@@ -35,6 +35,10 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "fixed_amount_per_position": 50000.0,
     "position_pct": 0.20,
     "max_positions": 20,
+    # 买入时间窗：11:00 前不新开仓，14:30 后优先执行（2026-12-21 用户口径）
+    "entry_window_enabled": True,
+    "entry_priority_after_1430": True,
+    "entry_max_chase_pct": 3.0,
     # 【2026-11-17 用户调整】止盈止损统一为 +6% / -3%（不再按板差异化）：
     #   实验目的是「同口径比较各战法胜率与盈亏比」，按板差异化止损会引入
     #   额外变量（创业板/科创板止损更宽 → 天然盈亏更好），污染战法归因。
@@ -274,6 +278,10 @@ class PaperTradingConfig:
     fixed_amount_per_position: float = 50000.0
     position_pct: float = 0.20
     max_positions: int = 20
+    # 2026-12-21 买入时间窗：11:00 前不新开仓；14:30 后优先执行；卖出不受限
+    entry_window_enabled: bool = True
+    entry_priority_after_1430: bool = True
+    entry_max_chase_pct: float = 3.0
     stop_loss_pct: float = -3.0
     take_profit_pct: float = 6.0
     # 【2026-11-05】当日跌幅离场阈值（负数；0=关闭）。相对昨收，与持仓盈亏无关。
@@ -307,7 +315,7 @@ class PaperTradingConfig:
     notify_attribution: bool = True
     # 【2026-11-19 审计补丁A】规则版本戳（每次改变交易行为的规则 +1；报表按版本切分）
     # 【P0 2026-11-30】v2026-11-19A → v2026-11-30A（exit_mode=atr + 红牌硬闸 + 卖出冷却上线）
-    rule_version: str = "v2026-11-30A"
+    rule_version: str = "v2026-12-21A"
     # 【P1 2026-11-30】卖出冷却：卖出后 N 个交易日内禁重开仓（0=关闭）
     rebuy_cooldown_days: int = 1
     # 【2026-12 第二批】入场分数下限（0=关闭）+ 执行模式（shadow 只记录 / enforce 真拦）
@@ -596,6 +604,9 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             fixed_amount_per_position=float(merged.get("fixed_amount_per_position", 50000.0)),
             position_pct=float(merged.get("position_pct", 0.20)),
             max_positions=int(merged.get("max_positions", 20)),
+            entry_window_enabled=bool(merged.get("entry_window_enabled", True)),
+            entry_priority_after_1430=bool(merged.get("entry_priority_after_1430", True)),
+            entry_max_chase_pct=_safe_pos(merged.get("entry_max_chase_pct", 3.0), 3.0, 0.0, 20.0),
             stop_loss_pct=float(merged.get("stop_loss_pct", -3.0)),
             take_profit_pct=float(merged.get("take_profit_pct", 6.0)),
             day_drop_exit_pct=safe_day_drop_pct,

@@ -29,6 +29,7 @@ def _cfg(**kw):
 
     c = PaperTradingConfig()
     c.enabled = True
+    c.entry_window_enabled = False
     c.exit_mode = "legacy"
     c.rebuy_cooldown_days = 0
     c.circuit_breaker_enabled = False
