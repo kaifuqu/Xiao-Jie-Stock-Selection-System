@@ -352,6 +352,19 @@ class P4TailScreenerConfig:
             pass
 
 
+    # ---------- P4-18/19/20 新策略可调阈值（2026-12-21 配置化；默认值与迁移前逐位相等）----------
+    p4n18_pct_lo: float = 1.0
+    p4n18_pct_hi: float = 5.0
+    p4n18_close_high_ratio: float = 0.975
+    p4n18_vr_min: float = 1.0
+    p4n19_break_vr_min: float = 1.3
+    p4n19_pct_lo: float = 0.5
+    p4n19_pct_hi: float = 6.0
+    p4n20_ma10_tol: float = 0.995
+    p4n20_pct_lo: float = -1.0
+    p4n20_pct_hi: float = 2.0
+    p4n20_vr_max: float = 1.0
+
 def _resolve_p4_cfg(cfg: Optional[P4TailScreenerConfig]) -> P4TailScreenerConfig:
     if cfg is not None:
         return cfg
@@ -2010,7 +2023,7 @@ def _strategy_close_high_volume(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
         if not (1.5 <= pct <= 5.0):
             return False, f"涨幅 {pct:.2f}% 不在 1.5~5%"
         high_d = _safe_float(rt.get("high"), close_live)
-        if high_d > 0 and close_live < high_d * 0.975:
+        if high_d > 0 and close_live < high_d * float(cfg.p4n18_close_high_ratio):
             return False, f"收盘低于日高 {((1.0 - close_live / high_d) * 100):.1f}%（未收在高位）"
         vr = _field_rt_or_y(rt, y, "vol_ratio")
         if vr < 1.2:
@@ -2037,7 +2050,7 @@ def _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg) -> T
             return False, f"涨幅 {pct:.2f}% 不在 -1.5~2%（回踩日形态）"
         if low_d > ma10 * 1.01:
             return False, "最低价未触及 MA10（未回踩）"
-        if close_live < ma10 * 0.995:
+        if close_live < ma10 * float(cfg.p4n20_ma10_tol):
             return False, "收盘跌破 MA10（企稳失败）"
         vr = _field_rt_or_y(rt, y, "vol_ratio")
         if vr > 1.0:
@@ -2053,14 +2066,14 @@ def _strategy_tail_fund_reflow(df, rt, y, close_live, pct, cfg) -> Tuple[bool, s
     强势股尾盘资金回流：涨幅温和、收盘贴近日高、量比放大、主力净流入为正、趋势向上。
     """
     try:
-        if not (1.0 <= pct <= 5.0):
+        if not (float(cfg.p4n18_pct_lo) <= pct <= float(cfg.p4n18_pct_hi)):
             return False, f"涨幅 {pct:.2f}% 不在 1~5%"
         high_d = _safe_float(rt.get("high"), close_live)
         if high_d > 0 and close_live < high_d * 0.975:
             return False, "收盘未收在日高附近"
         vr = _field_rt_or_y(rt, y, "vol_ratio")
-        if vr < 1.0:
-            return False, f"量比 {vr:.2f} < 1.0"
+        if vr < float(cfg.p4n18_vr_min):
+            return False, f"量比 {vr:.2f} < {float(cfg.p4n18_vr_min):.2f}"
         nm = _safe_float(rt.get("net_main_amount"), _safe_float(y.get("net_main_amount"), 0.0))
         if nm <= 0:
             return False, "主力净流入 ≤ 0"
@@ -2083,11 +2096,11 @@ def _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
             return False, "缺少前20日高点基准"
         if close_live <= high_prev:
             return False, f"收盘 {close_live:.2f} 未突破前20日高点 {high_prev:.2f}"
-        if not (0.5 <= pct <= 6.0):
+        if not (float(cfg.p4n19_pct_lo) <= pct <= float(cfg.p4n19_pct_hi)):
             return False, f"涨幅 {pct:.2f}% 不在 0.5~6%"
         vr = _field_rt_or_y(rt, y, "vol_ratio")
-        if vr < 1.3:
-            return False, f"量比 {vr:.2f} < 1.3"
+        if vr < float(cfg.p4n19_break_vr_min):
+            return False, f"量比 {vr:.2f} < {float(cfg.p4n19_break_vr_min):.2f}"
         ma20 = _field_rt_or_y(rt, y, "ma20")
         ma60 = _field_rt_or_y(rt, y, "ma60")
         if ma20 > 0 and ma60 > 0 and not (ma20 > ma60):
@@ -2110,13 +2123,13 @@ def _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
         ma20 = _field_rt_or_y(rt, y, "ma20")
         if ma5 <= 0 or ma10 <= 0 or ma20 <= 0 or not (ma5 > ma10 and ma10 > ma20):
             return False, "均线未多头排列"
-        if not (-1.0 <= pct <= 2.0):
+        if not (float(cfg.p4n20_pct_lo) <= pct <= float(cfg.p4n20_pct_hi)):
             return False, f"涨幅 {pct:.2f}% 不在 -1~2%（缩量整理日）"
         if close_live < ma10 * 0.995:
             return False, "收盘跌破 MA10"
         vr = _field_rt_or_y(rt, y, "vol_ratio")
-        if vr > 1.0:
-            return False, f"量比 {vr:.2f} > 1.0（需缩量）"
+        if vr > float(cfg.p4n20_vr_max):
+            return False, f"量比 {vr:.2f} > {float(cfg.p4n20_vr_max):.2f}（需缩量）"
         if _macd_hist_row(y) <= 0:
             return False, "MACD柱 ≤ 0"
         return True, f"尾盘强势缩量整理: 涨{pct:.2f}% 量比{vr:.2f}"

@@ -27,7 +27,7 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-_ROOT = Path(r"D:\xiaojie")
+_ROOT = Path(__file__).resolve().parents[2]
 _STATE_DIR = _ROOT / "data" / "runtime" / "state"
 _HB_PATH = _ROOT / "data" / "runtime" / "observability" / "daemon_heartbeat.jsonl"
 STATE_PATH = _STATE_DIR / "daily_pulse_push.json"

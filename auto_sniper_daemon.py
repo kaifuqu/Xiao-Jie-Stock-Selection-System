@@ -1898,6 +1898,52 @@ def _job_paper_daily_review() -> None:
         return False
 
 
+def _save_current_data_passport(min_rows: int = 0) -> None:
+    """把最近可用的 P1 覆盖率写成当前数据护照（失败告警计数，不影响主链）。"""
+    try:
+        from data.db_core import get_read_conn
+        from core.observation.passport import make_passport, save_current_passport, record_passport
+        with get_read_conn(max_wait_sec=20.0) as con:
+            if con is None:
+                return
+            row = con.execute("SELECT MAX(REPLACE(CAST(trade_date AS VARCHAR),'-','')) FROM daily_data").fetchone()
+            d = str(row[0] or "") if row else ""
+            if not d:
+                return
+            rows = con.execute(
+                "SELECT COUNT(DISTINCT ts_code) AS n FROM daily_data WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
+                [d],
+            ).fetchone()
+            covered = int(rows[0] or 0) if rows else 0
+            # 分母：P1 域优先；无 p1_cache 时用当日 daily_data 自身域，避免用全市场 ~5400 误报覆盖率 0.3
+            denom = covered
+            try:
+                r2 = con.execute(
+                    "SELECT COUNT(DISTINCT ts_code) FROM p1_cache WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
+                    [d],
+                ).fetchone()
+                if r2 and int(r2[0] or 0) > 0:
+                    denom = int(r2[0])
+            except Exception:
+                pass
+            cov = (covered / max(1, denom)) if denom else 0.0
+            # 当前适用交易日（对次日早盘信号而言，护照日期应为当日而不是上一交易日）
+            today = _now_bj().strftime("%Y%m%d")
+            p = make_passport(
+                source="daily_data", trade_date=today, source_time="15:00",
+                coverage_ratio=cov, covered_count=covered, universe_count=denom,
+                extra={"latest_data_date": d},
+            )
+            save_current_passport(p)
+            record_passport("current", p, key=today)
+    except Exception as e:  # noqa: BLE001
+        try:
+            from core.observation.passport import record_observation_failure
+            record_observation_failure("daemon_save_passport", e)
+        except Exception:
+            pass
+
+
 def _job_observation_market_context() -> None:
     """20:22 收盘后生成只读市场快照与市场环境快照（不产生交易信号）。"""
     if _maintenance_mode_skip("市场环境快照"):
@@ -1923,6 +1969,11 @@ def _job_observation_market_context() -> None:
         cov = (len({str(r.get("ts_code") or "") for r in rows}) / max(1, total)) if rows else 0.0
         snap = build_market_snapshot(rows, trade_date=d, source="daily_data", source_time="15:00", coverage_ratio=cov)
         save_snapshot(snap)
+        try:
+            from core.observation.passport import save_current_passport
+            save_current_passport(snap.get("data_passport") or {})
+        except Exception:
+            pass
         ctx = build_market_context(rows, trade_date=d, source="daily_data", source_time="15:00", coverage_ratio=cov)
         save_context(ctx)
         logger.info("[观测] 市场环境快照已生成 trade_date=%s rows=%d regime=%s", d, len(rows), ctx.get("regime"))
@@ -3977,6 +4028,10 @@ def _evening_sync_only_pipeline() -> None:
             category="data_sync",
             dedup_key=f"daemon_pipeline_state_write_fail_syncok_{today}",
         )
+    try:
+        _save_current_data_passport()
+    except Exception:
+        pass
     logger.info("晚间增量同步完成 | BJ日期=%s（19:55 将执行 P1+推送；20:05 将执行 P5；20:30 将安全压缩）", today)
     # 【V30 新增】基准指数同步（上证/深证/创业板/沪深300）。
     # 位置放在日线增量之后、P1 之前：此时 DuckDB 写锁在本链内，
@@ -4841,6 +4896,10 @@ def _run_morning_0850_orchestration() -> None:
         _morning_trading_catchup()
     except Exception as e:
         logger.exception("_morning_trading_catchup 未捕获异常: %s", e)
+    try:
+        _save_current_data_passport()
+    except Exception:
+        pass
 
 
 def _run_intraday_snapshot_body(slot_id: str, label: str) -> None:

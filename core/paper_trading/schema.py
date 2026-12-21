@@ -34,10 +34,11 @@ TABLE_PENDING_SIGNAL = "paper_pending_signal"
 # 口径钉死 —— 买入/卖出不是 flow（资金在现金与持仓间转移，NAV 不变）；
 # flow 只有外部注资/撤资（INJECT / WITHDRAW）。主键 (event_date, event_type, amount) 防重放。
 TABLE_CAPITAL_EVENT = "paper_capital_event"
+TABLE_SLEEVE = "paper_sleeve_attribution"
 
 ALL_TABLES = (
     TABLE_ACCOUNT, TABLE_POSITION, TABLE_ORDER, TABLE_EQUITY,
-    TABLE_PENDING_SIGNAL, TABLE_CAPITAL_EVENT,
+    TABLE_PENDING_SIGNAL, TABLE_CAPITAL_EVENT, TABLE_SLEEVE,
 )
 
 _DDL_ACCOUNT = f"""
@@ -253,6 +254,23 @@ CREATE TABLE IF NOT EXISTS {TABLE_CAPITAL_EVENT} (
 """
 
 
+_DDL_SLEEVE = f"""
+CREATE TABLE IF NOT EXISTS {TABLE_SLEEVE} (
+    trade_date VARCHAR,
+    sleeve VARCHAR,
+    n_trades INTEGER,
+    realized_pnl DOUBLE,
+    unrealized_pnl DOUBLE,
+    gross_exposure DOUBLE,
+    avg_cost DOUBLE,
+    win_rate DOUBLE,
+    avg_hold_days DOUBLE,
+    updated_at VARCHAR,
+    PRIMARY KEY (trade_date, sleeve)
+)
+"""
+
+
 def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
     """建五张表 + 幂等索引。DDL 幂等，可重复调用。
 
@@ -266,6 +284,7 @@ def ensure_paper_tables(con: Any, *, migrate: bool = False) -> None:
     con.execute(_DDL_EQUITY)
     con.execute(_DDL_PENDING_SIGNAL)
     con.execute(_DDL_CAPITAL_EVENT)
+    con.execute(_DDL_SLEEVE)
     if migrate:
         _migrate_columns(con)
     con.execute(
@@ -397,5 +416,6 @@ __all__ = [
     "TABLE_EQUITY",
     "TABLE_ORDER",
     "TABLE_POSITION",
+    "TABLE_SLEEVE",
     "ensure_paper_tables",
 ]

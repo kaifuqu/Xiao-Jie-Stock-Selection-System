@@ -32,7 +32,7 @@ def main():
             rows = [
                 dict(r)
                 for r in con.execute(
-                    "SELECT * FROM daily_data WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ? LIMIT 6000",
+                    "SELECT * FROM daily_data WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
                     [d],
                 ).fetchdf().to_dict("records")
             ]

@@ -293,6 +293,23 @@ class P5PostmarketConfig:
     s31_touch_eps: float = 1.012          # 盘中低点距 ma5/ma10 ≤ 1.2%（回踩带）
     s31_shrink_vr_max: float = 0.9        # 回踩日缩量：量比上限
 
+    # ---------- P5-29/30/31 新策略可调阈值（2026-12-21 配置化；注意不与旧 s29_/s30_/s31_ 冲突）----------
+    n29_pct_lo: float = 1.0
+    n29_pct_hi: float = 6.0
+    n29_vr_min: float = 1.2
+    n29_wr_min: float = 60.0
+    n30_ma10_tol: float = 0.98
+    n30_touch_tol: float = 1.01
+    n30_pct_lo: float = -2.0
+    n30_pct_hi: float = 2.0
+    n30_vr_max: float = 1.0
+    n31_atrp_max: float = 4.0
+    n31_vr_lo: float = 0.8
+    n31_vr_hi: float = 2.2
+    n31_pct_lo: float = -1.0
+    n31_pct_hi: float = 3.5
+    n31_wr_min: float = 50.0
+
 
 def _resolve_p5_cfg(cfg: Optional[P5PostmarketConfig]) -> P5PostmarketConfig:
     if cfg is not None:
@@ -1773,20 +1790,20 @@ def strategy_masks_p5(
     # P5-29 量价齐升·资金回流：趋势上方、放量、主力净流入、机构买入、获利盘健康
     s29_core = (
         (close > ma20) & (ma5 >= ma20) & (mh > 0)
-        & (pct >= 1.0) & (pct <= 6.0)
-        & (vr >= 1.2)
+        & (pct >= cfg.n29_pct_lo) & (pct <= cfg.n29_pct_hi)
+        & (vr >= cfg.n29_vr_min)
         & (nm > thr_nm_s3)
-        & (wr >= 60.0)
+        & (wr >= cfg.n29_wr_min)
     )
     masks["P5-29·★量价齐升·资金回流"] = s29_core.fillna(False) & _base_ok(df)
 
     # P5-30 多头缩量回踩十日线：上升趋势中回踩短均线、缩量企稳
     s30_core = (
         (ma5 > ma10) & (ma10 > ma20) & (ma20 > ma60)
-        & (close >= ma10 * 0.98)
-        & (low <= ma10 * 1.01)
-        & (pct >= -2.0) & (pct <= 2.0)
-        & (vr <= 1.0)
+        & (close >= ma10 * cfg.n30_ma10_tol)
+        & (low <= ma10 * cfg.n30_touch_tol)
+        & (pct >= cfg.n30_pct_lo) & (pct <= cfg.n30_pct_hi)
+        & (vr <= cfg.n30_vr_max)
         & (mh > 0)
     )
     masks["P5-30·★多头缩量回踩十日线"] = s30_core.fillna(False) & _base_ok(df)
@@ -1794,10 +1811,10 @@ def strategy_masks_p5(
     # P5-31 低波趋势稳步向上：低 ATR + 均线多头 + 温和量能 + 筹码稳定
     s31_core = (
         (ma20 > ma60) & (close > ma20) & (mh > 0)
-        & (atrp <= 4.0)
-        & (vr >= 0.8) & (vr <= 2.2)
-        & (pct >= -1.0) & (pct <= 3.5)
-        & (wr >= 50.0)
+        & (atrp <= cfg.n31_atrp_max)
+        & (vr >= cfg.n31_vr_lo) & (vr <= cfg.n31_vr_hi)
+        & (pct >= cfg.n31_pct_lo) & (pct <= cfg.n31_pct_hi)
+        & (wr >= cfg.n31_wr_min)
     )
     masks["P5-31·★低波趋势稳步向上"] = s31_core.fillna(False) & _base_ok(df)
 

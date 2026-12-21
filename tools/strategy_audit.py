@@ -29,12 +29,12 @@ from typing import Any, Dict, List, Optional
 
 import duckdb
 
-sys.path.insert(0, r"D:\xiaojie")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 from core.strategy_catalog import disabled_ids, load_registry  # noqa: E402
 from core.strategy_generations import canonicalize_many  # noqa: E402
 
-ROOT = Path(r"D:\xiaojie")
 DOCS = ROOT / "docs"
 STATE = ROOT / "data" / "runtime" / "state"
 

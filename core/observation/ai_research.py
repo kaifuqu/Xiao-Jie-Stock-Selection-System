@@ -2,6 +2,8 @@
 """受控 AI 研究服务：Prompt 版本、引用快照、耗时/费用、密钥脱敏、禁止下单。"""
 from __future__ import annotations
 
+import os
+
 import json
 import time
 from pathlib import Path
@@ -12,10 +14,10 @@ STATE_DIR = ROOT / "data" / "runtime" / "state"
 PROMPT_DIR = STATE_DIR / "ai_prompts"
 SNAPSHOT_DIR = STATE_DIR / "ai_research_sessions"
 PROVIDERS = {
-    "deepseek": {"env_key": "DEEPSEEK_API_KEY", "label": "DeepSeek"},
-    "kimi": {"env_key": "MOONSHOT_API_KEY", "label": "Kimi"},
-    "qwen": {"env_key": "DASHSCOPE_API_KEY", "label": "Qwen"},
-    "glm": {"env_key": "ZHIPU_API_KEY", "label": "GLM"},
+    "deepseek": {"env_key": "XJ_DEEPSEEK_API_KEY", "legacy_env_key": "DEEPSEEK_API_KEY", "label": "DeepSeek"},
+    "kimi": {"env_key": "XJ_MOONSHOT_API_KEY", "legacy_env_key": "MOONSHOT_API_KEY", "label": "Kimi"},
+    "qwen": {"env_key": "XJ_DASHSCOPE_API_KEY", "legacy_env_key": "DASHSCOPE_API_KEY", "label": "Qwen"},
+    "glm": {"env_key": "XJ_ZHIPU_API_KEY", "legacy_env_key": "ZHIPU_API_KEY", "label": "GLM"},
 }
 PROMPTS = {
     "postmortem": "基于给定引用做只读复盘，禁止编造数字和买卖指令。",
@@ -31,12 +33,14 @@ def mask_key(value: str) -> str:
     return (s[:3] + "***" + s[-2:]) if len(s) > 6 else "***"
 
 
-def provider_status() -> Dict[str, Dict[str, Any]]:
-    import os
-    return {k: {"label": v["label"], "env_key": v["env_key"],
-                "configured": bool(os.environ.get(v["env_key"])),
-                "hashed_key": mask_key(os.environ.get(v["env_key"], ""))}
-            for k, v in PROVIDERS.items()}
+def provider_status() -> Dict[str, Any]:
+    """返回每个 provider 的配置状态；XJ_ 前缀优先，绝不回传密钥。"""
+    out = {}
+    for k, v in PROVIDERS.items():
+        key = os.environ.get(v.get("env_key") or "") or os.environ.get(v.get("legacy_env_key") or "")
+        out[k] = {"label": v.get("label", k), "env_key": v.get("env_key"),
+                  "configured": bool(key), "hashed_key": ""}
+    return out
 
 
 def save_prompt(name: str, version: str, text: str) -> Dict[str, Any]:

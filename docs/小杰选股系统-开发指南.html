@@ -1766,6 +1766,14 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; &amp; $PY
 <li>策略卡片：<code>tools\strategy_cards.py</code> 自动读 <code>go_live_gate.json</code> 红牌与 <code>strategy_audit.json</code> 统计；无样本/统计缺失不判为有效。</li>
 <li>编号代际：ERA3 起点 20261221，映射 33 键；<code>canonical_for_era</code> 走三代链，<code>strategy_audit</code> 不再 <code>or [sid]</code> 兜底。</li>
 </ul>
+<h3>Freeze v2 / PLAN_UPDATE_20261221 验收（2026-12-21）</h3>
+<h3>16.5 PLAN_UPDATE_20261221 实施与验证</h3>
+<ul>
+<li>阶段 A：<code>python tools/config_strategy_id_scan.py</code> / <code>verify_system.py</code> P0-17；<code>python tools/upgrade_guard.py --json</code> 必须输出 frozen==current；<code>docs/UPGRADE_FREEZE_20261221.md</code> 唯一 config_sha256。</li>
+<li>阶段 B：<code>paper_sleeve_attribution</code> 每日结算落四桶；<code>evaluate_passport(..., expected_trade_date=...)</code>；前 3 交易日默认 shadow（<code>XJ_DATA_PASSPORT_SHADOW_LAST_DAY</code>/<code>XJ_DATA_PASSPORT_ENFORCE=1</code>）；daemon 20:22/20:28 已注册；新阈值键 <code>p4n18_* / n29_* / n30_* / n31_*</code>。</li>
+<li>阶段 C：CI <code>.github/workflows/ci.yml</code>；预注册 <code>docs/OBSERVATION_V1_PREREG_20261221.md</code>；P6 数据方案 <code>docs/PLAN_P6_DATA_20261222.md</code>；回归 <code>tests/test_plan_update_20261221.py</code>。</li>
+<li>验收：全量 pytest 绿、build_docs --check 绿、secret_scan 无跟踪密钥、upgrade_guard OK。</li>
+</ul>
 <hr class="sep">
 <p><i>文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）</i> <i>本文档不含任何密钥明文</i> <i>本文档为工程说明，<b>不构成投资建议</b></i></p>
 </section>

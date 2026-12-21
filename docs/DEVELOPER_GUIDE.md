@@ -1811,6 +1811,15 @@ foreach ($m in $mods) { Write-Host "=== $m ===" -ForegroundColor Cyan; & $PY $m 
 - 编号代际：ERA3 起点 20261221，映射 33 键；`canonical_for_era` 走三代链，`strategy_audit` 不再 `or [sid]` 兜底。
 
 
+### Freeze v2 / PLAN_UPDATE_20261221 验收（2026-12-21）
+
+### 16.5 PLAN_UPDATE_20261221 实施与验证
+
+- 阶段 A：`python tools/config_strategy_id_scan.py` / `verify_system.py` P0-17；`python tools/upgrade_guard.py --json` 必须输出 frozen==current；`docs/UPGRADE_FREEZE_20261221.md` 唯一 config_sha256。
+- 阶段 B：`paper_sleeve_attribution` 每日结算落四桶；`evaluate_passport(..., expected_trade_date=...)`；前 3 交易日默认 shadow（`XJ_DATA_PASSPORT_SHADOW_LAST_DAY`/`XJ_DATA_PASSPORT_ENFORCE=1`）；daemon 20:22/20:28 已注册；新阈值键 `p4n18_* / n29_* / n30_* / n31_*`。
+- 阶段 C：CI `.github/workflows/ci.yml`；预注册 `docs/OBSERVATION_V1_PREREG_20261221.md`；P6 数据方案 `docs/PLAN_P6_DATA_20261222.md`；回归 `tests/test_plan_update_20261221.py`。
+- 验收：全量 pytest 绿、build_docs --check 绿、secret_scan 无跟踪密钥、upgrade_guard OK。
+
 ---
 
 *文档版本 V33.1-DG5（2026-12-20：新增 §16 策略重构与模拟盘清零运维卡）｜ 对应系统 V33.0（发布口径）*

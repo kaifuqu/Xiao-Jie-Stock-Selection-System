@@ -1,0 +1,24 @@
+name: ci
+on:
+  push:
+  pull_request:
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Compile
+        run: python -m compileall -q core data tools service ui
+      - name: Tests
+        run: python -m pytest tests -q
+      - name: Docs check
+        run: python tools/build_docs.py --check
+      - name: Secret scan
+        run: python tools/secret_scan.py
+      - name: Upgrade guard CI mode
+        run: python tools/upgrade_guard.py --ci

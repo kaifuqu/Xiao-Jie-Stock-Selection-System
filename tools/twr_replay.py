@@ -17,7 +17,7 @@ import sys
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
-DB = r"D:\xiaojie\data\quant_data.duckdb"
+DB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "quant_data.duckdb")
 
 
 def main() -> int:

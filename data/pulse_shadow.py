@@ -23,7 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
-LEDGER_PATH = Path(r"D:\xiaojie\data\runtime\state\pulse_shadow.jsonl")
+LEDGER_PATH = Path(__file__).resolve().parents[1] / "data" / "runtime" / "state" / "pulse_shadow.jsonl"
 _UA = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
 
 MAX_SYMBOLS_PER_RUN = 40

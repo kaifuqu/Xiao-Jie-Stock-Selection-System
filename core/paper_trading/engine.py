@@ -1847,29 +1847,42 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             continue
         # ---- 数据护照硬闸（数据过期/不完整/回退来源 → 不建仓）----
         try:
-            from core.observation.passport import evaluate_passport, load_current_passport, strict_mode
+            from core.observation.passport import (
+                evaluate_passport, load_current_passport, strict_mode, shadow_mode,
+            )
             _pp = sig.get("data_passport") if isinstance(sig.get("data_passport"), dict) else None
             if _pp is None:
                 _cur_pp = load_current_passport()
                 if _cur_pp:
                     _pp = _cur_pp
+            _shadow = shadow_mode(trade_date)
+            _pp_bad_reason = ""
             if _pp is not None:
-                _pv = evaluate_passport(_pp)
+                _pv = evaluate_passport(_pp, expected_trade_date=trade_date)
                 if not _pv.get("allowed"):
-                    _record_skip(
-                        con, sig,
-                        reason="DATA_PASSPORT:" + ",".join(str(x) for x in (_pv.get("reasons") or ["DENY"])[:2]),
-                        pool=pool_key, trade_date=trade_date, order_ts=order_ts,
-                    )
+                    _pp_bad_reason = "DATA_PASSPORT:" + ",".join(
+                        str(x) for x in (_pv.get("reasons") or ["DENY"])[:2])
+            elif strict_mode():
+                _pp_bad_reason = "DATA_PASSPORT:NO_PASSPORT"
+            if _pp_bad_reason:
+                if _shadow:
+                    _record_gate_shadow({
+                        "gate": "data_passport", "mode": "shadow", "pool": pool_key,
+                        "code": code, "name": sig.get("name"), "reason": "DATA_PASSPORT_WOULD_SKIP:" + _pp_bad_reason,
+                        "trade_date": trade_date,
+                    })
+                    _log.warning("[模拟盘][影子] 数据护照会拦下 %s %s: %s", pool_key, code, _pp_bad_reason)
+                else:
+                    _record_skip(con, sig, reason=_pp_bad_reason, pool=pool_key,
+                                 trade_date=trade_date, order_ts=order_ts)
                     skipped += 1
                     continue
-            elif strict_mode():
-                _record_skip(con, sig, reason="DATA_PASSPORT:NO_PASSPORT", pool=pool_key,
-                             trade_date=trade_date, order_ts=order_ts)
-                skipped += 1
-                continue
         except Exception as _pp_err:  # noqa: BLE001
-            _log.debug("[模拟盘] 数据护照门禁读取失败（按旧行为）: %s", _pp_err)
+            try:
+                from core.observation.passport import record_observation_failure
+                record_observation_failure("paper_passport_gate", _pp_err)
+            except Exception:
+                pass
         # ---- 【2026-12 第二批】入场分数下限：综合分 < min_signal_score 不建仓 ----
         # 与扫描侧 push_min_score 的区别：那个管「推不推送」，这个管「买不买」。
         # shadow 模式只把「本会拦下」的信号写进 risk_gate_shadow.jsonl（五步法留痕），
@@ -3933,6 +3946,13 @@ def daily_settle(con, *, trade_date: Optional[str] = None, cfg: Optional[PaperTr
     except Exception as e:  # noqa: BLE001
         _log.warning("[模拟盘] daily_settle 异常（已吞）: %s", e)
         return {"trade_date": trade_date, "row": None, "error": str(e)[:300]}
+    # 四桶归因（new/legacy/mixed/long）：只写归因表，不改任何交易规则
+    try:
+        from core.paper_trading.sleeve_attribution import settle_sleeve_attribution
+        _n = settle_sleeve_attribution(con, td)
+        _log.info("[模拟盘] 四桶归因已写入 %s 行（trade_date=%s）", _n, td)
+    except Exception as _sa_err:  # noqa: BLE001
+        _log.debug("[模拟盘] 四桶归因写入失败（已吞）: %s", _sa_err)
     # 归因报告推送（独立 try，任何异常不影响上面的结算结果）
     try:
         from core.paper_trading.attribution import notify_attribution_report

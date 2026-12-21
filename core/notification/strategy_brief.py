@@ -22,8 +22,9 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-SNAP_PATH = Path(r"D:\xiaojie\data\strategy_effectiveness_ui_snapshot.json")
-STATE_PATH = Path(r"D:\xiaojie\data\runtime\state\strategy_brief_push.json")
+_ROOT = Path(__file__).resolve().parents[2]
+SNAP_PATH = _ROOT / "data" / "strategy_effectiveness_ui_snapshot.json"
+STATE_PATH = _ROOT / "data" / "runtime" / "state" / "strategy_brief_push.json"
 
 MIN_SAMPLE = 20
 STRONG_SAMPLE = 40

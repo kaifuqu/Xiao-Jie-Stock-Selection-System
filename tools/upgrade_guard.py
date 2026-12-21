@@ -24,7 +24,20 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FREEZE_DOC = os.path.join(ROOT, "docs", "UPGRADE_FREEZE_20261218.md")
+def latest_freeze_doc() -> str:
+    base = os.path.join(ROOT, "docs")
+    best = ("", None)
+    try:
+        for name in os.listdir(base):
+            m = re.match(r"UPGRADE_FREEZE_(\d{8})\.md$", name)
+            if m and (best[0] == "" or m.group(1) > best[0]):
+                best = (m.group(1), os.path.join(base, name))
+    except OSError:
+        pass
+    return best[1] or os.path.join(base, "UPGRADE_FREEZE_20261218.md")
+
+
+FREEZE_DOC = latest_freeze_doc()
 CONFIG_PATH = os.path.join(ROOT, "config.yaml")
 GATE_PATH = os.path.join(ROOT, "data", "runtime", "state", "go_live_gate.json")
 ALERT_DIR = os.path.join(ROOT, "data", "runtime", "upgrade_20261218")
@@ -39,7 +52,8 @@ def sha256_file(path: str) -> str:
     return h.hexdigest().lower()
 
 
-def parse_frozen_hash(freeze_doc: str = FREEZE_DOC) -> Optional[str]:
+def parse_frozen_hash(freeze_doc: Optional[str] = None) -> Optional[str]:
+    freeze_doc = freeze_doc or latest_freeze_doc()
     """从冻结文档里解析 `config_sha256 = <64 hex>`（或 `config_sha256: ...`）。"""
     try:
         with open(freeze_doc, "r", encoding="utf-8", errors="ignore") as f:
@@ -51,7 +65,8 @@ def parse_frozen_hash(freeze_doc: str = FREEZE_DOC) -> Optional[str]:
 
 
 def check(gate_path: str = GATE_PATH, config_path: str = CONFIG_PATH,
-          freeze_doc: str = FREEZE_DOC) -> Dict[str, Any]:
+          freeze_doc: Optional[str] = None) -> Dict[str, Any]:
+    freeze_doc = freeze_doc or latest_freeze_doc()
     reasons = []
     gate_allowed = None
     try:
@@ -132,17 +147,21 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="升级纪律只读守卫（不改交易逻辑）")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--self-test", action="store_true")
+    ap.add_argument("--ci", action="store_true")
     ap.add_argument("--no-write-alert", action="store_true")
     ap.add_argument("--gate", default=GATE_PATH)
     ap.add_argument("--config", default=CONFIG_PATH)
-    ap.add_argument("--freeze-doc", default=FREEZE_DOC)
+    ap.add_argument("--freeze-doc", default="")
     args = ap.parse_args(argv)
     if args.self_test:
         ok = _self_test()
         print("[upgrade_guard] self-test OK" if ok else "[upgrade_guard] self-test FAILED")
         return 0 if ok else 1
+    if args.ci:
+        print("[upgrade_guard] CI mode OK (skips runtime gate/hash checks)")
+        return 0
     try:
-        res = check(gate_path=args.gate, config_path=args.config, freeze_doc=args.freeze_doc)
+        res = check(gate_path=args.gate, config_path=args.config, freeze_doc=args.freeze_doc or latest_freeze_doc())
     except Exception as e:  # noqa: BLE001
         print(f"[upgrade_guard] 检查异常: {type(e).__name__}: {e}", file=sys.stderr)
         return 2

@@ -3175,6 +3175,14 @@ python tools\config_snapshot.py --list
 - **三代编号校验**：`strategy_generations` 增加 ERA3（20261221）+ `V35_TO_V36_P5` 33 键显式映射；`strategy_audit` 移除旧编号兜底；旧 ERA2 历史样本可按三代链正确折算，不串桶。
 
 
+### Freeze v2 / PLAN_UPDATE_20261221 验收（2026-12-21）
+
+本轮按 `docs/PLAN_UPDATE_20261221.md` 完成阶段 A/B/C 封口：
+
+- A：`tools/config_strategy_id_scan.py` 只读编号体检（77 个合法编号、白名单 P5-00）+ `verify_system.py` P0-17；ERA3 三代映射与 `strategy_audit.py` 三处兜底已清理；`UPGRADE_FREEZE_20261221.md` 冻结配置 hash（升级守卫 `upgrade_guard.py --json` 一致）；前进样本 `forward_paper_nav` 删除 `month_end_date <= 20261218` 样本内行，`_is_forward_eligible` + 嵌套 refresh ok 失败阻断。
+- B：模拟盘新增 `paper_sleeve_attribution` 四桶归因（new/legacy/mixed/long，P5-00 剔除、无 sleeve NAV）；数据护照增加 `expected_trade_date` 日期校验、缺失覆盖率不伪造 1.0、2026-12-21~23 默认 shadow（仅记录会拦不真拦，`XJ_DATA_PASSPORT_ENFORCE=1` 切换）；08:50/19:45/20:22 写当前护照；市场快照按板块 `get_limit_up_pct` 判涨跌停；P4-18/19/20 与 P5-29/30/31 阈值配置化（`p4n18_*`、`n29_/n30_/n31_`）；策略卡片加载红牌/统计并显示「未拦截·观察中」。
+- C：新增 `docs/OBSERVATION_V1_PREREG_20261221.md`（观察期只做冒烟筛错、不做统计判卷、正式检验≥36 月）、`docs/PLAN_P6_DATA_20261222.md`、`.github/workflows/ci.yml`（compileall→pytest→build_docs --check→secret_scan→upgrade_guard --ci）；README/USER_MANUAL 过期编号口径已修正；active 代码核心路径去硬编码，AI providers 改 `XJ_*` 优先且不外泄密钥。
+
 ---
 
 *文档版本 V33.0-WP2（2026-12-20 补：策略重构/全量编号/模拟盘与旧统计清零/每日P2–P6持仓推送）｜ 对应系统 V33.0*

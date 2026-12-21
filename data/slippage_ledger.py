@@ -22,7 +22,7 @@ from typing import Any, Dict, Optional
 
 logger = logging.getLogger(__name__)
 
-STATE_PATH = Path(r"D:\xiaojie\data\runtime\state\slippage_ledger.json")
+STATE_PATH = Path(__file__).resolve().parents[1] / "data" / "runtime" / "state" / "slippage_ledger.json"
 _SUFFIX = re.compile(r"\.(SH|SZ|BJ)$", re.IGNORECASE)
 
 

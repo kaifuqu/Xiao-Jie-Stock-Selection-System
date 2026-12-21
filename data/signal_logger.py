@@ -1605,7 +1605,7 @@ def log_signal(
                 trade_date=date_iso,
                 source_time=str(it.get("source_time") or now_iso),
                 fetched_at=now_iso,
-                coverage_ratio=it.get("data_coverage_ratio", 1.0),
+                coverage_ratio=it.get("data_coverage_ratio", it.get("coverage_ratio")),
                 fallback_used=bool(it.get("fallback_used")),
                 missing_fields=it.get("missing_fields") or [],
                 missing_reason=str(it.get("missing_reason") or ""),

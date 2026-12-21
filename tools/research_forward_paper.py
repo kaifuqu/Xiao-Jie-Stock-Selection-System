@@ -22,6 +22,7 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 import duckdb
+from pathlib import Path
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -29,6 +30,55 @@ if ROOT not in sys.path:
 
 DEFAULT_DB = os.path.join(ROOT, "research", "quant_research.duckdb")
 TABLE = "forward_paper_nav"
+BLOCKED_FILE = os.path.join(ROOT, "data", "runtime", "state", "research_forward_blocked.json")
+FORWARD_MIN_SIGNAL_DAY = "20261218"
+
+
+def _norm_day(v: Any) -> str:
+    s = str(v or "").replace("-", "").strip()[:8]
+    return s if len(s) == 8 and s.isdigit() else ""
+
+
+def _is_forward_eligible(signal_day: Any) -> bool:
+    """前进样本闸：必须 strictly > 2026-12-18，且为合法 YYYYMMDD。"""
+    d = _norm_day(signal_day)
+    return bool(d and d > FORWARD_MIN_SIGNAL_DAY)
+
+
+def _refresh_ok(info: Any) -> bool:
+    """外层 + daily + daily_basic 嵌套 ok 全部为真才放行（fail-closed）。"""
+    if not isinstance(info, dict) or not info.get("ok"):
+        return False
+    for key in ("daily", "daily_basic"):
+        child = info.get(key)
+        if isinstance(child, dict) and not child.get("ok", False):
+            return False
+    return True
+
+
+def _write_blocked(reason: str, detail: Any = None) -> None:
+    try:
+        Path(BLOCKED_FILE).parent.mkdir(parents=True, exist_ok=True)
+        Path(BLOCKED_FILE).write_text(
+            json.dumps({"reason": reason, "detail": detail,
+                        "at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")},
+                       ensure_ascii=False, indent=2, default=str),
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+    try:
+        from core.notification.gateway import get_wechat_gateway
+        from core.config_manager import get_notification_config
+        ncfg = get_notification_config() or {}
+        url = str(ncfg.get("wechat_webhook_url") or "").strip()
+        if ncfg.get("enabled") and url:
+            get_wechat_gateway(url).push_markdown_async(
+                f"## ⚠️ 前进样本写入已阻断\n原因：{reason}\n详情：{str(detail)[:300]}"
+            )
+    except Exception:
+        pass
+
 
 
 def _connect_rw(db: str):
@@ -76,6 +126,9 @@ def run_forward(db: str = DEFAULT_DB, strategy: str = "H1", top_n: int = 20,
     refresh_info: Optional[Dict[str, Any]] = None
     if refresh and not dry_run:
         refresh_info = _refresh_research_data(years=years)
+        if not _refresh_ok(refresh_info):
+            _write_blocked('REFRESH_FAILED', refresh_info)
+            return {'ok': False, 'error': 'REFRESH_FAILED', 'detail': refresh_info}
     res = h1.run(db=db, top_n=top_n, cost_mult=cost_mult)
     if not res.get("ok"):
         return {"ok": False, "error": res.get("error")}
@@ -84,6 +137,8 @@ def run_forward(db: str = DEFAULT_DB, strategy: str = "H1", top_n: int = 20,
         return {"ok": False, "error": "NO_MONTHLY"}
     # 只取「完整月」：需要下一个交易日的入场与下一月末的出场（h1.run 已保证）
     last = monthly[-1]
+    if not _is_forward_eligible(last.get('signal_day')):
+        return {'ok': False, 'error': 'NOT_FORWARD_ELIGIBLE', 'signal_day': last.get('signal_day')}
     month = str(last["signal_day"])[:6]
     mret = float(last.get("portfolio_ret") or 0.0)
     mbench = last.get("benchmark_ret")

@@ -15,6 +15,8 @@ PASSPORT_LOG = STATE_DIR / "data_passports.jsonl"
 CURRENT_PASSPORT = STATE_DIR / "data_passport_current.json"
 _LOCK = threading.Lock()
 DEFAULT_MIN_COVERAGE = 0.95
+PASSPORT_SHADOW_LAST_DAY = "20261223"
+FAILURES_PATH = STATE_DIR / "observation_failures.json"
 REQUIRED_FIELDS = (
     "source", "source_time", "fetched_at", "trade_date", "adjustment",
     "coverage_ratio", "fallback_used", "missing_fields", "missing_reason",
@@ -53,7 +55,12 @@ def make_passport(
     flags = sorted({str(x) for x in (quality_flags or []) if str(x)})
     if coverage_ratio is None and covered_count is not None and universe_count:
         coverage_ratio = float(covered_count) / max(1, int(universe_count))
-    cov = 1.0 if coverage_ratio is None else max(0.0, min(1.0, float(coverage_ratio)))
+    if coverage_ratio is None and covered_count is None:
+        cov = 0.0
+        coverage_unknown = True
+    else:
+        cov = 1.0 if coverage_ratio is None else max(0.0, min(1.0, float(coverage_ratio)))
+        coverage_unknown = False
     missing = sorted({str(x) for x in (missing_fields or []) if str(x)})
     reasons: List[str] = []
     status = "ok"
@@ -68,16 +75,16 @@ def make_passport(
     if fallback_used:
         status = "degraded" if status == "ok" else status
         reasons.append("FALLBACK_SOURCE_USED")
-    if cov < 1.0:
+    if coverage_unknown or cov < 1.0:
         status = "incomplete" if status == "ok" else status
-        reasons.append(f"COVERAGE:{cov:.4f}")
+        reasons.append("COVERAGE:unknown" if coverage_unknown else f"COVERAGE:{cov:.4f}")
     p = {
         "source": str(source or ""),
         "source_time": str(source_time or "unknown"),
         "fetched_at": str(fetched_at or _now()),
         "trade_date": str(trade_date or ""),
         "adjustment": str(adjustment or "none"),
-        "coverage_ratio": round(cov, 6),
+        "coverage_ratio": None if coverage_unknown else round(cov, 6),
         "covered_count": int(covered_count) if covered_count is not None else None,
         "universe_count": int(universe_count) if universe_count is not None else None,
         "fallback_used": bool(fallback_used),
@@ -96,28 +103,73 @@ def make_passport(
 
 def evaluate_passport(
     passport: Optional[Dict[str, Any]], *, min_coverage: float = DEFAULT_MIN_COVERAGE,
-    allow_fallback: bool = False,
+    allow_fallback: bool = False, expected_trade_date: Optional[str] = None,
 ) -> Dict[str, Any]:
-    """返回 buy / watch_only / data_insufficient 三态许可。"""
+    """返回 buy / watch_only / data_insufficient 三态许可。
+
+    expected_trade_date 默认 None（不传不校日期，兼容旧调用）；传则规范化比较，
+    不一致记 DATE_MISMATCH 并给 data_insufficient。
+    """
     if not isinstance(passport, dict) or not passport:
         return {"allowed": False, "permission": "data_insufficient", "reasons": ["NO_PASSPORT"]}
     reasons: List[str] = []
     status = str(passport.get("quality_status") or "unknown")
-    cov = float(passport.get("coverage_ratio") if passport.get("coverage_ratio") is not None else -1)
+    _cov_raw = passport.get("coverage_ratio")
+    cov = float(_cov_raw) if _cov_raw is not None else -1.0
+    if expected_trade_date:
+        _exp = str(expected_trade_date).replace("-", "")[:8]
+        _got = str(passport.get("trade_date") or "").replace("-", "")[:8]
+        if _exp and _got != _exp:
+            reasons.append(f"PASSPORT_DATE_MISMATCH:{_got or 'missing'}!={_exp}")
+            status = "incomplete" if status == "ok" else status
     if status == "stale" or bool(passport.get("stale")):
         reasons.append("STALE_DATA:仅观察")
     if status == "invalid":
         reasons.append("DATA_INVALID")
-    if status == "incomplete" or cov < float(min_coverage):
-        reasons.append(f"DATA_INSUFFICIENT:coverage={cov:.4f}<{min_coverage:.4f}")
+    if status == "incomplete" or (_cov_raw is None) or cov < float(min_coverage):
+        reasons.append(
+            "DATA_INSUFFICIENT:coverage=unknown"
+            if _cov_raw is None
+            else f"DATA_INSUFFICIENT:coverage={cov:.4f}<{min_coverage:.4f}"
+        )
     if passport.get("missing_fields") or passport.get("missing_reason"):
         reasons.append("MISSING_DATA_DECLARED")
     if bool(passport.get("fallback_used")) and not allow_fallback:
         reasons.append("FALLBACK_SOURCE")
-    if status == "ok" and not reasons:
+    if status == "ok" and not reasons and _cov_raw is not None:
         return {"allowed": True, "permission": "buy", "reasons": []}
     permission = "watch_only" if any(r.startswith("STALE_DATA") for r in reasons) else "data_insufficient"
     return {"allowed": False, "permission": permission, "reasons": reasons or [f"STATUS:{status}"]}
+
+
+def shadow_mode(trade_date: Optional[str]) -> bool:
+    """观察期前 3 个交易日（<=20261223）默认 shadow：只记会拦，不真拦；设 XJ_DATA_PASSPORT_ENFORCE=1 提前生效。"""
+    if str(os.environ.get("XJ_DATA_PASSPORT_ENFORCE", "0")).strip().lower() in ("1", "true", "yes", "on"):
+        return False
+    d = str(trade_date or "").replace("-", "")[:8]
+    return (not d) or d <= PASSPORT_SHADOW_LAST_DAY
+
+
+def record_observation_failure(stage: str, error: Any) -> None:
+    """失败计数 + warning（绝不静默 pass）。"""
+    try:
+        import logging
+        logging.getLogger(__name__).warning("[observation] %s 失败: %s", stage, error)
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        data: Dict[str, Any] = {}
+        if FAILURES_PATH.exists():
+            try:
+                data = json.loads(FAILURES_PATH.read_text(encoding="utf-8"))
+            except Exception:
+                data = {}
+        rec = data.get(stage) if isinstance(data.get(stage), dict) else {}
+        rec["count"] = int(rec.get("count") or 0) + 1
+        rec["last_error"] = f"{type(error).__name__}: {str(error)[:300]}"
+        rec["last_at"] = _now()
+        data[stage] = rec
+        FAILURES_PATH.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
 
 
 def strict_mode() -> bool:
@@ -184,7 +236,7 @@ def passport_from_signal(sig: Dict[str, Any], *, trade_date: str = "", pool: str
         source_time=str(sig.get("source_time") or ""),
         fetched_at=str(sig.get("fetched_at") or ""),
         adjustment=str(sig.get("adjustment") or "none"),
-        coverage_ratio=float(cov) if cov is not None else 1.0,
+        coverage_ratio=float(cov) if cov is not None else None,
         fallback_used=bool(sig.get("fallback_used")),
         missing_fields=sig.get("missing_fields") or [],
         missing_reason=str(sig.get("missing_reason") or ""),

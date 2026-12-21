@@ -1657,6 +1657,18 @@ def check_mv_floor_gate() -> None:
 
 # ==================== P1 警告检查 ====================
 def check_ai_keys() -> None:
+    p_section("P0-17 config 战法编号体检")
+    try:
+        from tools.config_strategy_id_scan import scan_config as _scan_cfg_ids
+        _r = _scan_cfg_ids()
+        if _r.get("ok"):
+            p_ok(f"config 战法编号全部合法（现行 {_r.get('current_count', 0)} 个，白名单 {_r.get('whitelist')}）")
+        else:
+            for _f in (_r.get("findings") or [])[:12]:
+                p_fail(f"config 残留非法/旧战法编号 {_f.get('value')}（{_f.get('file')}:{_f.get('line')}）")
+    except Exception as _e:
+        p_warn(f"config 战法编号体检异常（非阻塞）: {_e}")
+
     p_section("P1-AI API Key")
     try:
         import yaml

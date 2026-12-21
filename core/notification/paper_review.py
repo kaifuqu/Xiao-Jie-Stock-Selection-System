@@ -26,7 +26,7 @@ from typing import Any, Dict, List, Optional
 
 logger = logging.getLogger(__name__)
 
-_ROOT = Path(r"D:\xiaojie")
+_ROOT = Path(__file__).resolve().parents[2]
 STATE_PATH = _ROOT / "data" / "runtime" / "state" / "paper_review_push.json"
 
 _LLM_SYSTEM = (

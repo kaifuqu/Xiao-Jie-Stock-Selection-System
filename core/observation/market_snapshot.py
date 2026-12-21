@@ -39,10 +39,15 @@ def build_market_snapshot(rows: Iterable[Dict[str, Any]], *, trade_date: str = "
             lim = int(lim or 0)
         except Exception:
             lim = 0
-        if pct is not None and (lim > 0 or pct >= 9.8):
+        try:
+            from constants import get_limit_up_pct
+            _limit_pct = float(get_limit_up_pct(str(r.get("ts_code") or r.get("code") or ""), str(r.get("name") or "")))
+        except Exception:
+            _limit_pct = 10.0
+        if pct is not None and (lim > 0 or pct >= _limit_pct - 0.2):
             limit_up += 1
             if lim > 0: ladder[lim] = ladder.get(lim, 0) + 1
-        if pct is not None and pct <= -9.8:
+        if pct is not None and pct <= -(_limit_pct - 0.2):
             limit_down += 1
         amt = _f(r.get("amount"))
         if amt is not None:
