@@ -1280,10 +1280,10 @@ def check_signal_log_landed() -> None:
         except Exception:  # noqa: BLE001
             _obs_start = ""
             _obs_day_index = 0
-        if _obs_start and p5_date < _obs_start and _obs_day_index == 0:
+        if _obs_start and p5_date < _obs_start:
             p_info(
-                f"P5 样本日 {p5_date} 早于新观察期首日 {_obs_start}（历史已按要求清零、"
-                f"trading_day_index=0）→ 跳过 P0-14；新交易日后继续闭环校验"
+                f"P5 样本日 {p5_date} 早于新观察期首日 {_obs_start}（旧样本已清零；"
+                f"trading_day_index={_obs_day_index}）→ 跳过 P0-14；新观察期内首个 P5 成功日后继续闭环校验"
             )
             return
 
