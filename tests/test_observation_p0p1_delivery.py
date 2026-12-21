@@ -89,7 +89,7 @@ def test_strategy_cards_no_misleading_allow_label():
     assert by["P2-01"]["disabled"] and not by["P2-01"]["paper_buy_allowed"]
     assert by["P3-01"]["red_card"] and not by["P3-01"]["paper_buy_allowed"]
     md = render_cards_markdown(cards, stats_as_of="2026-12-21 09:00:00")
-    assert "未拦截·观察中" in md
+    assert ("无样本·观察中" in md or "未拦截·观察中" in md)
     assert "| 允许 |" not in md
     assert "统计截至：2026-12-21 09:00:00" in md
     assert "不代表已验证" in md

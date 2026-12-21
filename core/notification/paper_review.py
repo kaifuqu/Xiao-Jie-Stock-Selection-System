@@ -346,7 +346,8 @@ def format_paper_review(p: Dict[str, Any], narrative: Optional[str] = None) -> s
         b = ms.get("breadth") or {}
         lm = ms.get("limit") or {}
         lines.append(
-            f"**📊 市场快照**：涨 {b.get('up', 0)} / 跌 {b.get('down', 0)}｜"
+            f"**📊 市场快照**{'（上一交易日快照）' if str(ms.get('trade_date') or '') != str(p.get('date') or '') else ''}："
+            f"涨 {b.get('up', 0)} / 跌 {b.get('down', 0)}｜"
             f"涨停 {lm.get('up', 0)} / 跌停 {lm.get('down', 0)}｜最高 {lm.get('max_height', 0)} 板"
             f"｜数据日 {ms.get('trade_date', '—')}"
         )

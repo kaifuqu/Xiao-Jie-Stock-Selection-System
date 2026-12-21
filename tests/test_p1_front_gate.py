@@ -89,6 +89,7 @@ def test_floor_coercion_and_clamp():
     assert max(0.0, min(100.0, raw_neg)) == 0.0
 
 
+@pytest.mark.skipif(not os.path.exists(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'config.yaml')), reason='config.yaml is gitignored (CI)',)
 def test_real_config_yaml_has_the_section():
     """config.yaml 必须真的带上这一段（否则改动等于没落地）。"""
     import yaml

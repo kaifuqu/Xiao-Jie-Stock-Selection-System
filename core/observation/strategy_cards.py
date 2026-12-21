@@ -151,7 +151,7 @@ def render_cards_markdown(cards: List[Dict[str, Any]], *, stats_as_of: str = "")
             f(c["net_expectancy_pct"], 2, "%"), f(c["profit_factor"], 2),
             f(c["max_drawdown_pct"], 2, "%"), "是" if c["red_card"] else "否",
             "—" if c["data_coverage_ratio"] is None else f(c["data_coverage_ratio"] * 100, 1, "%"),
-            ("未拦截·观察中" if c["paper_buy_allowed"] else "禁止:" + c["paper_buy_gate_reason"]),
+            (("无样本·观察中" if int(c.get("n_signals") or 0) == 0 else "未拦截·观察中") if c["paper_buy_allowed"] else "禁止:" + c["paper_buy_gate_reason"]),
         ))
     lines += ["", "> 规则口径以源码为准；未拦截·观察中仅表示未被红牌/停用/数据不足拦截，不代表已验证；红牌/停用/数据不足均禁止新开模拟仓。"]
     return "\n".join(lines) + "\n"

@@ -1915,11 +1915,13 @@ def _save_current_data_passport(min_rows: int = 0) -> None:
                 [d],
             ).fetchone()
             covered = int(rows[0] or 0) if rows else 0
-            # 分母：P1 域优先；无 p1_cache 时用当日 daily_data 自身域，避免用全市场 ~5400 误报覆盖率 0.3
+            # 分母 = 当日 P1 可投资域（daily_data 收盘 circ_mv>=120 亿），与 B2 口径一致；
+            # 不把 p1_cache（全量评分后的少数入选池 ~23 只）当分母，否则覆盖率 1343/23 > 1。
             denom = covered
             try:
                 r2 = con.execute(
-                    "SELECT COUNT(DISTINCT ts_code) FROM p1_cache WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
+                    "SELECT COUNT(DISTINCT ts_code) FROM daily_data "
+                    "WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ? AND circ_mv >= 1200000",
                     [d],
                 ).fetchone()
                 if r2 and int(r2[0] or 0) > 0:
@@ -1964,8 +1966,21 @@ def _job_observation_market_context() -> None:
                 "SELECT * FROM daily_data WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
                 [d],
             ).fetchdf().to_dict("records") if d else []
-            total_row = con.execute("SELECT COUNT(DISTINCT ts_code) FROM stock_basic").fetchone()
-            total = int(total_row[0] or 0) if total_row else 0
+            # 覆盖率分母：P1 可投资域（当日 daily_data 收盘 circ_mv>=120 亿）优先；
+            # 绝不用 stock_basic 全市场 ~5930 做分母，否则覆盖率恒 ~0.22 → 每天误判 incomplete。
+            covered_n = len({str(r.get("ts_code") or "") for r in rows})
+            total = 0
+            try:
+                trow = con.execute(
+                    "SELECT COUNT(DISTINCT ts_code) FROM daily_data "
+                    "WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ? AND circ_mv >= 1200000",
+                    [d],
+                ).fetchone()
+                total = int(trow[0] or 0) if trow else 0
+            except Exception:
+                total = 0
+            if total <= 0:
+                total = covered_n
         cov = (len({str(r.get("ts_code") or "") for r in rows}) / max(1, total)) if rows else 0.0
         snap = build_market_snapshot(rows, trade_date=d, source="daily_data", source_time="15:00", coverage_ratio=cov)
         save_snapshot(snap)

@@ -36,8 +36,18 @@ def main():
                     [d],
                 ).fetchdf().to_dict("records")
             ]
-            row_total = con.execute("SELECT COUNT(DISTINCT ts_code) FROM stock_basic").fetchone()
-            total = int(row_total[0] or 0) if row_total else 0
+            # 覆盖率分母：P1 可投资域（当日 daily_data 收盘 circ_mv>=120 亿，单位万元）；避免用 stock_basic 全市场。
+            try:
+                row_total = con.execute(
+                    "SELECT COUNT(DISTINCT ts_code) FROM daily_data "
+                    "WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ? AND circ_mv >= 1200000",
+                    [d],
+                ).fetchone()
+                total = int(row_total[0] or 0) if row_total else 0
+            except Exception:
+                total = len({r.get("ts_code") for r in rows})
+            if total <= 0:
+                total = len({r.get("ts_code") for r in rows})
         snap = build_market_snapshot(
             rows,
             trade_date=d,

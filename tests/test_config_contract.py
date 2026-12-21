@@ -33,6 +33,12 @@ from core.strategies.p3_intraday_screener import P3IntradayScreenerConfig
 from core.strategies.p4_tail_screener import P4TailScreenerConfig
 from core.strategies.p5_postmarket_screener import P5PostmarketConfig
 
+import os as _os
+pytestmark = pytest.mark.skipif(
+    not _os.path.exists(_os.path.join(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))), 'config.yaml')),
+    reason='config.yaml is gitignored (CI fixture uses defaults)',
+)
+
 
 @pytest.fixture(autouse=True)
 def _daemon_mode(monkeypatch):
