@@ -12,6 +12,9 @@ import bisect
 import json
 import os
 import re
+import threading
+import time
+import urllib.request
 from datetime import datetime, timedelta, timezone
 
 import duckdb
@@ -19,6 +22,7 @@ import duckdb
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 _PANEL = os.path.dirname(os.path.abspath(__file__))
 LIVE_DB = os.path.join(_PANEL, "cache", "live.duckdb")
+INDEX_RT_CACHE = os.path.join(_PANEL, "cache", "index_rt.json")
 
 BJ_TZ = timezone(timedelta(hours=8))
 RT = os.path.join(_ROOT, "data", "runtime")
@@ -294,21 +298,24 @@ def activity(limit: int = 60) -> dict:
             "pnl": round(r[7], 2) if r[7] is not None else None,
             "pnl_pct": round(r[8] * 100, 2) if r[8] is not None else None,
             "exit_reason": r[9],
+            "ts": str(r[11]) if r[11] is not None else None,
+            "strategy_names": r[12],
         } for r in _rows(con, """
             select o.trade_date, o.side, o.code, o.name, o.strategy_ids, o.exec_price, o.shares,
-                   o.pnl, o.pnl_pct, o.exit_reason, s.name
+                   o.pnl, o.pnl_pct, o.exit_reason, s.name, o.order_ts, o.strategy_names
             from paper_order o
             left join dim_security s on s.symbol = o.code
             where o.side in ('BUY','SELL')
-            order by o.trade_date desc, o.order_ts desc limit ?
+            order by o.order_ts desc limit ?
         """, [limit])]
 
         skips = [{
             "code": r[0], "name": _clean_name(r[1], r[0], r[5]),
             "strategies": r[2], "reason": r[3], "score": r[4],
+            "strategy_names": r[6],
         } for r in _rows(con, """
             select o.code, o.name, o.strategy_ids, coalesce(o.skip_reason, o.note), o.signal_score,
-                   s.name
+                   s.name, o.strategy_names
             from paper_order o
             left join dim_security s on s.symbol = o.code
             where o.side='SKIP' and o.trade_date = ?
@@ -421,6 +428,107 @@ def judge() -> dict:
 # ---------------------------------------------------------------------------
 # 市场指数条
 # ---------------------------------------------------------------------------
+# A 股实时指数（Sina 行情快照；失败自动回落 index_daily 昨收）
+#   · 面板只读，但指数报价不属于"库写"，允许短超时直连；任何异常都降级
+#   · 12 秒进程内缓存 + 磁盘缓存，保证 15 秒自动刷新时最多 1 次外呼
+# ---------------------------------------------------------------------------
+_INDEX_RT_CODES = {
+    "sh000001": "000001.SH", "sz399001": "399001.SZ",
+    "sz399006": "399006.SZ", "sh000300": "000300.SH",
+    "sh000905": "000905.SH",
+}
+_INDEX_RT_TTL = 12.0
+_INDEX_RT_TTL_FAIL = 30.0
+_INDEX_RT_LOCK = threading.Lock()
+_INDEX_RT_MEM = {"at": 0.0, "items": {}, "quote_ts": None, "error": "", "stale": False,
+                 "fail_until": 0.0}
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_TIME_RE = re.compile(r"\d{2}:\d{2}:\d{2}")
+
+
+def _parse_tencent_index(raw_text: str) -> dict:
+    """解析 qt.gtimg.cn 指数返回。
+
+    格式：v_sh000001="1~上证指数~000001~最新~昨收~今开~...~20261222133654~涨跌~涨跌%~高~低~..."
+    """
+    items: dict = {}
+    for m in re.finditer(r'v_(sh|sz)(\d{6})="([^"]*)"', raw_text or ""):
+        code = m.group(1) + m.group(2)
+        ts_code = _INDEX_RT_CODES.get(code)
+        fields = [x.strip() for x in m.group(3).split("~")]
+        if not ts_code or len(fields) < 35:
+            continue
+        try:
+            cur = float(fields[3])
+            prev = float(fields[4])
+        except (TypeError, ValueError):
+            continue
+        if cur <= 0:
+            continue
+        pct = float(fields[32]) if fields[32] not in ("", "-") else None
+        if pct is None:
+            pct = round((cur / prev - 1) * 100, 2) if prev > 0 else 0.0
+        ts = fields[30]
+        quote_ts = None
+        if re.fullmatch(r"\d{14}", ts):
+            quote_ts = f"{ts[:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}:{ts[12:]}"
+        items[ts_code] = {
+            "name": fields[1], "close": cur, "prev_close": prev,
+            "pct": round(pct, 2), "quote_ts": quote_ts,
+        }
+    return items
+
+
+def _index_realtime(force: bool = False) -> dict:
+    now = time.time()
+    with _INDEX_RT_LOCK:
+        ttl = _INDEX_RT_TTL_FAIL if _INDEX_RT_MEM.get("fail_until", 0.0) > now else _INDEX_RT_TTL
+        if not force and _INDEX_RT_MEM["items"] and (now - _INDEX_RT_MEM["at"]) < ttl:
+            return dict(_INDEX_RT_MEM)
+        if not _INDEX_RT_MEM["items"]:
+            cached = _load_json(INDEX_RT_CACHE) or {}
+            if cached.get("items"):
+                _INDEX_RT_MEM.update({"items": cached["items"], "quote_ts": cached.get("quote_ts"),
+                                      "stale": True, "at": float(cached.get("at") or 0.0)})
+        url = "https://qt.gtimg.cn/q=" + ",".join(_INDEX_RT_CODES)
+        items: dict = {}
+        err = ""
+        try:
+            req = urllib.request.Request(url, headers={
+                "Referer": "https://gu.qq.com",
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+            })
+            raw_bytes = urllib.request.urlopen(req, timeout=4.0).read()
+            text = ""
+            for enc in ("gbk", "gb18030", "utf-8"):
+                try:
+                    cand = raw_bytes.decode(enc)
+                except UnicodeDecodeError:
+                    continue
+                if "上证" in cand or "深证" in cand or "沪深" in cand:
+                    text = cand
+                    break
+                text = text or cand
+            items = _parse_tencent_index(text)
+        except Exception as exc:  # noqa: BLE001 —— 面板渲染绝不因行情源失败而报错
+            err = f"{type(exc).__name__}: {str(exc)[:120]}"
+        if items:
+            quote_ts = max((v.get("quote_ts") or "" for v in items.values()), default="") or None
+            _INDEX_RT_MEM.update({"at": now, "items": items, "quote_ts": quote_ts,
+                                  "error": "", "stale": False, "fail_until": 0.0})
+            try:
+                os.makedirs(os.path.dirname(INDEX_RT_CACHE), exist_ok=True)
+                with open(INDEX_RT_CACHE, "w", encoding="utf-8") as f:
+                    json.dump({"at": now, "quote_ts": quote_ts, "items": items}, f,
+                              ensure_ascii=False, indent=1)
+            except OSError:
+                pass
+        else:
+            _INDEX_RT_MEM.update({"error": err or "行情源无返回", "stale": bool(_INDEX_RT_MEM["items"]),
+                                  "fail_until": now + _INDEX_RT_TTL_FAIL, "at": now})
+        return dict(_INDEX_RT_MEM)
+
+
 def market() -> dict:
     out = {"ok": True, "indices": [], "as_of": None, "sentiment": None, "breaker": None}
     con = _connect()
@@ -429,7 +537,7 @@ def market() -> dict:
             rows = _rows(con, """
                 select ts_code, trade_date, close, pct_chg
                 from index_daily where ts_code in ('000001.SH','000300.SH','399001.SZ','399006.SZ')
-                order by trade_date desc limit 16
+                order by trade_date desc limit 20
             """)
         finally:
             con.close()
@@ -439,19 +547,42 @@ def market() -> dict:
     for ts, td, close, pct in rows:
         per.setdefault(ts, []).append({"date": str(td), "close": close, "pct": pct})
     dates = []
-    for ts, lst_desc in per.items():
+    rt = _index_realtime()
+    rt_items = rt.get("items") or {}
+    for ts in _INDEX_NAMES:
+        lst_desc = per.get(ts) or []
         lst = lst_desc[::-1]  # 升序
         chg5 = None
-        if len(lst) >= 6 and lst[-6]["close"]:
-            chg5 = round((lst[-1]["close"] / lst[-6]["close"] - 1) * 100, 2)
-        dates.append(lst[-1]["date"])
-        out["indices"].append({
-            "code": ts, "name": _INDEX_NAMES.get(ts, ts),
-            "close": lst[-1]["close"], "pct": lst[-1]["pct"], "chg5": chg5,
-            "date": lst[-1]["date"],
-        })
+        entry = None
+        if lst:
+            if len(lst) >= 6 and lst[-6]["close"]:
+                chg5 = round((lst[-1]["close"] / lst[-6]["close"] - 1) * 100, 2)
+            dates.append(lst[-1]["date"])
+            entry = {
+                "code": ts, "name": _INDEX_NAMES.get(ts, ts),
+                "close": lst[-1]["close"], "pct": lst[-1]["pct"], "chg5": chg5,
+                "date": lst[-1]["date"], "source": "daily", "quote_ts": None, "stale": False,
+            }
+        live = rt_items.get(ts)
+        if live:
+            if entry is None:
+                entry = {"code": ts, "name": live.get("name") or _INDEX_NAMES.get(ts, ts),
+                         "close": live.get("close"), "pct": live.get("pct"), "chg5": None,
+                         "date": (live.get("quote_ts") or "")[:10], "source": "realtime",
+                         "quote_ts": live.get("quote_ts"), "stale": bool(rt.get("stale"))}
+            else:
+                entry.update({"close": live.get("close"), "pct": live.get("pct"),
+                              "source": "realtime", "quote_ts": live.get("quote_ts"),
+                              "stale": bool(rt.get("stale"))})
+        if entry:
+            out["indices"].append(entry)
     if dates:
         out["as_of"] = max(dates)
+    out["quote_as_of"] = rt.get("quote_ts")
+    out["realtime"] = {
+        "ok": bool(rt_items), "stale": bool(rt.get("stale")),
+        "error": rt.get("error") or "", "quote_ts": rt.get("quote_ts"),
+    }
     out["sentiment"] = _load_json(os.path.join(RT, "state", "h1_sentiment_latest.json"))
     out["breaker"] = _load_json(os.path.join(RT, "state", "intraday_breaker.json"))
 
@@ -487,11 +618,38 @@ def market() -> dict:
 # 市场热度：板块（当日行业加权涨幅，现算）/ 热股（成交额口径）/ 资金流（缺失披露）
 # ---------------------------------------------------------------------------
 def heat() -> dict:
-    out = {"ok": True, "as_of": None, "sectors": [], "hot_stocks": [],
+    out = {"ok": True, "as_of": None, "sectors": [], "hot_stocks": [], "source": "daily",
+           "quote_ts": None, "age_min": None, "universe_n": None, "limit_up_total": None,
            "capital_flow": {"available": False,
                             "reason": "raw_daily_quotes.net_main_amount 等资金流字段全表为空"
                                       "（数据中心未灌该字段），页面不编造数字；成交额分位仅作替代观察"},
            "disclosures": []}
+    # ---- 盘中 30 分钟采样优先（live_panel/heat_rt.py 由看板线程刷新）----
+    try:
+        from . import heat_rt as _heat_rt  # noqa: WPS433 —— 包内导入（测试/包方式）
+    except Exception:
+        try:
+            import heat_rt as _heat_rt  # 面板 server.py 直接运行时的同级导入
+        except Exception:
+            _heat_rt = None
+    cached = (_heat_rt.read() if _heat_rt else None) or {}
+    today = _bj_now().strftime("%Y-%m-%d")
+    if cached.get("ok") and cached.get("as_of") == today and (cached.get("sectors") or []):
+        out.update({
+            "sectors": cached.get("sectors") or [],
+            "hot_stocks": cached.get("hot_stocks") or [],
+            "as_of": cached.get("as_of"),
+            "source": "intraday",
+            "quote_ts": cached.get("quote_ts"),
+            "universe_n": cached.get("universe_n"),
+            "limit_up_total": cached.get("limit_up_total"),
+            "age_min": round((_bj_now().timestamp() - float(cached.get("ts") or 0)) / 60.0, 1),
+        })
+        out["disclosures"].append(
+            "盘中热度：各行业成交额前列个股按昨日成交额加权，每 10 分钟刷新一次（抽样口径，非全市场）")
+        return out
+
+    # ---- 日线兜底：上一交易日全市场口径 ----
     con = _connect()
     if con is None:
         out["ok"] = False
@@ -542,8 +700,60 @@ def heat() -> dict:
 # ---------------------------------------------------------------------------
 # 新闻流 + 公告日历（A1 产物；news.duckdb 被 worker 写时读失败自动降级）
 # ---------------------------------------------------------------------------
+_MACRO_POLICY_RE = re.compile(
+    "央行|降准|降息|LPR|MLF|逆回购|社融|CPI|PPI|GDP|PMI|美联储|关税|汇率|人民币|国债|"
+    "财政|证监会|国务院|发改委|工信部|商务部|财政部|监管|新规|规划|补贴|出口|进口|"
+    "贸易|退税|专项债|中央经济|政治局|国常会|IPO|注册制"
+)
+_STOCK_REPORT_RE = re.compile(
+    "评级|目标价|首予|维持|增持|减持|买入|卖出|研报|调研|公告|拟推出|拟|回购|中标|签约|"
+    "达成|签署|协议|业绩预告|股东|高管|涨停|跌停|龙虎榜|涨超|涨逾|跌超|跌逾|盘中|早盘|午后"
+)
+_INDUSTRY_RE = re.compile(
+    "原油|黄金|铜|锂|稀土|半导体|芯片|新能源|光伏|储能|人工智能|算力|机器人|汽车|医药|"
+    "创新药|军工|有色|煤炭|钢铁|航运|集运|运价|房地产|地产|消费|零售|金融|券商|保险|银行|"
+    "电力|通信|5G|农业|化工|机械|电池|风电|氢能|核电|并购|重组|分红|退市|市值管理|"
+    "板块|行业|概念|指数|大盘|两市|A股|港股|美股|北向|南向|资金|净流入|净流出|涨幅居前|跌幅居前|集体|全线"
+)
+
+
+_STOCK_CODE_RE = re.compile(r"\d{6}")
+_ST_NAME_RE = re.compile(r"ST[\u4e00-\u9fa5A-Za-z]")
+_STRONG_MACRO_RE = re.compile(
+    "央行|证监会|国务院|发改委|工信部|商务部|财政部|美联储|LPR|降准|降息|逆回购|社融|"
+    "关税|政治局|国常会|中央经济|专项债|注册制"
+)
+_COMPANY_VERB_RE = re.compile(
+    "评级|目标价|首予|维持|增持|减持|买入|卖出|研报|调研|公告|拟推出|拟|回购|中标|签约|"
+    "达成|签署|协议|业绩预告|股东|高管|涨停|跌停|龙虎榜|涨超|涨逾|跌超|跌逾|盘中|早盘|午后|"
+    "看涨|看跌|首选|停牌|复牌|筹划|解禁|质押|定增|可转债|问询|处罚|立案|诉讼|仲裁|破产|重整|"
+    "结算日|年度|股份|分红|退市|收购|重组|项目中标"
+)
+_SECTOR_BREADTH_RE = re.compile(
+    "板块|行业|概念|股早盘|涨幅居前|跌幅居前|集体|全线|集运|运价|指数|大盘|两市|"
+    "涨停潮|跌停潮|主力资金|北向|南向|净流入|净流出"
+)
+
+
+def _news_category(title: str) -> str | None:
+    """只保留宏观/政策/行业资讯；个股研报、公告、ST/代码类一律剔除。"""
+    t = str(title or "")
+    if not t:
+        return None
+    if _STOCK_CODE_RE.search(t) or _ST_NAME_RE.search(t):
+        return None
+    if (_COMPANY_VERB_RE.search(t) and not _STRONG_MACRO_RE.search(t)
+            and not _SECTOR_BREADTH_RE.search(t)):
+        return None
+    if _MACRO_POLICY_RE.search(t):
+        return "宏观/政策"
+    if _INDUSTRY_RE.search(t):
+        return "行业"
+    return None
+
+
 def news_feed(limit: int = 40) -> dict:
-    out = {"ok": True, "events": [], "calendar": [], "coverage": None, "disclosures": []}
+    out = {"ok": True, "events": [], "coverage": None, "disclosures": []}
     if not os.path.exists(NEWS_DB):
         out["ok"] = False
         out["error"] = "news.duckdb 未建：先运行 agent_worker --task news_poll"
@@ -554,25 +764,27 @@ def news_feed(limit: int = 40) -> dict:
             rows = c.execute("""
                 select news_id, code, ts_code, title, published_at, impact, impact_score, reasons, url
                 from news_events order by published_at desc limit ?
-            """, [limit * 2]).fetchall()
-            seen = set()
+            """, [limit * 6]).fetchall()
+            seen_id, seen_title = set(), set()
             for r in rows:
-                if r[0] in seen:
+                if r[0] in seen_id:
                     continue
-                seen.add(r[0])
+                seen_id.add(r[0])
+                title = str(r[3] or "").strip()
+                norm = re.sub(r"[\s　]+", "", title)
+                if not norm or norm in seen_title:
+                    continue
+                cat = _news_category(title)
+                if not cat:
+                    continue  # 个股研报/公告/公告日历类：用户明确不需要，丢弃
+                seen_title.add(norm)
                 out["events"].append({
-                    "news_id": r[0], "code": r[1], "ts_code": r[2], "title": r[3],
+                    "news_id": r[0], "code": r[1], "ts_code": r[2], "title": title,
                     "published_at": str(r[4]), "impact": r[5], "score": r[6],
-                    "reasons": r[7], "url": r[8],
+                    "reasons": r[7], "url": r[8], "category": cat,
                 })
                 if len(out["events"]) >= limit:
                     break
-            cal = c.execute("""
-                select code, event_type, event_date, note from ann_calendar
-                where event_date >= ? order by event_date limit 15
-            """, [_bj_now().strftime("%Y-%m-%d")]).fetchall()
-            out["calendar"] = [{"code": r[0], "event": r[1], "date": str(r[2]),
-                                "note": r[3]} for r in cal]
         finally:
             c.close()
     except Exception as exc:

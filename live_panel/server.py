@@ -19,6 +19,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 import export_live
+import heat_rt
 import queries
 
 # 让"人工确认"端点能 import agent 侧模块（panel 独立进程，非 daemon 主链路）：
@@ -32,6 +33,7 @@ logger = logging.getLogger("live_panel.server")
 STATIC_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
 
 REFRESH_INTERVAL = int(os.environ.get("LIVE_PANEL_REFRESH_SEC", "60"))
+HEAT_REFRESH_SEC = int(os.environ.get("LIVE_PANEL_HEAT_SEC", "600"))
 
 
 def _refresh_loop(stop: threading.Event) -> None:
@@ -50,11 +52,35 @@ def _refresh_loop(stop: threading.Event) -> None:
         stop.wait(sleep_s)
 
 
+def _heat_loop(stop: threading.Event) -> None:
+    """盘中热度：交易时段每 30 分钟对行业前列个股做一次实时采样。
+
+    首轮强制采样一次：收盘后启动也能立刻落一份「今日收盘」快照，
+    避免一直显示上一交易日。
+    """
+    first = True
+    while not stop.is_set():
+        try:
+            meta = heat_rt.refresh(force=first)
+            first = False
+            if meta.get("ok"):
+                logger.info("heat refreshed as_of=%s universe=%s sectors=%s",
+                            meta.get("as_of"), meta.get("universe_n"), len(meta.get("sectors") or []))
+            elif meta.get("skipped"):
+                logger.info("heat refresh skipped: %s", meta.get("skipped"))
+            else:
+                logger.warning("heat refresh failed: %s", meta.get("error"))
+        except Exception as exc:
+            logger.exception("heat loop error: %s", exc)
+        stop.wait(HEAT_REFRESH_SEC)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     stop = threading.Event()
     export_live._cleanup_stale_shadow()
     threading.Thread(target=_refresh_loop, args=(stop,), daemon=True, name="cache-refresher").start()
+    threading.Thread(target=_heat_loop, args=(stop,), daemon=True, name="heat-refresher").start()
     yield
     stop.set()
 
