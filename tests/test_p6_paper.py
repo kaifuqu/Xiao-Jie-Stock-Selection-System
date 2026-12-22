@@ -41,14 +41,21 @@ def test_grade_to_id():
 
 def test_to_signal_rows_mapping():
     rows = p6_bridge.to_signal_rows(_fake_report())
-    assert len(rows) == 2  # 非法代码被过滤
+    assert len(rows) == 1  # 默认只输出已触发回踩的可执行候选
     r0 = rows[0]
     assert r0["代码"] == "600901"
-    assert abs(r0["现价"] - 9.85) < 1e-6       # 回踩触发 → 用入场价
+    assert abs(r0["现价"] - 10.0) < 1e-6        # 用最新收盘价，不用历史均线价
+    assert r0["_p6"]["entry_triggered"] is True
+    assert abs(r0["_p6"]["entry_price"] - 9.85) < 1e-6
     assert "P6-01" in r0["战法"]
     assert r0["建议仓位"].startswith("60%")     # 非 0% → 会被 parse_signal_row 接受
-    r1 = rows[1]
-    assert abs(r1["现价"] - 12.0) < 1e-6        # 未回踩 → 用收盘价
+
+    waiting_rows = p6_bridge.to_signal_rows(_fake_report(), include_waiting=True)
+    assert len(waiting_rows) == 2              # 预览可看到待回踩候选
+    r1 = waiting_rows[1]
+    assert r1["代码"] == "000001"
+    assert r1["_p6"]["entry_triggered"] is False
+    assert abs(r1["现价"] - 12.0) < 1e-6       # 待回踩也不把历史价当现价
     assert "P6-02" in r1["战法"]
 
 
@@ -80,7 +87,9 @@ def test_feed_dry_run():
     res = p6_bridge.feed(_fake_report(), dry_run=True)
     assert res["dry_run"] is True
     assert res["pool"] == "p6_midterm"
-    assert res["rows"] == 2
+    assert res["rows"] == 1
+    assert res["waiting_pullback"] == 1
+    assert [x["code"] for x in res["preview"]] == ["600901"]
     assert res["as_of"] == "2026-12-18"
 
 

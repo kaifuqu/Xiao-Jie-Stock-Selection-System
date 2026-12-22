@@ -35,7 +35,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "fixed_amount_per_position": 50000.0,
     "position_pct": 0.20,
     "max_positions": 20,
-    # 买入时间窗：11:00 前不新开仓，14:30 后优先执行（2026-12-21 用户口径）
+    # 分池买入时间窗（2026-12-21B）：P3 10:30–14:29；P4 14:30–14:56；P5 次日验证后；P6 次日回踩/开盘窗口；P2 保留既有规则
     "entry_window_enabled": True,
     "entry_priority_after_1430": True,
     "entry_max_chase_pct": 3.0,
@@ -107,7 +107,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 【P0 2026-11-30】v2026-11-19A → v2026-12-01A：exit_mode 切 atr（ATR 阶梯/风险预算）、
     # 红牌+H1 情绪硬闸、卖出冷却上线。存量 17 只 legacy 仓仍含旧戳（进场版本），
     # 卖出流水按「仓位进场版本」继承（engine SELL 落库已改），新旧口径永不混表。
-    "rule_version": "v2026-11-30A",
+    "rule_version": "v2026-12-21B",
     # 【P1 2026-11-30】卖出冷却：同一只票卖出后 N 个交易日内禁止重开仓（含卖出当日）。
     # 背景：30 秒监控 + 2.5 分钟扫描下，止损卖出的票当日又被扫描信号买回，
     # 形成「卖出→回买→再止损」的手续费绞肉机。1 = 当日禁回买、次一交易日恢复；
@@ -315,7 +315,7 @@ class PaperTradingConfig:
     notify_attribution: bool = True
     # 【2026-11-19 审计补丁A】规则版本戳（每次改变交易行为的规则 +1；报表按版本切分）
     # 【P0 2026-11-30】v2026-11-19A → v2026-11-30A（exit_mode=atr + 红牌硬闸 + 卖出冷却上线）
-    rule_version: str = "v2026-12-21A"
+    rule_version: str = "v2026-12-21B"
     # 【P1 2026-11-30】卖出冷却：卖出后 N 个交易日内禁重开仓（0=关闭）
     rebuy_cooldown_days: int = 1
     # 【2026-12 第二批】入场分数下限（0=关闭）+ 执行模式（shadow 只记录 / enforce 真拦）

@@ -118,7 +118,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div id="pbar"></div>
 <nav id="toc">
 <h2>■ 技术白皮书</h2>
-<div class="sub">V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="sub">V33.1-WP5（2026-12-21 更新：分池买入时间窗 v2026-12-21B——P3 10:30–14:29 / P4 14:30–14:56 / P5 次日 09:35 验证后–10:29 / P6 回踩触发后次日 09:26–10:29；全部实际买入、卖出成交推送企微；另含 P6 中线池 → 模拟盘、P6L 4 子池与专属 MA60 出场、密钥治理与 regime 接线）</div>
 <a href="#cover" class="on"><span class="dot" style="background:#fbbf24"></span>封面 · 一页读懂</a>
 <a href="#sec00"><span class="dot" style="background:#2563eb"></span>0 · 一页读懂</a>
 <a href="#sec01"><span class="dot" style="background:#14b8a6"></span>一 · 设计哲学<span class="s">四条铁律</span></a>
@@ -143,12 +143,12 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <div class="kicker">TECHNICAL WHITEPAPER</div>
 <h1>小杰AI选股系统 Pro<br><span>技术白皮书</span></h1>
 <p class="lead">为什么这样设计 · 当前状态 · 已知限制 —— 每个数字可追溯，每个样本够不够都明说。</p>
-<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；<b>模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）</b>；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
+<div class="meta-row"><div class="meta-chip">文档版本：<b>V33.1-WP5（2026-12-21 更新：<b>分池买入时间窗 v2026-12-21B</b>——P3 10:30–14:29 / P4 14:30–14:56 / P5 次日 09:35 验证后–10:29 / P6 回踩触发后次日 09:26–10:29；全部实际买入、卖出成交推送企微；另含 P6 中线池 → 模拟盘、P6L 4 子池与专属 MA60 出场、密钥治理与 regime 接线）</b></div><div class="meta-chip">对应系统版本：<b>V33.0（<code>CHANGELOG.md</code> 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）</b></div><div class="meta-chip">运行口径：<b><code>config.yaml</code>（唯一事实源）+ <code>data/quant_data.duckdb</code>（唯一数据源）</b></div><div class="meta-chip">适用范围：<b>Windows 10/11 单机、Python 3.11（项目内置 <code>_pyenv/venv</code>）、DuckDB 单文件库</b></div></div>
 </div></header>
 <div class="wrap">
 <div class="print-toc">
 <h2>目 录</h2>
-<div class="pt-sub">技术白皮书 ｜ V33.1-WP4（2026-12-18 更新：P6 中线池接入模拟盘买卖 + 命中率；P6L 中长期低换手 4 子池 + 专属 MA60 破位出场；模拟盘买入/卖出企微推送（P6/P6L 与专属原因，§9.11）；密钥环境变量迁移 / secret_scan / regime 接线 / P6·P6L 每日喂入；A～D 交付 + 战法体检/淘汰判卷 + 模拟盘三屏 + AI 复盘）</div>
+<div class="pt-sub">技术白皮书 ｜ V33.1-WP5（2026-12-21 更新：分池买入时间窗 v2026-12-21B——P3 10:30–14:29 / P4 14:30–14:56 / P5 次日 09:35 验证后–10:29 / P6 回踩触发后次日 09:26–10:29；全部实际买入、卖出成交推送企微；另含 P6 中线池 → 模拟盘、P6L 4 子池与专属 MA60 出场、密钥治理与 regime 接线）</div>
 <ol>
 <li><span class="n" style="--c:#2563eb">0</span><span class="t">一页读懂</span><span class="s"></span></li>
 <li><span class="n" style="--c:#14b8a6">一</span><span class="t">设计哲学</span><span class="s">四条铁律</span></li>
@@ -214,7 +214,7 @@ footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:10px}
 <tr><td>基准指数缺失</td><td>超额收益写 0，看起来「不赚不亏」</td><td><code>excess_*</code> 全列 <code>NULL</code>，绝不冒充「零超额」</td></tr>
 <tr><td>战法样本只有 3 笔</td><td>直接算胜率 66.7% 并排名</td><td>标「样本不足（1–19）」，不进「最优战法」评选</td></tr>
 <tr><td>悲观口径算不出来</td><td>拿乐观口径冒充</td><td>门禁按悲观口径判；悲观算不出来就直接拦（fail-closed）</td></tr>
-<tr><td>模拟盘 P5 信号</td><td>用收盘价当日成交（前视偏差）</td><td>入待执行队列，次日竞价价近似成交</td></tr>
+<tr><td>模拟盘 P5 信号</td><td>用收盘价当日成交（前视偏差）</td><td>入待执行队列，次日 09:35 早盘二次验证通过后买入（09:45 兜底，最晚 10:29）</td></tr>
 </table>
 <p>对应实现：<code>data/signal_backtest.py</code>（NULL 口径）、<code>core/go_live_gate.py</code>（悲观口径优先）、<code>core/paper_trading/honest_report.py</code>（样本门槛 20/60）、<code>core/paper_trading/engine.py</code>（P5 待执行队列）。</p>
 <h3>铁律 2 · 口径唯一：同一件事只能有一个真值来源</h3>
@@ -469,10 +469,11 @@ p1_cache（当日 P1 底仓）  ←── core/pool_manager（洗盘 + 多维平
 <table class="tbl">
 <tr><th>档位</th><th>名称</th><th>买入时点</th><th>频率</th><th>实现方式</th><th>票源</th></tr>
 <tr><td>P1</td><td>底仓池</td><td>次日开盘持有</td><td>1 次/日（19:55）</td><td>逐票综合评分</td><td>全市场（市值≥120 亿）</td></tr>
-<tr><td>P2</td><td>竞价池</td><td>09:30 开盘</td><td>1 次/日（09:26）</td><td>逐票 O(1)</td><td>当日 P1 底仓</td></tr>
-<tr><td>P3</td><td>盘中池</td><td>盘中即时</td><td>每 150 秒</td><td>逐票 O(1)</td><td>P1 底仓 ∪ 前日 P5 名单 ∪ 动量直通车</td></tr>
-<tr><td>P4</td><td>盘尾池</td><td>14:31–14:51</td><td>固定五拍</td><td>逐票 O(1)</td><td>同上</td></tr>
-<tr><td>P5</td><td>盘后池</td><td>次日参考</td><td>1 次/日（20:05）</td><td><b>向量化</b></td><td>当日 P1 底仓</td></tr>
+<tr><td>P2</td><td>竞价池</td><td>09:26 扫描；模拟盘按既有窗口</td><td>1 次/日（09:26）</td><td>逐票 O(1)</td><td>当日 P1 底仓</td></tr>
+<tr><td>P3</td><td>盘中池</td><td>模拟盘 <b>10:30–14:29</b></td><td>每 150 秒</td><td>逐票 O(1)</td><td>P1 底仓 ∪ 前日 P5 名单 ∪ 动量直通车</td></tr>
+<tr><td>P4</td><td>盘尾池</td><td>14:31–14:51 扫描；模拟盘 <b>14:30–14:56</b></td><td>固定五拍</td><td>逐票 O(1)</td><td>同上</td></tr>
+<tr><td>P5</td><td>盘后池</td><td>次日 <b>09:35 验证后–10:29</b></td><td>1 次/日（20:05）</td><td><b>向量化</b></td><td>当日 P1 底仓</td></tr>
+<tr><td>P6 / P6L</td><td>中线 / 长线池</td><td>次日 <b>09:26–10:29</b>（中线仅已回踩触发）</td><td>1 次/日（20:06/20:12 生成）</td><td>逐票</td><td>中线 S2 家族回踩；长线 4 子池</td></tr>
 </table>
 <h3>4.2 通用宪法（五池共用，顺序不能反）</h3>
 <div class="box note">
@@ -549,7 +550,7 @@ p1_cache（当日 P1 底仓）  ←── core/pool_manager（洗盘 + 多维平
 <h3>4.5 P3 盘中（每 150 秒一拍）</h3>
 <ul>
 <li>每秒只跑一个 O(1) 时钟对齐函数；真正的全市场扫描每 150 秒一拍。</li>
-<li>允许时段：09:30–11:30、13:00–14:30；<b>14:31 起让路给 P4</b>。</li>
+<li>扫描允许时段：09:30–11:30、13:00–14:30；<b>14:31 起让路给 P4</b>。模拟盘买入窗为 <b>10:30–14:29</b>（午休阻断）；10:30 前信号只入待执行队列，不丢弃，10:30 起按实时价执行。</li>
 <li>只访问每只票的 <code>tail(5)</code>，不做全表扫描。</li>
 </ul>
 <p><b>15 条原子战法（P3-01 ~ P3-15，V35 连续编号）</b>：</p>
@@ -609,6 +610,7 @@ obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 →
 <tr><th>项</th><th>口径</th></tr>
 <tr><td>票源</td><td><b>当日 P1 底仓</b>（与 P2/P3/P4 共用 <code>p1_cache</code>，不是独立全市场扫描）</td></tr>
 <tr><td>落盘</td><td>成功后写 <code>data/runtime/state/p5_last_session.json</code>，供次日 09:35 早盘验证 + 次日 P3/P4 并扫</td></tr>
+<tr><td>模拟盘买入</td><td>当晚只入待执行队列；次日 <b>09:35 早盘二次验证通过后</b>买入（09:35–10:29），验证文件未产出/日期不匹配则 <b>09:45 起兜底</b>；验证明确「已剔除」则丢弃</td></tr>
 <tr><td>并扫开关</td><td><code>config.yaml → p34_union.include_p5_watchlist</code>（默认 true）</td></tr>
 </table>
 <p><b>33 条原子战法（P5-01 ~ P5-33）</b>，全部来自 <code>_P5_ACTION_PRIORITY</code>（唯一来源）与 <code>masks</code> 集合：</p>
@@ -667,7 +669,8 @@ obs（观察）    不放行黄金门禁；单发产生 👁️ 观察信号 →
 <p><b>接入模拟盘（买入 / 卖出 / 命中率）</b>：</p>
 <table class="tbl">
 <tr><th>环节</th><th>做法</th></tr>
-<tr><td>买入</td><td><code>core/paper_trading/p6_bridge.py</code> 把 P6 产物映射成模拟盘信号行，喂给 <code>on_signals("p6_midterm", rows)</code>（与 P2–P5 同一买入/门禁/风控链路）</td></tr>
+<tr><td>买入</td><td><code>core/paper_trading/p6_bridge.py</code> <b>只把已触发「回踩 MA5/10/20」的候选</b>映射成模拟盘信号行，喂给 <code>on_signals("p6_midterm", rows)</code>（与 P2–P5 同一买入/门禁/风控链路）；未触发项保持「待回踩」不入队，等后续交易日产物</td></tr>
+<tr><td>买入时点</td><td>触发后次日 <b>09:26–10:29</b> 执行（与 P6L 同一开盘窗口）；按执行时实时价成交，不拿历史回踩价冒充现价</td></tr>
 <tr><td>战法 id</td><td>按质量档 A/B/C 记为 <code>P6-01</code> / <code>P6-02</code> / <code>P6-03</code>（<code>strategy_id_registry</code> 已扩展支持 P6），<code>attribution</code> 按 <code>P6-xx</code> 聚合胜率/期望/CI</td></tr>
 <tr><td>卖出</td><td>沿用模拟盘既有出场引擎（止损/止盈/时间/均线）；P6 自身的成本/ATR/平台止损在候选产物 <code>stops</code> 里记录供参考</td></tr>
 <tr><td>一键喂入</td><td><code>python tools\p6_to_paper.py</code>（<code>--dry-run</code> 预览、<code>--build</code> 现生成产物再喂入）</td></tr>
@@ -1034,7 +1037,9 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <table class="tbl">
 <tr><th>环节</th><th>口径</th><th>为什么</th></tr>
 <tr><td>买入价</td><td>信号行「现价」<b>+ 滑点 0.1%</b></td><td>信号时刻真实价，不是收盘价</td></tr>
-<tr><td>P5 次日队列</td><td>P5 收盘后才出信号 → 只入队；次日 P2 竞价行到达时按竞拍价（≈次日开盘）成交</td><td>避免「盘后用收盘价成交」的前视偏差</td></tr>
+<tr><td>P5 次日队列</td><td>P5 收盘后才出信号 → 只入队；次日 <b>09:35 早盘二次验证通过后–10:29</b> 买入（验证缺失 09:45 兜底，拒绝丢弃）</td><td>避免「盘后用收盘价成交」的前视偏差，同时尊重系统既有的次日验证</td></tr>
+<tr><td>P6 中线 / P6L</td><td>P6 中线只对已触发「回踩 MA5/10/20」的候选、P6L 对盘后因子产物入队；次日 <b>09:26–10:29</b> 开盘窗口买入</td><td>收盘后才知信号，次日开盘是首个无可前视的执行时点</td></tr>
+<tr><td>P3 / P4 买入窗</td><td>P3 <b>10:30–14:29</b>、P4 <b>14:30–14:56</b>；出窗只入队，P2 保留既有窗口</td><td>用户指定分池时点；盘中池仍受追高上限约束</td></tr>
 <tr><td>卖出价</td><td>触发阈值那一刻的<b>实时价 − 滑点 0.1%</b></td><td>不是收盘价</td></tr>
 <tr><td>成交价夹逼</td><td>夹在当日 <code>[low, high]</code>；一字涨停买不进 / 一字跌停卖不出</td><td>不可成交不能被当成能成交</td></tr>
 <tr><td>价格取整</td><td><code>Decimal ROUND_HALF_UP</code> 到 <b>0.01 元</b></td><td>浮点会把 9.045 算成 9.0449</td></tr>
@@ -1115,7 +1120,7 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <tr><td><code>paper_position</code></td><td>当前持仓（只存未平仓）</td><td><code>PRIMARY KEY (account_id, code)</code>；含分批状态 <code>leg1_done/leg2_done/breakeven_price</code>、<code>position_key</code>、<code>sector</code>、<code>regime_*</code>、<code>risk_amount</code></td></tr>
 <tr><td><code>paper_order</code></td><td><b>不可变</b>流水账（只 append）</td><td><code>client_order_id</code> 唯一索引 → 幂等；<code>exit_leg</code> / <code>r_multiple</code> / <code>mfe_capture_ratio</code> / <code>both_touched</code></td></tr>
 <tr><td><code>paper_equity_daily</code></td><td>每日一行净值</td><td><code>cash_pct</code> / <code>risk_heat_pct</code> / <code>cohort_start</code></td></tr>
-<tr><td><code>paper_pending_signal</code></td><td>P5 次日待执行队列</td><td><code>PENDING → EXECUTED / DROPPED / EXPIRED</code>；同一 (信号日, 代码) 幂等；超 5 个自然日过期</td></tr>
+<tr><td><code>paper_pending_signal</code></td><td>P3/P4 当日窗与 P5/P6 次日队列</td><td><code>PENDING → EXECUTED / DROPPED / EXPIRED</code>；同一 (信号日, 代码, 池) 幂等；超 5 个自然日或错过首个可执行日过期</td></tr>
 <tr><td><code>paper_capital_event</code></td><td><b>资金事件账（TWR 唯一 flow 来源）</b></td><td>只有 INJECT / WITHDRAW 是 flow；买卖不是 flow</td></tr>
 </table>
 <p><b>关于 TWR（2026-11-19 审计补丁）</b>：11-18 追加 200 万时，库里记了 <b>+207.9% 的「收益」</b>。修复后：</p>
@@ -1140,7 +1145,7 @@ red_cards = 5 张：P5-07(-2.17%, n=160) / P5-19(-1.96%, n=49) / P5-09(-1.87%, n
 <tr><th>时间 / 时机</th><th>任务</th></tr>
 <tr><td>08:40</td><td><code>paper_init_job()</code>：建表 + 初始化账户 + 早晨净值缺口回填</td></tr>
 <tr><td>P2 竞价出正式行后</td><td><code>paper_on_signals_safe("p2", rows)</code>：按竞价价买入；<b>并结算昨日 P5 待执行队列</b></td></tr>
-<tr><td>09:26（独立挂钩）</td><td><code>paper_settle_pending_safe()</code>：P2 零信号日也结算（2026-11-18 修复）</td></tr>
+<tr><td>09:26（独立挂钩）</td><td><code>paper_settle_pending_safe()</code>：按分池窗口推进待执行队列；P6 次日 09:26–10:29 首批可成交，P5 等 09:35 早盘验证后（09:45 兜底），P2 零信号日也照常推进</td></tr>
 <tr><td>P3 / P4 出正式行后</td><td>按信号价买入（P3 走 delay-not-drop）</td></tr>
 <tr><td>P5 出正式行后</td><td><b>仅入待执行队列</b>（不当日成交）</td></tr>
 <tr><td>交易时段每 <code>monitor_interval_sec</code>（30s）</td><td><code>paper_tick_job()</code>：四条阈值 + 破均线 + 熔断全清</td></tr>
@@ -1758,8 +1763,9 @@ snapshot = { account, positions[] , trades[], equity[], leaderboard[], fee_summa
 <p><b>决策</b>：<code>_start_paper_monitor_thread()</code> 独立线程按 <code>monitor_interval_sec</code> 跑，不挂主循环。</p>
 <p><b>理由</b>：盘中实测 <code>LOOP_GAP = 125.5 秒</code> —— 止损在 2 分钟里根本没被检查，−3% 的仓位实际以 −3.9% 成交。<b>出场监控的时效性不能依赖主循环的空闲程度。</b></p>
 <h3>ADR-09 · 为什么 P5 信号不当日成交</h3>
-<p><b>决策</b>：P5 盘后行 → <code>paper_pending_signal</code> 队列 → 次日 P2 竞价价近似成交。</p>
-<p><b>理由</b>：P5 在收盘后才出信号，用当日收盘价成交是<b>前视偏差</b>（你不可能在收盘那一刻就知道信号）。</p>
+<p><b>决策</b>：P5 盘后行 → <code>paper_pending_signal</code> 队列 → 次日 <b>09:35 早盘二次验证通过后至 10:29</b> 买入（验证文件未产出/日期不匹配则 <b>09:45 起兜底</b>；验证明确「已剔除」则丢弃）。</p>
+<p><b>理由</b>：P5 在收盘后才出信号，用当日收盘价成交是<b>前视偏差</b>（你不可能在收盘那一刻就知道信号）。次日 09:35 早盘二次验证是系统既有确认步骤；P5 不再受「10:30 前不买入」限制，但必须等当日验证后再执行，避免 09:26 未验证抢跑。</p>
+<p><b>P6 同步口径</b>：P6 中线只买已触发「回踩 MA5/10/20」的候选项，次日 09:26–10:29 执行；P6L 盘后因子产物次日 09:26–10:29 首批可成交。</p>
 <h3>ADR-10 · 为什么 H1 情绪闸和 regime 闸都要 fail-open</h3>
 <p><b>决策</b>：读不到数据一律放行（fail-open），但熔断/热度是 fail-closed。</p>
 <p><b>理由</b>：闸门是减风险手段，不是交易前提。读不到行业数据就禁买会让系统停摆，而停摆的代价（错过所有信号）大于多买一只同行业票。但熔断/热度直接决定「今天还能不能开仓」，猜错方向会把风险放大。</p>
@@ -2536,7 +2542,13 @@ ui_alert_only=true 时：除一层硬否决外全部转「标签+降权」而非
 <hr class="sep">
 <h3>14.10 模拟盘买入 / 卖出（实现级状态机，复刻的核心）</h3>
 <h4>14.10.1 买入</h4>
-<pre>票源：P3/P4 正式信号 + P5 次日队列（P1/P2 当日不参与；P5 在 09:26 按竞价价结算）
+<pre>票源与买入时点（2026-12-21B）：
+  · P2 正式行：保留既有窗口（11:00 前只入队；11:00–14:30 常规；14:30–14:57 优先）
+  · P3：10:30–14:29；P4：14:30–14:56（午休/14:57 后阻断）
+  · P5：次日 09:35 早盘验证通过后–10:29（验证缺失 09:45 兜底，拒绝丢弃）
+  · P6 中线：仅已触发回踩 MA5/10/20 的候选，次日 09:26–10:29
+  · P6L：盘后因子产物次日 09:26–10:29 首批可成交
+  · 所有实际买入/卖出成交均异步推送企业微信；结算由独立钩子推进，P2 零正式信号也照常
 排除：观察池、执行层级 C、建议仓位 0%、现价 ≤0、非法 pool
 买入价 = 信号现价 × (1 + 滑点 0.1%)；偏离上一现价 &gt;20% 视为无效报价不动
 单票仓位 = clamp(1.67% × 当日在册净值, 4 万, 6 万)    # U2 净值 clamp

@@ -84,16 +84,35 @@ def test_latest_freeze_doc_and_hash_are_consistent():
 
 
 def test_entry_window_constraints_and_snapshots():
-    from core.paper_trading.entry_window import classify_entry_time
+    from core.paper_trading.entry_window import classify_pool_entry_time
     from core.paper_trading.attribution import _entry_path
-    assert classify_entry_time("09:26")["allowed"] is False
-    assert classify_entry_time("10:59")["allowed"] is False
-    assert classify_entry_time("11:00")["phase"] == "regular"
-    assert classify_entry_time("14:29")["phase"] == "regular"
-    assert classify_entry_time("14:30")["phase"] == "priority"
-    assert classify_entry_time("14:56")["phase"] == "priority"
-    assert classify_entry_time("14:57")["allowed"] is False
+    assert classify_pool_entry_time("09:26", "p3")["allowed"] is False
+    assert classify_pool_entry_time("10:29", "p3")["allowed"] is False
+    assert classify_pool_entry_time("10:30", "p3")["phase"] == "p3_1030_1429"
+    assert classify_pool_entry_time("14:29", "p3")["allowed"] is True
+    assert classify_pool_entry_time("14:30", "p3")["allowed"] is False
+
+    assert classify_pool_entry_time("14:29", "p4")["allowed"] is False
+    assert classify_pool_entry_time("14:30", "p4")["phase"] == "p4_1430_1457"
+    assert classify_pool_entry_time("14:56", "p4")["allowed"] is True
+    assert classify_pool_entry_time("14:57", "p4")["allowed"] is False
+
+    # P2 不在本次调整范围，保持旧全局窗口（09:26 只入队，11:00 起可买）
+    assert classify_pool_entry_time("09:26", "p2")["allowed"] is False
+    assert classify_pool_entry_time("11:00", "p2")["phase"] == "regular_1100_1430"
+    assert classify_pool_entry_time("14:30", "p2")["phase"] == "priority_1430_1457"
+    assert classify_pool_entry_time("09:26", "p5")["allowed"] is False
+    assert classify_pool_entry_time("09:35", "p5")["phase"] == "p5_validation_0935_1029"
+    assert classify_pool_entry_time("10:29", "p5")["allowed"] is True
+    assert classify_pool_entry_time("10:30", "p5")["allowed"] is False
+    assert classify_pool_entry_time("09:26", "p6_midterm")["phase"] == "open_0926_1029"
+    assert classify_pool_entry_time("10:29", "p6_longterm")["allowed"] is True
+    assert classify_pool_entry_time("10:30", "p6_longterm")["allowed"] is False
+
     assert _entry_path({"entry_phase": "priority_1430_1457", "buy_time": "09:26:00"}) == "priority_1430_1457"
+    assert _entry_path({"entry_phase": "p5_validation_0935_1029", "buy_time": "09:36:00"}) == "p5_validation_0935_1029"
+    assert _entry_path({"entry_phase": "p3_1030_1429", "buy_time": "09:36:00"}) == "p3_1030_1429"
+    assert _entry_path({"entry_phase": "not_known_label"}) == "unknown"
     assert _entry_path({"buy_time": "09:26:00"}) == "before_1100"
     assert _entry_path({"buy_time": "11:05:00"}) == "regular_1100_1430"
     assert _entry_path({"buy_time": "14:31:00"}) == "priority_1430_1457"

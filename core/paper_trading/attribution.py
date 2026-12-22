@@ -82,10 +82,17 @@ def _split(raw: Any) -> List[str]:
     return [x.strip() for x in str(raw or "").split(",") if x.strip()]
 
 
+_KNOWN_ENTRY_PATHS = (
+    "before_1100", "regular_1100_1430", "priority_1430_1457", "after_1457",
+    "auction_0926_0935", "open_0926_1029", "p5_validation_0935_1029",
+    "p3_1030_1429", "p4_1430_1457", "unknown",
+)
+
+
 def _entry_path(trade: Dict[str, Any]) -> str:
-    """把成交买入时间归为 11:00 前/常规/14:30 优先/未知（用于两个月后的时段比较）。"""
+    """把成交买入时段映射为报表标签；新分池标签原样保留，旧行按历史时间口径回落。"""
     ep = str(trade.get("entry_phase") or "").strip()
-    if ep in ("before_1100", "regular_1100_1430", "priority_1430_1457", "after_1457", "unknown"):
+    if ep in _KNOWN_ENTRY_PATHS:
         return ep
     raw = str(trade.get("buy_time") or trade.get("order_ts") or "")
     hhmm = ""

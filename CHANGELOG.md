@@ -2,6 +2,20 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-21 · feat(paper-entry-window-v2)：分池买入时点 + 全量买卖企微推送（v2026-12-21B）
+
+- **分池买入时点（按用户口径）**：
+  - P3 盘中：**10:30–14:29**（午休 11:30–13:00 阻断）；10:30 前只入待执行队列，不丢信号，10:30 起执行。
+  - P4 尾盘：**14:30–14:56**（14:57 起停止新开仓，保留收盘竞价卖出）。
+  - P5 盘后：次日 **09:35 早盘二次验证通过后–10:29** 买入；验证文件未产出/日期不匹配则 **09:45 起兜底**；明确「已剔除」则丢弃；错过窗口下一交易日同窗重试，超 5 个自然日过期。
+  - P6 中线：桥接只把已触发「回踩 MA5/10/20」的候选入队（未触发保持待回踩，不用开盘价追高），次日 **09:26–10:29** 执行；P6L 因子产物次日 **09:26–10:29** 执行。
+  - P2 竞价池：保留既有窗口（11:00 前只入队；11:00–14:30 常规；14:30–14:57 优先），本次不改。
+- **实现**：`core/paper_trading/entry_window.py` 新增分池判定（`classify_pool_entry_minute/time`）；`engine.on_signals` 与 `_execute_pending_generic` 按池执行，P5/P6 错窗不丢队列；`p6_bridge.to_signal_rows()` 默认仅输出已回踩触发候选；`p5_morning_validation.pending_validation_status()` 提供次日 09:35 验证状态（confirmed/rejected/unavailable）；买入时段标签（`p3_1030_1429` / `p4_1430_1457` / `p5_validation_0935_1029` / `open_0926_1029`）入归因。规则版本 **v2026-12-21B**。
+- **全量企微推送**：所有实际买入、卖出成交均走统一通知入口（`_notify_paper_buys_safe` / `_notify_paper_sells_from_out`），`notify_buys` 与 `notify_sells` 默认开启；新增网关级测试验证买入、卖出都实际调用企微 Markdown 推送。
+- **测试**：新增/更新 `tests/test_entry_window.py`、`tests/test_p6_paper.py`、`tests/test_plan_update_20261221.py`、`tests/test_paper_notify.py`（P3 10:30 前后、P4 14:30 后、P5 验证等待/兜底/拒绝、P6 回踩触发与次日窗口、P5/P6 错窗次日重试、全量挂钩通知、网关级推送）。
+- **配置/文档**：`config.yaml` 更新 `entry_window_*` 注释与 `notify_sells: true`；`rule_version: v2026-12-21B`；冻结哈希更新；README / USER_MANUAL / WHITEPAPER / DEVELOPER_GUIDE / SYSTEM_OVERVIEW / PAPER_TRADING_DESIGN / AUDIT / deviation_log / STRATEGY_CARDS 同步；HTML/PDF 重建。
+- **边界**：未删战法、未改编号/阈值/权重/出场参数；未上真钱；`go_live_gate.allowed=false` 保持；回退开关 `paper_trading.entry_window_enabled: false`。
+
 ## 2026-12-21 · feat(observability-v2)：状态分层、市场环境快照、数据源健康与 ERA3 封口
 
 - 新增 `core/observation/data_status.py`：显式区分 `signal_candidate / no_signal / data_insufficient / data_stale / data_source_degraded / coverage_insufficient / data_quality_invalid`，缺失数据不再误记为无信号。

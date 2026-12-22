@@ -82,10 +82,14 @@ def paper_on_signals_safe(pool_key: str, rows: Any) -> Optional[Dict[str, Any]]:
 
 
 def paper_settle_pending_safe() -> Optional[Dict[str, Any]]:
-    """09:26 无条件结算昨日 P5 待执行队列（与 P2 扫描是否出正式行无关）。
+    """按分池窗口结算待执行队列（与 P2 扫描是否出正式行无关）。
+
+    v2026-12-21B：P6 次日 09:26–10:29 首批可成交；P5 次日 09:35 早盘验证后–10:29
+    （缺失 09:45 兜底）；P3 10:30–14:29；P4 14:30–14:56；P2 保留既有窗口。
+    交易时段 `paper_tick_job` 每 30 秒也会推进队列，09:26 这里只是开盘首次触发。
 
     【2026-12 多模型面板接入】先消费「面板共识买入」交接队列（agent 写、daemon 读），
-    用实时价近似成交进模拟盘长期跟踪；再结算 P5 待执行队列。异常全部隔离。
+    用实时价近似成交进模拟盘长期跟踪；再结算待执行队列。异常全部隔离。
     """
     if not is_enabled():
         return None
@@ -111,8 +115,10 @@ def paper_settle_pending_safe() -> Optional[Dict[str, Any]]:
 
 
 def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:
-    """持仓阈值监控一拍（-3% 止损 / +8% 止盈 / 当日跌 3% / 到期，均 100% 清仓）。
+    """持仓阈值监控一拍（按出场阶梯 v3 或 legacy 规则执行）。
 
+    交易时段内每拍同时推进分池待执行队列（P3 10:30–14:29、P4 14:30–14:56、
+    P5 次日 09:35 验证后–10:29、P6 次日 09:26–10:29、P2 保留既有窗口）。
     force=True 时忽略时间桶去重（仅测试用）。
     """
     global _last_bucket
@@ -141,7 +147,7 @@ def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:
         sold = int((out or {}).get("sold") or 0)
         if sold:
             _log.info("[模拟盘] 本轮卖出 %d 笔", sold)
-        # 2026-12-21 买入时间窗：11:00 后/14:30 后把窗口外积压信号按实时价执行。
+        # 2026-12-21B 分池买入窗：每 30 秒推进一次，到各自窗口的 P3/P4/P5/P6 队列即执行。
         try:
             from core.paper_trading.engine import settle_pending_signals
             pend = settle_pending_signals()

@@ -722,7 +722,8 @@ def _make_buy_order(
         "strategy_ids": ",".join(sig["strategy_ids"]),
         "strategy_names": ",".join(sig["strategy_names"]),
         "signal_score": float(sig.get("score") or 0.0),
-        "entry_phase": str(sig.get("signal_raw", {}).get("entry_phase") or _entry_phase_now(order_ts)),
+        "entry_phase": str(sig.get("signal_raw", {}).get("entry_phase")
+                           or _entry_phase_now(order_ts, sig.get("pool") or "")),
         "exec_price": exec_price,
         "shares": shares,
         "gross_amount": fee.gross_amount,
@@ -1617,9 +1618,9 @@ def _record_gate_shadow(rec: Dict[str, Any]) -> None:
         pass
 
 
-def _entry_phase_now(order_ts: Any) -> str:
+def _entry_phase_now(order_ts: Any, pool_key: Any = None) -> str:
     try:
-        return str(_ew.classify_entry_time(str(order_ts)[11:16]).get("phase") or "")
+        return str(_ew.classify_entry_time(str(order_ts)[11:16], pool_key).get("phase") or "")
     except Exception:
         return ""
 
@@ -2166,7 +2167,7 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             "signal_score": float(sig.get("score") or 0.0),
             "buy_date": trade_date,
             "buy_time": store.now_bj().strftime("%H:%M:%S"),
-            "entry_phase": _entry_phase_now(store.now_bj().strftime("%Y-%m-%d %H:%M:%S")),
+            "entry_phase": _entry_phase_now(store.now_bj().strftime("%Y-%m-%d %H:%M:%S"), pool_key),
             "buy_price_raw": price,
             "buy_price_exec": exec_price,
             "shares": int(shares),
@@ -2187,7 +2188,8 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             "rule_version": str(getattr(cfg, "rule_version", "") or ""),
             "entry_signal_json": store.dumps({
                 **(sig.get("signal_raw") or {}),
-                "_entry_phase": str((sig.get("signal_raw") or {}).get("entry_phase") or _entry_phase_now(order_ts)),
+                "_entry_phase": str((sig.get("signal_raw") or {}).get("entry_phase")
+                                    or _entry_phase_now(order_ts, pool_key)),
             }),
             "sizing_scheme": (
                 (
@@ -2583,11 +2585,14 @@ _PENDING_FLUSH_LOCK = threading.Lock()
 def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                              price_map: Optional[Dict[str, float]] = None,
                              now_bj: Any = None) -> Dict[str, Any]:
-    """执行当前窗口允许的待执行队列（所有池）。
+    """执行当前窗口允许的待执行队列（按池判定，不再共用 11:00/14:30 规则）。
 
-    · p2/p3/p4/panel：仅当日、11:00 后可执行；
-    · p5/p6_midterm/p6_longterm：次日、14:30 后优先执行；
-    · 14:57 后不再执行；价格相对原信号价追高超限则丢弃（防 11:00 后追高）。
+    · p2：维持上一版规则（当日 11:00 前只入队；11:00–14:30 常规；14:30–14:57 优先）；
+    · p3：仅当日 10:30–14:29；
+    · p4：仅当日 14:30–14:56（14:57 起停止新开仓）；
+    · p5：次日 09:35 早盘二次验证后至 10:29；验证不可用则 09:45 起兜底买入；
+    · p6_midterm/p6_longterm：次日 09:26–10:29 首批可成交（通常 09:26 开盘即成交）；
+    · 盘中池 P2/P3/P4 仍受追高上限约束；P5/P6 收盘后信号按次日开盘执行，不因隔夜跳空丢弃。
     """
     c = cfg or load_config()
     if not getattr(c, "entry_window_enabled", True):
@@ -2596,15 +2601,8 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
         return _execute_pending_p5(pm, c)
 
     now = now_bj or store.now_bj()
-    phase = _ew.classify_entry_time(now)
-    if not phase.get("allowed"):
-        return {"executed": 0, "dropped": 0, "expired": 0, "reason": "ENTRY_WINDOW_BLOCKED",
-                "phase": phase}
-
     trade_date = store.today_yyyymmdd()
     now_min = _ew.minute_of_day(now)
-    priority_ready = bool(getattr(c, "entry_priority_after_1430", True))
-    pool_priority = ("p5", "p6_midterm", "p6_longterm")
     max_chase = float(getattr(c, "entry_max_chase_pct", 3.0) or 3.0)
 
     with _PENDING_FLUSH_LOCK:
@@ -2620,34 +2618,71 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
         def _prep(con: Any) -> Dict[str, Any]:
             items: List[Dict[str, Any]] = []
             expired = 0
+            validation_dropped = 0
+            window_dropped = 0
             for it in store.load_pending_signals(con, status="PENDING"):
                 sd = str(it.get("signal_date") or "")
                 age = _age_days(sd)
-                p = str(it.get("pool") or "p5").strip().lower()
+                p = _ew.normalize_pool(it.get("pool") or "p5")
                 if age is None or age > _PENDING_MAX_CALENDAR_DAYS:
                     store.update_pending_signal(con, str(it["pending_id"]), status="EXPIRED",
                                                 drop_reason="STALE_OVER_N_DAYS")
                     expired += 1
                     continue
-                if p in pool_priority:
-                    if not priority_ready or now_min < _ew.PRIORITY_START_MIN:
-                        continue
+                if p not in _ew.NEXT_DAY_POOLS and sd != trade_date:
+                    store.update_pending_signal(con, str(it["pending_id"]), status="EXPIRED",
+                                                drop_reason="INTRADAY_SIGNAL_STALE")
+                    expired += 1
+                    continue
+                if p in _ew.NEXT_DAY_POOLS:
                     if sd >= trade_date:
                         continue
-                else:
-                    if sd != trade_date:
-                        store.update_pending_signal(con, str(it["pending_id"]), status="EXPIRED",
-                                                    drop_reason="INTRADAY_SIGNAL_STALE")
-                        expired += 1
+                phase = _ew.classify_pool_entry_minute(now_min, p)
+                if not phase.get("allowed"):
+                    # 未到窗口/错过窗口都保留队列，下一交易日同窗口继续重试；
+                    # 仅极端过期（> _PENDING_MAX_CALENDAR_DAYS）才 EXPIRED，不丢信号。
+                    continue
+
+                p5_validation = "n/a"
+                if p == "p5":
+                    try:
+                        from core.p5_morning_validation import pending_validation_status
+
+                        p5_validation = pending_validation_status(
+                            str(it.get("code") or ""), sd, today_cal=trade_date
+                        )
+                    except Exception as e:  # noqa: BLE001
+                        _log.debug("[模拟盘][p5] 早盘验证读取失败（按不可用处理）: %s", e)
+                        p5_validation = "unavailable"
+                    if p5_validation == "rejected":
+                        store.update_pending_signal(
+                            con, str(it["pending_id"]), status="DROPPED",
+                            drop_reason="P5_MORNING_VALIDATION_REJECTED",
+                        )
+                        validation_dropped += 1
                         continue
-                items.append({**it, "pool_key": p})
-            return {"items": items, "expired": expired}
+                    if p5_validation == "unavailable" and now_min < _ew.P5_VALIDATION_FALLBACK_MIN:
+                        continue
+
+                items.append({
+                    **it, "pool_key": p, "phase": phase, "p5_validation": p5_validation,
+                })
+            return {
+                "items": items, "expired": expired,
+                "validation_dropped": validation_dropped,
+                "window_dropped": window_dropped,
+            }
 
         prep = _prep()
         items = list(prep.get("items") or [])
+        validation_dropped = int(prep.get("validation_dropped") or 0)
+        window_dropped = int(prep.get("window_dropped") or 0)
+        # 旧字段 window_dropped 仅为兼容保留；分池窗口外改为保留队列次日重试（不丢）。
         if not items:
-            return {"executed": 0, "dropped": 0, "expired": int(prep.get("expired") or 0),
-                    "reason": "NONE_READY", "phase": phase}
+            return {"executed": 0, "dropped": validation_dropped,
+                    "expired": int(prep.get("expired") or 0),
+                    "validation_dropped": validation_dropped,
+                    "window_dropped": 0, "reason": "NONE_READY"}
 
         pm = dict(price_map or {})
         missing = [str(it["code"]) for it in items if float(pm.get(str(it["code"])) or 0.0) <= 0]
@@ -2670,7 +2705,9 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
             if px <= 0:
                 continue
             raw_px = float(it.get("price_raw") or 0.0)
-            if raw_px > 0 and px > raw_px * (1.0 + max_chase / 100.0):
+            p = str(it.get("pool_key") or "")
+            if (p not in _ew.NEXT_DAY_POOLS and raw_px > 0
+                    and px > raw_px * (1.0 + max_chase / 100.0)):
                 dropped_price.append(it)
                 continue
             ready.append({**it, "exec_price_hint": px})
@@ -2683,8 +2720,11 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                                                 drop_reason=f"ENTRY_PRICE_CHASE>{max_chase:g}%")
             if dropped_price:
                 _mark_price_drop()
-            return {"executed": 0, "dropped": len(dropped_price),
-                    "expired": int(prep.get("expired") or 0), "reason": "PRICE_CHASE", "phase": phase}
+            return {"executed": 0,
+                    "dropped": len(dropped_price) + validation_dropped,
+                    "expired": int(prep.get("expired") or 0),
+                    "validation_dropped": validation_dropped,
+                    "window_dropped": 0, "reason": "PRICE_CHASE"}
 
         # group by pool; call engine once per pool to keep batch gates/score-band intact
         grouped: Dict[str, List[Dict[str, Any]]] = {}
@@ -2698,6 +2738,7 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
             for it in its:
                 ids = [x for x in str(it.get("strategy_ids") or "").split(",") if x]
                 names = [x for x in str(it.get("strategy_names") or "").split(",") if x]
+                it_phase = it.get("phase") or {}
                 sigs.append({
                     "code": str(it["code"]),
                     "name": str(it.get("name") or it["code"]),
@@ -2705,12 +2746,14 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                     "score": float(it.get("score") or 0.0),
                     "strategy_ids": ids,
                     "strategy_names": names,
+                    "pool": pk,
                     "signal_raw": {
                         "pending_from": str(it.get("signal_date") or ""),
                         "p5_obs_only": bool(it.get("is_obs")),
                         "price_raw_prev": float(it.get("price_raw") or 0.0),
-                        "entry_phase": phase.get("phase"),
-                        "entry_window_reason": phase.get("reason"),
+                        "entry_phase": it_phase.get("phase"),
+                        "entry_window_reason": it_phase.get("reason"),
+                        "p5_validation": str(it.get("p5_validation") or "n/a"),
                     },
                 })
             try:
@@ -2758,10 +2801,13 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                                                 drop_reason=f"ENTRY_PRICE_CHASE>{max_chase:g}%")
             _mark_price_drop2()
             total_drop += len(dropped_price)
-        _log.info("[模拟盘][待执行] phase=%s executed=%d dropped=%d expired=%d pools=%s",
-                  phase.get("phase"), total_exec, total_drop, int(prep.get("expired") or 0), notes)
+        total_drop += validation_dropped
+        _log.info("[模拟盘][待执行] executed=%d dropped=%d expired=%d validation_drop=%d pools=%s",
+                  total_exec, total_drop, int(prep.get("expired") or 0), validation_dropped, notes)
         return {"executed": total_exec, "dropped": total_drop,
-                "expired": int(prep.get("expired") or 0), "phase": phase, "pools": notes}
+                "expired": int(prep.get("expired") or 0),
+                "validation_dropped": validation_dropped,
+                "window_dropped": 0, "pools": notes}
 
 
 def _pending_codes() -> List[str]:
@@ -3128,12 +3174,13 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
             if sig is not None:
                 sig["pool"] = pk
                 sigs.append(sig)
-        # 2026-12-21 用户口径：信号照常产生；11:00 前不买，14:30 后优先买。
-        # 窗口外的正式行不丢弃，进待执行队列；窗口内先结算队列，再成交新信号。
+        # 2026-12-21B 用户口径：分池买入时点。
+        # P2 保留既有窗口；P3 10:30–14:29；P4 14:30–14:56；
+        # P5 次日 09:35 验证后–10:29；P6 次日 09:26–10:29；窗口外只入队、不丢信号。
         if bool(getattr(c, "entry_window_enabled", True)):
             from core.paper_trading import entry_window as _entry_window
             now = store.now_bj()
-            phase = _entry_window.classify_entry_time(now)
+            phase = _entry_window.classify_pool_entry_time(now, pk)
             if not phase.get("allowed"):
                 if pk == "p5":
                     out = _queue_pending_p5(sigs, c)
@@ -3150,7 +3197,7 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
         if pk == "p5":
             out = _queue_pending_p5(sigs, c)
             _log.info(
-                "[模拟盘][p5] 入队=%d（次日按集合竞价价近似成交）| 红牌拦截=%d 情绪拦截=%d",
+                "[模拟盘][p5] 入队=%d（次日 09:35 验证后–10:29；验证缺失 09:45 兜底）| 红牌拦截=%d 情绪拦截=%d",
                 int(out.get("pending") or 0),
                 int(out.get("blocked_red") or 0),
                 int(out.get("blocked_h1") or 0),

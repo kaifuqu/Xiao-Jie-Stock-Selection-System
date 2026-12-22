@@ -57,20 +57,26 @@ def latest_artifact(out_dir: Optional[str] = None) -> Optional[Dict[str, Any]]:
 
 
 def _entry_price(item: Dict[str, Any]) -> float:
-    entry = item.get("entry") or {}
+    """执行参考价取最新收盘价；历史回踩价只作为触发证据，不能当作当天现价。"""
     try:
-        if entry.get("triggered") and entry.get("price"):
-            return float(entry["price"])
+        close = float(item.get("close") or 0.0)
+        if close > 0:
+            return close
     except (TypeError, ValueError):
         pass
+    entry = item.get("entry") or {}
     try:
-        return float(item.get("close") or 0.0)
+        return float(entry.get("price") or 0.0)
     except (TypeError, ValueError):
         return 0.0
 
 
-def to_signal_rows(report: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """P6 产物 items → 模拟盘 on_signals 兼容的信号行（中文键，与扫描行一致）。"""
+def to_signal_rows(report: Dict[str, Any], *, include_waiting: bool = False) -> List[Dict[str, Any]]:
+    """P6 产物 items → 模拟盘 on_signals 兼容的信号行（中文键，与扫描行一致）。
+
+    默认只输出已触发「回踩 MA5/10/20」的候选；include_waiting=True 用于预览全部候选。
+    未触发项不是买入信号，继续等下一交易日产物，不用开盘价追高。
+    """
     rows: List[Dict[str, Any]] = []
     if not isinstance(report, dict):
         return rows
@@ -79,6 +85,10 @@ def to_signal_rows(report: Dict[str, Any]) -> List[Dict[str, Any]]:
             continue
         code = str(it.get("code") or "").strip()
         if not code or code.isalpha():  # 需 6 位代码
+            continue
+        entry = it.get("entry") or {}
+        triggered = bool(entry.get("triggered"))
+        if not triggered and not include_waiting:
             continue
         price = _entry_price(it)
         if price <= 0:
@@ -103,7 +113,10 @@ def to_signal_rows(report: Dict[str, Any]) -> List[Dict[str, Any]]:
                 "stage": it.get("stage"),
                 "sub": it.get("sub"),
                 "status": it.get("status"),
-                "entry_triggered": bool((it.get("entry") or {}).get("triggered")),
+                "entry_triggered": triggered,
+                "entry_date": entry.get("date"),
+                "entry_price": entry.get("price"),
+                "entry_ma_days": entry.get("ma_days"),
                 "stops": it.get("stops"),
             },
         })
@@ -120,14 +133,21 @@ def feed(report: Optional[Dict[str, Any]] = None, *, out_dir: Optional[str] = No
     if not rep:
         return {"pool": POOL_KEY, "bought": 0, "skipped": 0, "rows": 0, "reason": "NO_ARTIFACT"}
     rows = to_signal_rows(rep)
+    waiting = max(0, len(to_signal_rows(rep, include_waiting=True)) - len(rows))
     if dry_run:
         return {"pool": POOL_KEY, "rows": len(rows), "dry_run": True,
+                "waiting_pullback": waiting,
                 "preview": [{"code": r["代码"], "price": r["现价"], "战法": r["战法"]} for r in rows],
                 "as_of": rep.get("as_of")}
     if not rows:
-        return {"pool": POOL_KEY, "bought": 0, "skipped": 0, "rows": 0, "reason": "NO_CANDIDATE"}
+        return {"pool": POOL_KEY, "bought": 0, "skipped": 0, "rows": 0,
+                "waiting_pullback": waiting,
+                "reason": "NO_TRIGGERED_ENTRY" if waiting else "NO_CANDIDATE"}
     from core.paper_trading.engine import on_signals  # 延迟导入，避免桥接模块 import 期拖重
-    return on_signals(POOL_KEY, rows, cfg=cfg)
+    out = on_signals(POOL_KEY, rows, cfg=cfg)
+    if isinstance(out, dict):
+        out["waiting_pullback"] = waiting
+    return out
 
 
 __all__ = ["POOL_KEY", "DEFAULT_DIR", "grade_to_id", "latest_artifact", "to_signal_rows", "feed"]

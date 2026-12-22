@@ -361,6 +361,57 @@ def _refresh_rejection_cache(path: str, today_cal: str) -> None:
         _VALIDATION_CACHE["rejected"] = frozenset(rejected)
 
 
+def pending_validation_status(
+    ts_code_6_or_full: str,
+    signal_date: str,
+    *,
+    today_cal: Optional[str] = None,
+) -> str:
+    """待执行 P5 的早盘二次验证状态：confirmed / rejected / unavailable。
+
+    只有“验证日=今天且源交易日=信号日”的文件才可信；文件未生成、日期不符、
+    代码不在验证明细中一律返回 unavailable，由调用方等待或走超时兜底，绝不误买。
+    """
+    code = _norm_ts_code(ts_code_6_or_full)
+    sd = _norm_cal_date_8(signal_date)
+    if not code or not sd:
+        return "unavailable"
+    today = _norm_cal_date_8(today_cal)
+    if not today:
+        from zoneinfo import ZoneInfo
+
+        today = datetime.now(ZoneInfo("Asia/Shanghai")).strftime("%Y%m%d")
+    path = _state_path(P5_YESTERDAY_VALIDATED_JSON)
+    if not os.path.isfile(path):
+        return "unavailable"
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return "unavailable"
+    if not isinstance(data, dict):
+        return "unavailable"
+    if _norm_cal_date_8(data.get("validation_calendar_date")) != today:
+        return "unavailable"
+    if _norm_cal_date_8(data.get("source_p5_trade_date")) != sd:
+        return "unavailable"
+    rejected = {_norm_ts_code(c) for c in (data.get("rejected_codes") or [])}
+    if code in rejected:
+        return "rejected"
+    for it in (data.get("items") or []):
+        if not isinstance(it, dict):
+            continue
+        if _norm_ts_code(it.get("code") or it.get("ts_code")) != code:
+            continue
+        status = str(it.get("status") or "").strip()
+        if status == "已剔除":
+            return "rejected"
+        if status == "已确认":
+            return "confirmed"
+        break
+    return "unavailable"
+
+
 def is_code_blocked_by_morning_p5_validation(ts_code_6_or_full: str) -> bool:
     """
     企微推送前调用：若当日验证 JSON 中该代码为「已剔除」，返回 True（应拦截）。

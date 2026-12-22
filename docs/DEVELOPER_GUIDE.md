@@ -1,6 +1,6 @@
 # 小杰AI选股系统 Pro · 开发指南
 
-> **文档版本**：V33.1-DG6（2026-12-18 更新：P6 中线→模拟盘 + P6L 中长期 4 子池 + 按 strategy_id 专属 MA60 破位出场 + **模拟盘买入/卖出企微推送（P6/P6L）** + env 密钥加载 / secret_scan / regime 接线 / P6·P6L daemon 每日喂入；A～D 交付 + 战法审计/淘汰纪律 + 模拟盘三屏 + 可用性收口）
+> **文档版本**：V33.1-DG7（2026-12-21 更新：**分池买入时间窗 v2026-12-21B**——P3 10:30–14:29 / P4 14:30–14:56 / P5 次日 09:35 验证后 / P6 回踩触发或次日 09:26–10:29；全部实际买入、卖出成交推送企微；另含 P6 中线→模拟盘、P6L 4 子池与专属 MA60 出场、密钥治理与 regime 接线）
 > **面向**：要修改本系统代码的人（包括三个月后的你自己）
 > **前置阅读**：[技术白皮书](WHITEPAPER.md) 的第一章（四条铁律）与第十二章（ADR）
 > **核心约定**：本文所有命令以项目根目录 `D:\xiaojie` 为前提；解释器一律用 `_pyenv\venv\Scripts\python.exe`
@@ -167,6 +167,7 @@ core/
 ├── paper_trading/
 │   ├── config.py              # 全部参数 + 范围校验（越界回落 + WARN）
 │   ├── engine.py              # 买入/卖出/结算主逻辑（~3700 行，实测 3702）
+│   ├── entry_window.py        # ★ 分池买入时间窗（v2026-12-21B：P3/P4/P5/P6 独立窗口）
 │   ├── exit_rules_v3.py       # ★ ATR 阶梯纯函数（可 golden 测试）
 │   ├── risk_gate.py           # 四道组合闸门（纯判定）
 │   ├── governance.py          # 停机条件 + 止血阀
@@ -598,6 +599,8 @@ $env:PYTHONPATH = "D:\xiaojie"
 | `v2026-11-19A` | 双锚点修复、当日涨跌线切 shadow |
 | `v2026-11-30A` | `exit_mode` legacy→atr、红牌 + H1 情绪硬闸、卖出冷却 |
 | `v2026-12-01A` | Cohort C：U2 预算 clamp / U5 分数带 / U8 止血阀 / P0-1 票源统一 enforce |
+| `v2026-12-21A` | 统一买入时间窗：11:00 前只入队；11:00–14:30 常规；14:30–14:57 优先 |
+| `v2026-12-21B` | 分池买入时点：P3 10:30–14:29；P4 14:30–14:56；P5 次日 09:35 验证后–10:29；P6 中线回踩触发后/P6L 次日 09:26–10:29；P2 保留既有窗口 |
 
 ### 6.3 新增一个出场规则的标准动作
 
@@ -653,6 +656,19 @@ def decide_exit(...) -> Dict[str, Any]:
 - **每日喂入**：daemon `20:10` 调 `_job_paper_p6_feed`、`20:15` 调 `_job_paper_p6_longterm_feed`，走 `daemon_hooks.paper_on_p6_signals_safe()` / `paper_on_p6_longterm_signals_safe()`（异常隔离、缺产物空跑）。
 - **P6L 生成/喂入 CLI**：`tools/p6_longterm.py`（产物生成，只读 DB）、`tools/p6_longterm_to_paper.py`（`--dry-run` 预览、`--build` 现生成再喂入）。
 - **买入/卖出企微推送（P6/P6L 同步）**：买入走 `engine._notify_paper_buys_safe()`（`on_signals` 末尾，所有池）；卖出走 `engine._notify_paper_sells_safe()`（`on_tick` 事务后按 `sold_details` 的 `pool` 分组，ATR 分腿与 legacy 全额都会收集）。消息格式由纯函数 `_format_paper_sell_message()` 生成（字段：卖出价/股数/金额/盈亏/出场原因中文/持有天数/战法/剩余现金），原因中文表 `_EXIT_REASON_CN`（含 `P6L_MA60_BREAK` → 「P6L 破 MA60（专属出场）」）。P6L 买入推送显示专属出场口径（不走固定止损/止盈）。开关：`notify_buys` / `notify_sells`（默认 true）+ 全局 `notification.enabled` + 企微总控；异常全吞不影响交易。战法白话标签见 `core/paper_trading/strategy_labels.py`（已含 `P6-01/02/03`、`P6L-01..04`）。测试：`tests/test_paper_notify.py`。
+
+### 6.4d 分池买入时间窗与全量买卖推送（v2026-12-21B）
+
+- **规则入口**：`core/paper_trading/entry_window.py` 的 `classify_pool_entry_minute/time(minute/time, pool)`；引擎 `on_signals` / `_execute_pending_generic` 按 pool 调用，**不再共用一个 11:00/14:30 门禁**。
+- **P3**：10:30–14:29（11:30–13:00 阻断）；之前/窗口外只入队，10:30 起按实时价执行。
+- **P4**：14:30–14:56（14:57 起停止新开仓，保留收盘竞价卖出）。
+- **P5**：次日 09:35 早盘二次验证通过后至 10:29；`pending_validation_status()` 只认「验证日=今天且源交易日=信号日」的文件；验证不可用 09:45 起兜底，明确「已剔除」则丢弃。
+- **P6 中线**：`p6_bridge.to_signal_rows()` 默认只输出 `entry.triggered=True`（已触发回踩 MA5/10/20）的候选；未触发保持待回踩，不以开盘价硬买；次日 09:26–10:29 执行。
+- **P6L**：盘后因子产物次日 09:26–10:29 首批可成交（通常 09:26）。
+- **P2 保持原规则**（11:00 前入队；11:00–14:30 常规；14:30–14:57 优先），本次不跟随 P3 改动。
+- **通知**：实际买入走 `_on_signals_tx` → `_notify_paper_buys_safe()`（含待执行成交分组）；卖出走 `sold_details` → `_notify_paper_sells_safe()`；开关 `notify_buys` / `notify_sells`（默认 true）+ 全局总闸 + 企微总控；网关呼叫测试 `tests/test_entry_window.py::test_buy_and_sell_wechat_gateway_receives_markdown`。
+- **规则版本**：`v2026-12-21B`；买入时段写 `entry_phase` 进入归因，报表保留 `p3_1030_1429` / `p4_1430_1457` / `p5_validation_0935_1029` / `open_0926_1029` 标签。
+- **回滚**：`paper_trading.entry_window_enabled: false` 回到旧 P5 队列兼容链路（不改变策略参数）；修改交易行为必须 bump `rule_version` + CHANGELOG + 冻结哈希。
 
 ### 6.5 每一次改动都要问的四个问题
 
@@ -1153,7 +1169,7 @@ python tools\config_snapshot.py --rollback <hash8>   # 从历史恢复（重启 
 | 半路换规则管旧仓 | 配对差分作废 | 卖出按持仓行自己的 `exit_mode` |
 | 熔断冷却只在内存 | 重启即绕过熔断 | 落 `cb_state.json` |
 | 监控挂主循环 | `LOOP_GAP 125.5s` → 止损漏检 | 独立线程 |
-| P5 用收盘价成交 | 前视偏差 | 待执行队列 + 次日竞价价 |
+| P5 用收盘价成交 | 前视偏差 | 待执行队列 + 次日 09:35 早盘验证后买入（09:45 兜底、最晚 10:29） |
 
 ### 12.5 统计层
 
@@ -1295,7 +1311,7 @@ python tools\config_snapshot.py --rollback <hash8>   # 从历史恢复（重启 
 
 **阶段 5 · 调度与对拍**
 
-- 定时：08:40 模拟盘初始化 → 09:26 P2 + P5 队列结算 → 交易时段 P3 每 150 秒 → 14:31/36/41/46/51 P4 → 15:05 结算 → 18:30 T+N 回填 → 19:45 同步 → 19:55 P1 → 20:05 P5 → 03:00 VACUUM。
+- 定时：08:40 模拟盘初始化 → 09:26 P2 + 分池待执行队列推进（P6 09:26–10:29 首批；P5 等 09:35 验证后至 10:29；P3 10:30–14:29；P4 14:30–14:56；P2 保留既有窗口）→ 交易时段 P3 每 150 秒 → 14:31/36/41/46/51 P4 → 15:05 结算 → 18:30 T+N 回填 → 19:45 同步 → 19:55 P1 → 20:05 P5 → 20:06/20:10 P6 中线生成/喂入 → 20:12/20:15 P6L 生成/喂入 → 03:00 VACUUM。
 - 对拍：跑白皮书 14.12 全清单，**全过才算行为等价**。
 
 ### 14.2 复刻时最容易写错的 12 个点（每一条都对应一个真实 bug）
