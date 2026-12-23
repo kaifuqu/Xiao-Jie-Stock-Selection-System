@@ -57,6 +57,9 @@ SKIP_EXCLUDED_DELISTING = "EXCLUDED_DELISTING"
 SKIP_COHORT_CLOSED = "COHORT_CLOSED"
 SKIP_ACCOUNT_PAUSED = "ACCOUNT_PAUSED"
 SKIP_DISABLED = "DISABLED"
+# 【2026-12-22 P1-5/P1-7】总仓位上限 / 流动性参与率闸门
+SKIP_GROSS_EXPOSURE = "SKIP_GROSS_EXPOSURE"
+SKIP_LIQUIDITY = "SKIP_LIQUIDITY"
 # 【P1 2026-11-30】卖出冷却（rebuy cooldown）：最近一次卖出仍在冷却窗口内 → 禁止重开仓。
 # 背景：30 秒监控 + 2.5 分钟扫描的频率下，止损卖出的票当日就被扫描信号买回，
 # 形成「卖出 → 回买 → 再止损」的手续费绞肉机。冷却后 skip_reason 形如
@@ -892,6 +895,20 @@ def compute_shares(
         _nav_hi = float(getattr(cfg, "fixed_amount_max", 60000.0) or 60000.0)
         _nav_ta = max(0.0, float(total_asset or 0.0))
         target = max(_nav_lo, min(_nav_hi, _nav_pct * _nav_ta))
+    # 【2026-12-22 P1-6】fixed_amount 与风险预算对齐（取 min）：
+    #   单票风险 = 目标金额 × 止损宽度；不得超过 risk_pct_per_trade% × 净值。
+    #   旧行为 fixed_amount 完全无视 0.6% 预算（5万×3%≈0.05% NAV，预算大量闲置）；
+    #   现在 target = min(target, 风险预算额)，文档口径与执行一致。
+    if bool(getattr(cfg, "fixed_amount_risk_cap", False)) and str(
+        getattr(cfg, "sizing_mode", "fixed_amount") or "fixed_amount"
+    ).strip().lower() == "fixed_amount":
+        try:
+            _stop_pct = abs(float(cfg.resolve_stop_loss_pct(code))) / 100.0
+            _risk_amt = float(getattr(cfg, "risk_pct_per_trade", 0.6)) / 100.0 * max(0.0, float(total_asset or 0.0))
+            if _stop_pct > 0.0 and _risk_amt > 0.0:
+                target = min(target, _risk_amt / _stop_pct)
+        except Exception:  # noqa: BLE001
+            pass
     board = board_of(code) if code else "main"
     lot = max(1, int(cfg.lot_size))
     min_buy = int(MIN_BUY_SHARES_BY_BOARD.get(board, lot))
@@ -1009,18 +1026,27 @@ def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, f
     cum_pnl = total - init_cap - sum(float(v) for k, v in _flows.items() if str(k) <= _td_norm)
     try:
         from core.paper_trading import twr as _twr2
-        _series = _twr2.compute_twr(list(reversed(store.load_equity_series(con, limit=10000))), _flows) if prev else []
+        # 【2026-12-22 审计修复】base_capital=init_cap：累计收益率从本金起算、含首日收益。
+        # 旧写法（base 不传）首行 cum 恒为 0 → 第 2 天 cum_return 退化为当日收益、
+        # 且首日收益被永久吞掉，与 cum_pnl 口径不一致。
+        _series = _twr2.compute_twr(
+            list(reversed(store.load_equity_series(con, limit=10000))),
+            _flows,
+            base_capital=init_cap,
+        ) if prev else []
         _prev_cum = float(_series[-1]["cum"]) if _series else 0.0
     except Exception:  # noqa: BLE001
         _prev_cum = 0.0
     cum_ret = (1.0 + _prev_cum) * (1.0 + daily_pct) - 1.0
-    # 回撤：相对历史峰值总资产
+    # 回撤：相对历史峰值总资产（含当日；新高日回撤恒为 0，且不允许正值）
     peak = init_cap
     for row in store.load_equity_series(con, limit=10000):
         ta = _f(row.get("total_asset"), 0.0)
         if ta > peak:
             peak = ta
-    drawdown = ((total - peak) / peak) if peak > 0 else 0.0
+    if total > peak:
+        peak = total
+    drawdown = min(0.0, (total / peak) - 1.0) if peak > 0 else 0.0
     pos_n = store.count_positions(con)
     day_trades = 0
     day_fee = 0.0
@@ -1086,6 +1112,23 @@ def _settle_trading_day(con: Any, trade_date: str, *, cfg: PaperTradingConfig, f
         store.ensure_known_capital_events(con)
     except Exception:  # noqa: BLE001
         pass
+    # 【2026-12-22 P0-3】基准对比：结算前用只读连接算好当日基准，直接写进行。
+    # 注意：绝不能把 index_daily 查询跑在写连接上——表缺失会令整条写事务 aborted。
+    try:
+        from data.db_core import get_read_conn
+        from core.paper_trading import benchmark as _bm
+        with get_read_conn(read_only=True) as _rcon:
+            _bv = _bm.values_for_date(_rcon, trade_date)
+        row["bench_close"] = _bv.get("bench_close")
+        row["bench_return"] = _bv.get("bench_return")
+        row["bench2_close"] = _bv.get("bench2_close")
+        row["bench2_return"] = _bv.get("bench2_return")
+        if _bv.get("bench_return") is not None:
+            row["excess_return"] = float(daily_pct) - float(_bv["bench_return"])
+        if _bv.get("bench2_return") is not None:
+            row["excess2_return"] = float(daily_pct) - float(_bv["bench2_return"])
+    except Exception as e:  # noqa: BLE001
+        _log.debug("[模拟盘] 基准取值失败（不影响结算）: %s", e)
     store.insert_or_update_equity(con, row)
     idx = int(acct.get("trading_day_index") or 0)
     if not prev or str(prev.get("trade_date")) < str(trade_date):
@@ -1209,6 +1252,18 @@ def _backfill_equity_gap_impl(
         _flows_rebuild = {}
     _cum_chain = 0.0
     _flow_cum = 0.0
+    # 【2026-12-22 审计修复】回填链的起点必须是「已有净值序列的累计值」（含首日收益），
+    # 否则缺口回填后累计收益同样从 0 起算、丢掉此前收益。
+    try:
+        from core.paper_trading import twr as _twr_seed
+        _existing = list(reversed(store.load_equity_series(con, limit=10000)))
+        if _existing:
+            _seed_series = _twr_seed.compute_twr(_existing, _flows_rebuild, base_capital=init_cap)
+            _cum_chain = float(_seed_series[-1]["cum"]) if _seed_series else 0.0
+            prev_total = _f(prev.get("total_asset"), 0.0) or init_cap
+            peak = max(peak, _f(_existing[-1].get("total_asset"), 0.0))
+    except Exception:  # noqa: BLE001
+        pass
 
     for d in dates:
         mv = 0.0
@@ -1230,7 +1285,9 @@ def _backfill_equity_gap_impl(
         cum_pnl = total - init_cap - _flow_cum
         _cum_chain = (1.0 + _cum_chain) * (1.0 + daily_pct) - 1.0
         cum_ret = _cum_chain
-        drawdown = ((total - peak) / peak) if peak > 0 else 0.0
+        if total > peak:
+            peak = total
+        drawdown = min(0.0, (total / peak) - 1.0) if peak > 0 else 0.0
         store.insert_or_update_equity(con, {
             "trade_date": d,
             "cash": cash,
@@ -2097,6 +2154,64 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             _record_skip(con, sig, reason=SKIP_LIMIT_UP, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
             skipped += 1
             continue
+        # 【2026-12-22 P1-8】涨停近价保护：现价距涨停价 < near% 且量能异常 → 视为买不到
+        try:
+            _near = max(0.0, float(getattr(cfg, "limit_up_near_pct", 0.2) or 0.0))
+            if _near > 0 and prev_close > 0 and not no_limit:
+                _limit_px = _limit_up_price(prev_close, code, sig.get("name"), no_limit=no_limit)
+                _vr = sig.get("vol_ratio")
+                _turn = sig.get("turnover_rate_f")
+                _hot = (_vr is not None and float(_vr) >= 3.0) or (_turn is not None and float(_turn) >= 15.0)
+                if _limit_px != float("inf") and _hot and price >= _limit_px * (1.0 - _near / 100.0) and price < _limit_px:
+                    _record_skip(con, sig, reason=f"{SKIP_LIMIT_UP}:near({price:.2f}~{_limit_px:.2f})",
+                                 pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                    skipped += 1
+                    continue
+        except Exception:  # noqa: BLE001
+            pass
+        # 【2026-12-22 P1-5】总仓位上限：组合总市值 + 本笔 ≤ max_gross_exposure_pct × 总资产
+        try:
+            _gmax = float(getattr(cfg, "max_gross_exposure_pct", 60.0) or 60.0)
+            if 0 < _gmax < 100 and total > 0 and exec_price > 0:
+                _exp_now = max(0.0, total - cash)
+                _room = _gmax / 100.0 * total - _exp_now
+                if _room <= 0:
+                    _record_skip(con, sig, reason=SKIP_GROSS_EXPOSURE, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                    skipped += 1
+                    continue
+                if exec_price * shares > _room:
+                    _lot = max(1, int(cfg.lot_size))
+                    _fit = int(int(_room // exec_price) // _lot) * _lot
+                    if _fit <= 0:
+                        _record_skip(con, sig, reason=SKIP_GROSS_EXPOSURE, pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                        skipped += 1
+                        continue
+                    shares = int(_fit)
+        except Exception:  # noqa: BLE001
+            pass
+        # 【2026-12-22 P1-7】流动性/冲击成本：参与率超限 → 跳过；参与率高 → 加滑点
+        # 注意：adv 查询必须走独立只读连接（写事务里表缺失会污染整条事务）。
+        if bool(getattr(cfg, "liquidity_enabled", True)):
+            try:
+                from core.paper_trading import liquidity as _lq
+                from data.db_core import get_read_conn
+                _lq_res = {"allowed": True, "reason": "", "slippage_addon_pct": 0.0}
+                with get_read_conn(read_only=True) as _rcon:
+                    _lq_res = _lq.evaluate(
+                        _rcon, code=code, trade_date=trade_date, price=exec_price, shares=int(shares),
+                        max_participation_pct=float(getattr(cfg, "liquidity_max_participation_pct", 1.0)),
+                        impact_coef=float(getattr(cfg, "liquidity_impact_coef", 0.5)),
+                        impact_cap_pct=0.5,
+                    )
+                if not _lq_res["allowed"]:
+                    _record_skip(con, sig, reason=f"{SKIP_LIQUIDITY}:{_lq_res['reason']}", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+                    skipped += 1
+                    continue
+                _addon = float(_lq_res.get("slippage_addon_pct") or 0.0)
+                if _addon > 0:
+                    exec_price = apply_slippage(price, "BUY", float(cfg.slippage_pct) + _addon)
+            except Exception as e:  # noqa: BLE001
+                _log.debug("[模拟盘] 流动性评估失败（放行）: %s", e)
         fee = compute_fee(
             price=exec_price,
             shares=shares,

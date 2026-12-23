@@ -294,6 +294,28 @@ def batch_precompute_inflow(
 
             avg_amount = float(tail5["amount"].mean()) if "amount" in tail5.columns else 0.0
 
+            # 【2026-12-22 P1-9】资金流替代口径：skip_moneyflow=true 时 net_main_amount 全空，
+            # 这里用"量价强度"给出正式替代指标并标注口径（下游打分表按 flow_proxy_score 使用，
+            # 报表必须读 flow_proxy_caliber 标注替代，不得当真实主力资金解释）。
+            has_net = False
+            try:
+                if "net_main_amount" in df.columns and pd.to_numeric(df["net_main_amount"], errors="coerce").abs().sum() > 0:
+                    has_net = True
+            except Exception:  # noqa: BLE001
+                has_net = False
+            _fp = {"score": None, "caliber": "", "note": ""}
+            try:
+                from core.paper_trading.flow_proxy import flow_strength as _fs
+
+                _last = df.iloc[-1]
+                _pct = float(_last["pct_chg"]) if "pct_chg" in df.columns else None
+                _vr = float(_last["vol_ratio"]) if "vol_ratio" in df.columns else None
+                _turn = float(_last["turnover_rate_f"]) if "turnover_rate_f" in df.columns else None
+                _amt_last = float(_last["amount"]) if "amount" in df.columns else None
+                _fp = _fs(_pct, _vr, _turn, amount=_amt_last, amount_avg=avg_amount)
+            except Exception:  # noqa: BLE001
+                pass
+
             out[ts_code] = {
                 "net_inflow_3d": net3,
                 "net_inflow_5d": net5,
@@ -302,6 +324,10 @@ def batch_precompute_inflow(
                 "flow_positive_days_10": flow_pos_10,
                 "avg_amount_5d": avg_amount,
                 "amount_wan_5d": avg_amount / 1e4,
+                "flow_proxy_score": _fp.get("score"),
+                "flow_proxy_caliber": _fp.get("caliber"),
+                "flow_proxy_note": _fp.get("note"),
+                "flow_data_missing": (not has_net),
             }
         except Exception as e:
             logger.debug(f"资金预计算失败 [{ts_code}]: {e}")

@@ -217,6 +217,14 @@ CREATE TABLE IF NOT EXISTS {TABLE_EQUITY} (
     cash_pct DOUBLE,
     risk_heat_pct DOUBLE,
     exit_mode VARCHAR,
+    -- 【2026-12-22 P0-3】基准对比：沪深300(bench) / 中证500(bench2)
+    --   bench_return = 当日指数收益（小数）；excess_return = equity.daily_pnl_pct − bench_return
+    bench_close DOUBLE,
+    bench_return DOUBLE,
+    excess_return DOUBLE,
+    bench2_close DOUBLE,
+    bench2_return DOUBLE,
+    excess2_return DOUBLE,
     created_at TIMESTAMP,
     PRIMARY KEY (account_id, trade_date)
 )
@@ -359,6 +367,13 @@ def _migrate_columns(con: Any) -> None:
         f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS cash_pct DOUBLE",
         f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS risk_heat_pct DOUBLE",
         f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS exit_mode VARCHAR",
+        # 净值侧：基准对比（2026-12-22 P0-3）
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS bench_close DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS bench_return DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS excess_return DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS bench2_close DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS bench2_return DOUBLE",
+        f"ALTER TABLE {TABLE_EQUITY} ADD COLUMN IF NOT EXISTS excess2_return DOUBLE",
     ):
         try:
             con.execute(ddl)

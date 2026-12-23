@@ -49,11 +49,18 @@ def compute_twr(
     equity_rows_asc: List[Dict[str, Any]],
     flows: Optional[Dict[str, float]] = None,
     stale_dates: Optional[Set[str]] = None,
+    base_capital: Optional[float] = None,
 ) -> List[Dict[str, Any]]:
     """按日计算 TWR 序列。equity_rows_asc 必须按 trade_date 升序。
 
     返回每行: {trade_date, nav, flow, r_t(小数), cum(小数), stale(bool)}。
-    首行为链起点（cum=0，不产生 r）。
+
+    base_capital（默认 None = 旧行为）：
+      · None：首行视为链起点（cum=0，首行收益不计入）——回放/验收口径不变；
+      · 给定正数：首行收益按 (nav − flow)/base_capital − 1 计入，累计收益率
+        从「本金」起算，与 cum_pnl 口径一致，**不会把首日收益吞掉**。
+        （2026-12-22 审计修复：原实现首行 cum 恒为 0，导致结算时 cum_return 在
+        第 2 天退化为当日收益、且永不含首日收益。）
     """
     flows = flows or {}
     stale: Set[str] = stale_dates if stale_dates is not None else KNOWN_STALE_DATES
@@ -61,6 +68,7 @@ def compute_twr(
     base_nav: Optional[float] = None
     prev_nav: Optional[float] = None
     cum = 0.0
+    seeded = False
     for row in equity_rows_asc:
         d = str(row.get("trade_date") or "").replace("-", "")
         try:
@@ -73,8 +81,15 @@ def compute_twr(
         if base_nav is None:
             base_nav = nav
             prev_nav = nav
-            out.append({"trade_date": d, "nav": nav, "flow": flow, "r_t": 0.0,
-                        "cum": 0.0, "stale": False, "is_base": True})
+            if base_capital is not None and float(base_capital) > 0:
+                r0 = (nav - flow) / float(base_capital) - 1.0
+                cum = r0
+                seeded = True
+                out.append({"trade_date": d, "nav": nav, "flow": flow, "r_t": r0,
+                            "cum": cum, "stale": False, "is_base": True})
+            else:
+                out.append({"trade_date": d, "nav": nav, "flow": flow, "r_t": 0.0,
+                            "cum": 0.0, "stale": False, "is_base": True})
             continue
         is_stale = d in stale
         if is_stale or prev_nav is None or prev_nav <= 0:

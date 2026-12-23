@@ -592,6 +592,9 @@ def insert_or_update_equity(con: Any, row: Dict[str, Any]) -> None:
         "position_count", "trade_count", "total_fee", "rule_version", "cohort_start",
         # 【2026-11-27】资金利用率 / 组合热度 / 出场口径
         "cash_pct", "risk_heat_pct", "exit_mode",
+        # 【2026-12-22 P0-3】基准对比（沪深300 / 中证500）
+        "bench_close", "bench_return", "excess_return",
+        "bench2_close", "bench2_return", "excess2_return",
         "created_at",
     ]
     data = dict(row)

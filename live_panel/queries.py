@@ -195,6 +195,46 @@ def overview() -> dict:
             "drawdown_pct": r[3], "daily_pnl_pct": r[4], "positions": r[5],
         } for r in eq_rows]
 
+        # 【2026-12-22 P0-3】基准对比（可选列：老快照可能没有 bench_* 列，缺失则留空）
+        bench_map = {}
+        try:
+            for r in _rows(con, """
+                select trade_date, bench_return, bench2_return
+                from paper_equity_daily order by trade_date
+            """):
+                bench_map[_dash(r[0])] = (r[1], r[2])
+        except Exception:  # noqa: BLE001
+            bench_map = {}
+        _ic = init_cap or 3_000_000
+        _cum_hs = 1.0
+        _cum_c5 = 1.0
+        _hit_hs = _hit_c5 = False
+        _bench_hs_pct = _bench_c5_pct = None
+        _peak = 0.0
+        for e in equity:
+            # 真·累计：用 total_asset/初始本金，避免历史 cum_return 列的口径问题
+            e["cum_return"] = (e["total_asset"] / _ic - 1.0) if (_ic and e["total_asset"]) else 0.0
+            # 回撤：滚动峰值口径（含当日），恒 ≤ 0；与治理停机阀（check_tuition_stop）同源，
+            # 避免展示历史错值（旧代码在创新高日会写出正回撤）。
+            _ta = e["total_asset"]
+            if _ta and _ta > _peak:
+                _peak = _ta
+            e["drawdown_pct"] = (((_ta - _peak) / _peak) if (_peak and _ta) else 0.0)
+            b1, b2 = bench_map.get(e["date"], (None, None))
+            if b1 is not None:
+                _cum_hs *= (1.0 + b1)
+                _hit_hs = True
+            if b2 is not None:
+                _cum_c5 *= (1.0 + b2)
+                _hit_c5 = True
+            e["bench_hs300_cum"] = (_cum_hs - 1.0) if _hit_hs else None
+            e["bench_csi500_cum"] = (_cum_c5 - 1.0) if _hit_c5 else None
+            e["excess_hs300_cum"] = (e["cum_return"] - e["bench_hs300_cum"]) if (e["bench_hs300_cum"] is not None) else None
+            if _hit_hs:
+                _bench_hs_pct = (_cum_hs - 1.0) * 100
+            if _hit_c5:
+                _bench_c5_pct = (_cum_c5 - 1.0) * 100
+
         # 最近开市日序列（降序，'YYYY-MM-DD'），用于计算持仓交易日数
         cal = [r[0] for r in _rows(con, """
             select trade_date from dim_trade_calendar
@@ -270,6 +310,11 @@ def overview() -> dict:
             "today_realized": round(today_realized, 2),
             "today_sells": sells_n,
             "mdd_pct": round(max_dd * 100, 2),
+            # 【2026-12-22 P0-3】基准与超额（累计，%）
+            "bench_hs300_pct": round(_bench_hs_pct, 3) if _bench_hs_pct is not None else None,
+            "bench_csi500_pct": round(_bench_c5_pct, 3) if _bench_c5_pct is not None else None,
+            "excess_hs300_pct": (round((total_asset / init_cap - 1) * 100 - _bench_hs_pct, 3)
+                                 if _bench_hs_pct is not None else None),
             "trading_day_index": day_no,
             "last_equity_date": _dash(last_eq_date),
             "latest_open": latest_open,

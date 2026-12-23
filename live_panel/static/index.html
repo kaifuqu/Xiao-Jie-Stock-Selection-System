@@ -750,7 +750,9 @@ function renderOverview(d){
   $("bTotalS").textContent = "现金 " + wan(d.cash) + " · 市值 " + wan(d.market_value);
   $("bCum").textContent = sign(d.cum_return_pct, 3) + "%";
   $("bCum").className = "v num " + pctCls(d.cum_return_pct);
-  $("bCumS").textContent = "初始 " + wan(d.initial_capital) + (d.trading_day_index != null ? " · 第 " + d.trading_day_index + " 个交易日" : "");
+  $("bCumS").textContent = "初始 " + wan(d.initial_capital) + (d.trading_day_index != null ? " · 第 " + d.trading_day_index + " 个交易日" : "")
+    + (d.bench_hs300_pct != null ? " · 沪深300 " + sign(d.bench_hs300_pct,2) + "% · 超额 " + sign(d.excess_hs300_pct,2) + "%" : "")
+    + (d.bench_csi500_pct != null ? " · 中证500 " + sign(d.bench_csi500_pct,2) + "%" : "");
 
   $("bToday").textContent = sign(d.today_realized, 0) + " 元";
   $("bToday").className = "v num " + pctCls(d.today_realized);

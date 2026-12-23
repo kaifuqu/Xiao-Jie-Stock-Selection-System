@@ -159,6 +159,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "risk_pct_per_trade": 0.6,          # 单笔最大风险占净值 %
     "portfolio_risk_pct": 6.0,          # 组合总热度上限（全部持仓同时在险的风险合计）%
     "max_position_pct": 10.0,           # 单票市值上限占净值 %（宽度太窄时兜底）
+    # 【2026-12-22 P1-5/6/7/8/9】组合与执行侧新增闸门（默认即启用；可被 config.yaml 覆盖）
+    "max_gross_exposure_pct": 60.0,     # 组合总市值/总资产上限 %（60 = 六成仓）
+    "fixed_amount_risk_cap": True,      # fixed_amount 与风险预算对齐（取 min）
+    "liquidity_enabled": True,          # 流动性/冲击成本闸
+    "liquidity_max_participation_pct": 1.0,   # 单笔占近 20 日成交额上限 %
+    "liquidity_impact_coef": 0.5,       # 参与率→额外滑点系数（百分点/1%参与率）
+    "limit_up_near_pct": 0.2,           # 涨停近价保护：距涨停 < 该% 且量能异常→视为买不到
+    "flow_proxy_enabled": True,         # 资金流替代口径（量价强度）标注开关
     # 【2026-11-27 兜底口径】ATR 不可得（历史 K 线不足 / ATR=0）时怎么办。
     #   legacy_fixed = 退回旧固定止损（-3% + 固定金额）：能继续交易，但这一笔的宽度
     #                  与波动无关，且必须用 exit_mode=atr_fallback 单独标记，归因不混账；
@@ -341,6 +349,18 @@ class PaperTradingConfig:
     risk_pct_per_trade: float = 0.6
     portfolio_risk_pct: float = 6.0
     max_position_pct: float = 10.0
+    # 【2026-12-22 P1-5】总仓位上限：组合总市值 / 总资产 ≤ 该比例（60 = 六成仓）
+    max_gross_exposure_pct: float = 60.0
+    # 【2026-12-22 P1-6】fixed_amount 与风险预算对齐：单票目标 = min(固定额, 风险预算额)
+    fixed_amount_risk_cap: bool = True
+    # 【2026-12-22 P1-7】流动性/冲击成本：参与率上限（占近20日成交额%）与冲击系数
+    liquidity_enabled: bool = True
+    liquidity_max_participation_pct: float = 1.0
+    liquidity_impact_coef: float = 0.5
+    # 【2026-12-22 P1-8】涨停封板近价保护：现价距涨停价 < near_pct% 且量能异常 → 视为买不到
+    limit_up_near_pct: float = 0.2
+    # 【2026-12-22 P1-9】资金流替代口径（量价强度）是否入打分标注
+    flow_proxy_enabled: bool = True
     # 仓位口径：fixed_amount（固定金额/只）| risk_budget（风险预算，见 DEFAULT_CONFIG 注释）
     sizing_mode: str = "fixed_amount"
     # ATR 不可得时的兜底：skip（不买）| legacy_fixed（退回旧固定止损，单独标记口径）
@@ -667,6 +687,14 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             fixed_amount_pct_nav=float(merged.get("fixed_amount_pct_nav", 0.0167) or 0.0167),
             fixed_amount_min=float(merged.get("fixed_amount_min", 40000.0) or 40000.0),
             fixed_amount_max=float(merged.get("fixed_amount_max", 60000.0) or 60000.0),
+            # 【2026-12-22 P1】组合/执行侧新增闸门（可被 config.yaml 覆盖）
+            max_gross_exposure_pct=_safe_pos(merged.get("max_gross_exposure_pct", 60.0), 60.0, 0.0, 100.0),
+            fixed_amount_risk_cap=bool(merged.get("fixed_amount_risk_cap", True)),
+            liquidity_enabled=bool(merged.get("liquidity_enabled", True)),
+            liquidity_max_participation_pct=_safe_pos(merged.get("liquidity_max_participation_pct", 1.0), 1.0, 0.01, 100.0),
+            liquidity_impact_coef=_safe_pos(merged.get("liquidity_impact_coef", 0.5), 0.5, 0.0, 20.0),
+            limit_up_near_pct=_safe_pos(merged.get("limit_up_near_pct", 0.2), 0.2, 0.0, 10.0),
+            flow_proxy_enabled=bool(merged.get("flow_proxy_enabled", True)),
             temp_score_band_mode=str(merged.get("temp_score_band_mode", "enforce") or "enforce").strip().lower(),
             temp_score_band_lo_pct=float(merged.get("temp_score_band_lo_pct", 20.0) or 20.0),
             temp_score_band_hi_pct=float(merged.get("temp_score_band_hi_pct", 90.0) or 90.0),
