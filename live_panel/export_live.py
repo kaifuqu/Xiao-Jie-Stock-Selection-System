@@ -214,21 +214,14 @@ def refresh(force: bool = False) -> dict:
 
         alive = daemon_alive()
         shadow_id = device = None
-        src_db = SRC_DB
-        if alive:
-            try:
-                shadow_id, device = _create_shadow()
-                src_db = device + _drive_relative(SRC_DB)
-                meta["source"] = "vss"
-            except Exception as exc:
-                logger.warning("vss path failed: %s", exc)
-                meta["error"] = f"vss: {exc}"
 
         tmp = LIVE_DB + ".refresh.tmp"
         tmp_wal = tmp + ".wal"
-        try:
-            shutil.copyfile(src_db, tmp)
-            wal_src = src_db + ".wal"
+
+        def _try_copy(src_path: str) -> None:
+            """从 src_path 复制 db(+wal) 到 tmp，并 checkpoint/原子替换到 LIVE_DB。失败抛异常。"""
+            shutil.copyfile(src_path, tmp)
+            wal_src = src_path + ".wal"
             meta["wal_copied"] = os.path.exists(wal_src)
             if meta["wal_copied"]:
                 shutil.copyfile(wal_src, tmp_wal)
@@ -240,15 +233,35 @@ def refresh(force: bool = False) -> dict:
                         os.unlink(leftover)
                     except OSError:
                         pass
-            meta.update(ok=True, daemon_alive=alive,
-                        db_mb=round(os.path.getsize(LIVE_DB) / 1048576.0, 1),
-                        elapsed_s=round(time.time() - t0, 1))
-            if meta["source"] == "none":
-                meta["source"] = "direct"
-        except Exception as exc:
-            logger.warning("snapshot refresh failed: %s", exc)
-            meta.setdefault("error", "")
-            meta["error"] = (meta["error"] + f"; copy: {exc}").strip("; ")
+
+        # 【2026-12-23 稳健化】先试廉价直拷（daemon 未占库时最快）；一旦因主库被独占
+        # （daemon 写锁 / 其它进程 / 心跳未刷新导致 daemon_alive 误判）而失败，自动升级到
+        # VSS 卷影副本（对任何持有者都无感）。这样"采集 + 看板"能长期并存，不再依赖
+        # daemon_alive 的时序判断。
+        errs = []
+        ok = False
+        try:
+            _try_copy(SRC_DB)
+            meta["source"] = "direct"
+            ok = True
+        except Exception as exc_direct:
+            errs.append(f"direct: {exc_direct}")
+            logger.warning("direct copy failed (%s) -> 升级 VSS 卷影副本", exc_direct)
+            try:
+                shadow_id, device = _create_shadow()
+                _try_copy(device + _drive_relative(SRC_DB))
+                meta["source"] = "vss"
+                ok = True
+            except Exception as exc_vss:
+                errs.append(f"vss: {exc_vss}")
+                logger.warning("vss copy failed: %s", exc_vss)
+            finally:
+                if shadow_id:
+                    _delete_shadow(shadow_id)
+                    shadow_id = None
+
+        if not ok:
+            meta["error"] = "; ".join(errs)
             for leftover in (tmp, tmp_wal):
                 try:
                     os.unlink(leftover)
@@ -257,11 +270,12 @@ def refresh(force: bool = False) -> dict:
             old = read_meta()
             old.update(ok=bool(os.path.exists(LIVE_DB)), refresh_error=meta["error"])
             _write_meta(old)
+            logger.warning("snapshot refresh failed: %s", meta["error"])
             return old
-        finally:
-            if shadow_id:
-                _delete_shadow(shadow_id)
 
+        meta.update(ok=True, daemon_alive=alive,
+                    db_mb=round(os.path.getsize(LIVE_DB) / 1048576.0, 1),
+                    elapsed_s=round(time.time() - t0, 1))
         _write_meta(meta)
         return meta
 

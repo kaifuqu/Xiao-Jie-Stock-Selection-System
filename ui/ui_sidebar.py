@@ -939,15 +939,31 @@ def render_data_foundation_expander():
                 )
                 try:
                     # [V26.88+9-29 ST-DL-N] 改用「库起点」语义查询缺失，避免误报项目上线前的远古老日期。
+                    # 【2026-12-23】捕获内部诊断：success=False 有 4 种原因（库文件锁/Token 未初始化/日历空/异常），
+                    # 旧版一律显示「无法连接 Tushare」会误导——实测 token/网络正常时，真实原因常是
+                    # duckdb 主库被守护进程独占（单写者），UI 读不到库。这里据此如实提示。
+                    _diag_log: list = []
                     success, missing_dates = data_fetcher.check_data_completeness_with_db_origin(
                         max_days=int(getattr(constants, "MAX_DAYS", 150) or 150),
-                        status_callback=lambda m: None,
+                        status_callback=lambda m: _diag_log.append(str(m)),
                     )
                     if success:
                         st.session_state["missing_dates"] = missing_dates
                         st.session_state["query_done"] = True
                     else:
-                        st.error("❌ 无法连接 Tushare，请检查网络或 Token。")
+                        _diag = " | ".join(_diag_log) if _diag_log else ""
+                        if ("文件锁" in _diag) or ("独占" in _diag) or ("只读连接" in _diag) or ("already open" in _diag):
+                            st.warning("⚠️ 主库 quant_data.duckdb 正被另一进程（auto_sniper_daemon 守护进程）独占"
+                                       "（DuckDB 单写者）。这不是 Tushare 问题：请先停掉守护进程再用本界面，"
+                                       "或等快照库刷新后重试。")
+                        elif ("Tushare 未初始化" in _diag) or ("Token" in _diag):
+                            st.error("❌ Tushare 未初始化，请检查 config.yaml 的 tushare.token 或 TUSHARE_TOKEN。")
+                        elif _diag:
+                            st.error(f"❌ 完整性检查未通过：{_diag}")
+                        else:
+                            st.error("❌ 完整性检查未通过（未返回详细原因）。")
+                        if _diag:
+                            st.code(_diag, language="log")
                         st.session_state["missing_dates"] = []
                         st.session_state["query_done"] = False
                 except DataFetchCriticalError as e:
