@@ -2179,6 +2179,46 @@ def _job_p6_longterm_build() -> None:
     _ensure_p6_longterm_artifact_for_today()
 
 
+_P6_PUSH_MEMO: "Dict[str, Any]" = {}
+
+
+def _p6_push_list_cfg() -> "Tuple[bool, int]":
+    """config.yaml: paper_trading.p6_push_list_enabled / p6_push_list_top_n，按日缓存。"""
+    today8 = _now_bj().strftime("%Y%m%d")
+    if _P6_PUSH_MEMO.get("day") == today8:
+        return bool(_P6_PUSH_MEMO.get("on")), int(_P6_PUSH_MEMO.get("top_n") or 15)
+    on = True
+    top_n = 15
+    try:
+        from core.config_manager import _load_yaml_raw
+
+        sec = (_load_yaml_raw() or {}).get("paper_trading") or {}
+        if isinstance(sec, dict):
+            if "p6_push_list_enabled" in sec:
+                on = bool(sec.get("p6_push_list_enabled"))
+            try:
+                top_n = int(sec.get("p6_push_list_top_n", 15) or 15)
+            except (TypeError, ValueError):
+                top_n = 15
+    except Exception as e:  # noqa: BLE001
+        logger.debug("p6推送: 读取配置失败(按默认开): %s", e)
+    _P6_PUSH_MEMO["day"] = today8
+    _P6_PUSH_MEMO["on"] = on
+    _P6_PUSH_MEMO["top_n"] = top_n
+    return on, top_n
+
+
+def _push_p6_list(pool_key: str, rows: "List[Dict[str, Any]]") -> None:
+    """P6 选中名单推企微（复用 P5 的 _push_top_scores；空名单不推；异常隔离）。"""
+    on, top_n = _p6_push_list_cfg()
+    if not on or not rows:
+        return
+    try:
+        _push_top_scores(pool_key, rows, top_n)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("[P6推送] %s 失败(已吞): %s", pool_key, e)
+
+
 def _job_paper_p6_feed() -> None:
     """20:10 P6 中线池 → 模拟盘买入（读 data/runtime/p6_midterm 最新产物；异常隔离）。
 
@@ -2197,6 +2237,16 @@ def _job_paper_p6_feed() -> None:
         paper_on_p6_signals_safe()
     except Exception as e:
         logger.warning("[P6中线池] 喂入异常（已吞）: %s", e)
+    # 【2026-12-24】P6 中线选中名单推企微（读当日产物；异常隔离，不影响喂入）
+    try:
+        from core.paper_trading import p6_bridge
+
+        _rep = p6_bridge.latest_artifact()
+        if _rep:
+            _rows = p6_bridge.to_signal_rows(_rep, include_waiting=True)
+            _push_p6_list("p6_midterm", _rows)
+    except Exception as e:
+        logger.debug("[P6中线池] 名单推送失败（已吞）: %s", e)
 
 
 def _job_paper_p6_longterm_feed() -> None:
@@ -2217,6 +2267,16 @@ def _job_paper_p6_longterm_feed() -> None:
         paper_on_p6_longterm_signals_safe()
     except Exception as e:
         logger.warning("[P6长线池] 喂入异常（已吞）: %s", e)
+    # 【2026-12-24】P6 中长期选中名单推企微（读当日产物；异常隔离，不影响喂入）
+    try:
+        from core.paper_trading import p6_longterm_bridge
+
+        _rep = p6_longterm_bridge.latest_artifact()
+        if _rep:
+            _rows = p6_longterm_bridge.to_signal_rows(_rep)
+            _push_p6_list("p6_longterm", _rows)
+    except Exception as e:
+        logger.debug("[P6长线池] 名单推送失败（已吞）: %s", e)
 
 
 # ---- 历史买入补推（一次性，幂等）----
@@ -5897,6 +5957,56 @@ def _job_pool_leaderboard_push_morning() -> None:
         return False
 
 
+def _job_reconcile_push() -> None:
+    """次日早盘后推一条「推送 vs 成交 偏差摘要」到企微，并落每日对账产物（只读库、不碰交易）。
+
+    触发点：09:40（P6L 09:26、P5 09:35 结算之后），按日去重；异常全吞，不影响主链路。
+    """
+    if _maintenance_mode_skip("对账偏差摘要"):
+        return
+    if not _barrier_trading_day_or_skip("对账偏差摘要"):
+        return
+    today = _now_bj().strftime("%Y%m%d")
+    st = _read_pipeline_state()
+    if str(st.get("last_reconcile_push_date", "") or "") == today:
+        logger.info("[对账摘要] 今日已推送，跳过 date=%s", today)
+        return
+    try:
+        from core.paper_trading import reconcile as _rec
+        from core.paper_trading import store as _store
+
+        @_store.write_transaction
+        def _tx(con: Any) -> Any:
+            dates = _rec.recent_signal_dates(con, n=3)
+            return dates, _rec.compute(con, dates)
+
+        dates, items = _tx()
+        body = _rec.to_markdown(items, title=f"推送 vs 成交偏差摘要 {today}")
+        try:
+            import json
+            import os
+
+            _dir = os.path.join("data", "runtime", "reconcile")
+            os.makedirs(_dir, exist_ok=True)
+            with open(os.path.join(_dir, f"{today}.json"), "w", encoding="utf-8") as _f:
+                json.dump({"date": today, "signal_dates": dates, "items": items},
+                          _f, ensure_ascii=False, indent=2, default=str)
+        except Exception as _e_art:  # noqa: BLE001
+            logger.debug("[对账摘要] 落产物失败(已吞): %s", _e_art)
+        en, url = _notification_url_and_enabled()
+        if en and url:
+            try:
+                from core.notification_gateway import get_wechat_gateway
+
+                get_wechat_gateway(url).push_markdown_async(body)
+            except Exception as _e_push:  # noqa: BLE001
+                logger.debug("[对账摘要] 企微推送失败(已吞): %s", _e_push)
+        _write_pipeline_state_patch(last_reconcile_push_date=today)
+        logger.info("[对账摘要] 已生成并推送 date=%s items=%d", today, len(items))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("[对账摘要] 异常(已吞): %s", e)
+
+
 def register_schedules() -> None:
     # 北京时间任务分发器（与系统本地时区解耦）：每秒 tick，内部按北京时间 HH:MM 触发。
     schedule.every(1).seconds.do(_tick_bj_daily_scheduler)
@@ -5984,6 +6094,8 @@ def register_schedules() -> None:
     # 09:05：早盘版盘后榜，开盘前可据此调整当日关注方向。
     _register_bj_daily("18:45", _job_pool_leaderboard_push, "战法效果榜推送", catchup_minutes=120)
     _register_bj_daily("09:05", _job_pool_leaderboard_push_morning, "战法榜早盘推送", catchup_minutes=60)
+    # 【2026-12-24】09:40 推送「推送 vs 成交 偏差摘要」到企微，并落每日对账产物（P6L 09:26 / P5 09:35 结算之后）。
+    _register_bj_daily("09:40", _job_reconcile_push, "对账偏差摘要", catchup_minutes=120)
 
 
 def _sniper_global_excepthook(exc_type, exc_value, exc_tb):

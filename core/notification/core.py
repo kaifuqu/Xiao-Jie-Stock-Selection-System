@@ -144,6 +144,8 @@ _POOL_ALERT_TITLES = {
     "p3": ("🚨", "P3盘中防守"),
     "p4": ("🚨", "P4尾盘盲狙"),
     "p5": ("🌙", "P5盘后真龙"),
+    "p6_midterm": ("🧭", "P6中线趋势"),
+    "p6_longterm": ("🏛️", "P6中长期"),
 }
 
 _gateway_singleton: Optional["WechatNotificationGateway"] = None  # noqa: F821

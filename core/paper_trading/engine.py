@@ -2877,13 +2877,16 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
         dropped_price: List[Dict[str, Any]] = []
         for it in items:
             code = str(it["code"])
-            px = float(pm.get(code) or 0.0)
+            # 【2026-12-24 修复 P6L 未决】队列里 code 可能带 .SH/.SZ 后缀（p6_longterm 存全码），
+            # 而行情快照/pm 的 key 是 6 位裸码。查价一律裸码兜底，避免 pm.get 取空 → px<=0 → 永久 PENDING。
+            code6 = code.split(".")[0][:6]
+            px = float(pm.get(code) or pm.get(code6) or 0.0)
             if px <= 0:
                 continue
             raw_px = float(it.get("price_raw") or 0.0)
-            open_px = float(open_map.get(code) or 0.0)
-            pre_px = float(pre_map.get(code) or 0.0)
-            vwap = float(vwap_map.get(code) or 0.0)
+            open_px = float(open_map.get(code) or open_map.get(code6) or 0.0)
+            pre_px = float(pre_map.get(code) or pre_map.get(code6) or 0.0)
+            vwap = float(vwap_map.get(code) or vwap_map.get(code6) or 0.0)
             p = str(it.get("pool_key") or "")
             # ① 不追高：锚优先当日开盘价，其次昨收，再退信号入队价（精确「现价 ≤ 开盘×(1+3%)」）
             chase_ref = open_px if open_px > 0 else (pre_px if pre_px > 0 else raw_px)
