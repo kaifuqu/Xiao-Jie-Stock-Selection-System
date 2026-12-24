@@ -2828,17 +2828,50 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                     "window_dropped": 0, "reason": "NONE_READY"}
 
         pm = dict(price_map or {})
-        missing = [str(it["code"]) for it in items if float(pm.get(str(it["code"])) or 0.0) <= 0]
-        if missing:
+        open_map: Dict[str, float] = {}
+        pre_map: Dict[str, float] = {}
+        vwap_map: Dict[str, float] = {}
+        # 【2026-12-24 入场时机精确化】对所有待执行票抓全量快照，取当日开盘价/昨收/成交额+量算 VWAP。
+        # fetch_realtime_batch 三源均返回 open/high/low/pre_close/volume/amount（volume=股, amount=元）。
+        _all_codes = [str(it["code"]) for it in items]
+        try:
+            from data.api_fetcher import fetch_realtime_batch
+            rt = fetch_realtime_batch(_all_codes) or {}
+        except Exception as e:  # noqa: BLE001
+            rt = {}
+            _log.warning("[模拟盘][待执行] 全量实时快照抓取失败（保留队列）: %s", e)
+        for code, q in (rt or {}).items():
+            code = str(code)
+            if not isinstance(q, dict):
+                continue
+            px = _f(q.get("price"), 0.0)
+            if px > 0:
+                pm.setdefault(code, px)  # price_map 已有的以它为准，缺失才补
+            op = _f(q.get("open"), 0.0)
+            if op > 0:
+                open_map[code] = op
+            pre = _f(q.get("pre_close"), 0.0)
+            if pre > 0:
+                pre_map[code] = pre
+            amt = _f(q.get("amount"), 0.0)
+            vol = _f(q.get("volume"), 0.0)
+            if amt > 0 and vol > 0:
+                vwap_map[code] = amt / vol  # amount(元)/volume(股) = 元/股
+
+        # 入场时机参数
+        pullback_confirm = bool(getattr(c, "entry_pullback_confirm", True))
+        pullback_mode = str(getattr(c, "entry_pullback_mode", "shadow") or "shadow").strip().lower()
+        ma5_tol = float(getattr(c, "entry_pullback_ma5_tol_pct", 2.0) or 2.0)
+        use_ma5 = bool(getattr(c, "entry_pullback_use_ma5", False))
+        vwap_confirm = bool(getattr(c, "entry_vwap_confirm", True))
+        vwap_tol = float(getattr(c, "entry_vwap_tol_pct", 0.0) or 0.0)
+        chase_all_pools = bool(getattr(c, "entry_chase_all_pools", False))
+        ma5_map: Dict[str, float] = {}
+        if pullback_confirm and use_ma5:
             try:
-                from data.api_fetcher import fetch_realtime_batch
-                rt = fetch_realtime_batch(missing) or {}
-                for code, q in rt.items():
-                    px = float((q or {}).get("price") or 0.0)
-                    if px > 0:
-                        pm[str(code)] = px
+                ma5_map = _load_ma_map(None, _all_codes, trade_date, 5) or {}
             except Exception as e:  # noqa: BLE001
-                _log.warning("[模拟盘][待执行] 实时报价补齐失败（保留队列）: %s", e)
+                _log.debug("[模拟盘][待执行] MA5 取数失败（回踩确认跳过）: %s", e)
 
         ready: List[Dict[str, Any]] = []
         dropped_price: List[Dict[str, Any]] = []
@@ -2848,11 +2881,33 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
             if px <= 0:
                 continue
             raw_px = float(it.get("price_raw") or 0.0)
+            open_px = float(open_map.get(code) or 0.0)
+            pre_px = float(pre_map.get(code) or 0.0)
+            vwap = float(vwap_map.get(code) or 0.0)
             p = str(it.get("pool_key") or "")
-            if (p not in _ew.NEXT_DAY_POOLS and raw_px > 0
-                    and px > raw_px * (1.0 + max_chase / 100.0)):
+            # ① 不追高：锚优先当日开盘价，其次昨收，再退信号入队价（精确「现价 ≤ 开盘×(1+3%)」）
+            chase_ref = open_px if open_px > 0 else (pre_px if pre_px > 0 else raw_px)
+            if (p not in _ew.NEXT_DAY_POOLS or chase_all_pools) and chase_ref > 0 \
+                    and px > chase_ref * (1.0 + max_chase / 100.0):
+                it["_drop_reason"] = f"ENTRY_PRICE_CHASE>{max_chase:g}%"
                 dropped_price.append(it)
                 continue
+            # ② 回踩确认（100% 精确口径）：现价须 ≤ VWAP（可叠加 MA5），全池；shadow 只记录不拦
+            ref = None
+            if vwap_confirm and vwap > 0:
+                ref = vwap * (1.0 + vwap_tol / 100.0)
+            if use_ma5:
+                ma5 = float(ma5_map.get(code) or 0.0)
+                if ma5 > 0:
+                    r2 = ma5 * (1.0 + ma5_tol / 100.0)
+                    ref = r2 if ref is None else min(ref, r2)
+            if pullback_confirm and ref is not None and px > ref + 1e-9:
+                if pullback_mode == "enforce":
+                    it["_drop_reason"] = "ENTRY_NO_PULLBACK>VWAP_MA5"
+                    dropped_price.append(it)
+                    continue
+                _log.info("[模拟盘][待执行][回踩·shadow] %s 现价%.3f > ref%.3f(vwap=%.3f ma5=%.3f) 放行",
+                          code, px, ref, vwap, float(ma5_map.get(code) or 0.0))
             ready.append({**it, "exec_price_hint": px})
 
         if not ready:
@@ -2860,7 +2915,7 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
             def _mark_price_drop(con: Any) -> None:
                 for it in dropped_price:
                     store.update_pending_signal(con, str(it["pending_id"]), status="DROPPED",
-                                                drop_reason=f"ENTRY_PRICE_CHASE>{max_chase:g}%")
+                                                drop_reason=str(it.get("_drop_reason") or f"ENTRY_PRICE_CHASE>{max_chase:g}%"))
             if dropped_price:
                 _mark_price_drop()
             return {"executed": 0,

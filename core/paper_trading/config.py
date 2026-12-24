@@ -73,6 +73,14 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "ma_late_check_time": "14:55",
     "ma20_late_check_minute": 890,     # 【2026-12-24】MA20 破位尾盘检查时点(14:50=890)，此前破线不卖
     "ma_bear_filter_enabled": True,    # 【2026-12-24】均线空头排列(MA5<MA10<MA20)一律不买入
+    # 【2026-12-24 入场时机优化】不追高 + 回踩确认（作用于待执行器 _execute_pending_generic）
+    "entry_pullback_confirm": True,    # 回踩确认总开关：现价须回到 MA5×(1+tol) 之内才买
+    "entry_pullback_mode": "shadow",   # shadow=只记录不拦（先观察）| enforce=真拦
+    "entry_pullback_ma5_tol_pct": 2.0, # 回踩确认容差（%）：现价 ≤ MA5×(1+该%)
+    "entry_chase_all_pools": False,    # 是否把"不追高"也套到 P5/P6 次日池（默认放行隔夜跳空）
+    "entry_vwap_confirm": True,        # 回踩确认用 VWAP（现价 ≤ 当日成交均价 = amount/volume）
+    "entry_vwap_tol_pct": 0.0,         # VWAP 容差（%）：现价 ≤ VWAP×(1+该%)
+    "entry_pullback_use_ma5": False,   # 是否叠加 MA5 做回踩参照（默认只用 VWAP，严格"≤VWAP"口径）
     # 【2026-12-18 P6L 专属】按 strategy_id 生效：只对 P6L-0x 仓位按 MA60 破位清仓，
     # 其它池（P2–P5、旧 P6 中线）完全不受影响。缺 MA60 数据时不触发（不误杀）。
     "p6l_ma60_exit_enabled": True,
@@ -308,6 +316,13 @@ class PaperTradingConfig:
     ma_late_check_time: str = "14:55"
     ma20_late_check_minute: int = 890
     ma_bear_filter_enabled: bool = True
+    entry_pullback_confirm: bool = True
+    entry_pullback_mode: str = "shadow"
+    entry_pullback_ma5_tol_pct: float = 2.0
+    entry_chase_all_pools: bool = False
+    entry_vwap_confirm: bool = True
+    entry_vwap_tol_pct: float = 0.0
+    entry_pullback_use_ma5: bool = False
     # 【2026-12-18 P6L 专属】按 strategy_id 生效的 MA60 破位出场（只影响 P6L-0x 仓位）
     p6l_ma60_exit_enabled: bool = True
     p6l_ma60_period: int = 60
@@ -648,6 +663,18 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             ma_late_check_time=str(merged.get("ma_late_check_time", "14:55") or "14:55").strip(),
             ma20_late_check_minute=int(_safe_pos(merged.get("ma20_late_check_minute", 890), 890, 0, 1159)),
             ma_bear_filter_enabled=bool(merged.get("ma_bear_filter_enabled", True)),
+            entry_pullback_confirm=bool(merged.get("entry_pullback_confirm", True)),
+            entry_pullback_mode=(
+                str(merged.get("entry_pullback_mode", "shadow") or "shadow").strip().lower()
+                if str(merged.get("entry_pullback_mode", "shadow") or "shadow").strip().lower()
+                in ("shadow", "enforce")
+                else "shadow"
+            ),
+            entry_pullback_ma5_tol_pct=_safe_pos(merged.get("entry_pullback_ma5_tol_pct", 2.0), 2.0, 0.0, 30.0),
+            entry_chase_all_pools=bool(merged.get("entry_chase_all_pools", False)),
+            entry_vwap_confirm=bool(merged.get("entry_vwap_confirm", True)),
+            entry_vwap_tol_pct=_safe_pos(merged.get("entry_vwap_tol_pct", 0.0), 0.0, 0.0, 30.0),
+            entry_pullback_use_ma5=bool(merged.get("entry_pullback_use_ma5", False)),
             stop_loss_by_board=safe_board,
             enforce_t_plus_1=bool(merged.get("enforce_t_plus_1")),
             lot_size=int(merged.get("lot_size", 100)),
