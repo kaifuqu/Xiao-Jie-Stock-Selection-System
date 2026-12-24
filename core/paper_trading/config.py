@@ -71,6 +71,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "ma_break_exit_period": 20,
     "ma10_late_exit_period": 10,
     "ma_late_check_time": "14:55",
+    "ma20_late_check_minute": 890,     # 【2026-12-24】MA20 破位尾盘检查时点(14:50=890)，此前破线不卖
+    "ma_bear_filter_enabled": True,    # 【2026-12-24】均线空头排列(MA5<MA10<MA20)一律不买入
     # 【2026-12-18 P6L 专属】按 strategy_id 生效：只对 P6L-0x 仓位按 MA60 破位清仓，
     # 其它池（P2–P5、旧 P6 中线）完全不受影响。缺 MA60 数据时不触发（不误杀）。
     "p6l_ma60_exit_enabled": True,
@@ -137,11 +139,12 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "exit_mode": "legacy",              # legacy | atr
     "atr_period": 14,                   # Wilder ATR 周期（只用买入日之前的 bar）
     "atr_k_stop": 1.2,                  # 止损宽度 = k × ATR%（海龟 2N 的紧档，A股 T+1 适配）
-    "stop_cap_pct": 4.5,                # 止损宽度上限（%）：封顶时落 capped=1 标记
+    "stop_cap_pct": 7.0,                # 止损宽度上限（%）：封顶时落 capped=1 标记【2026-12-24】4.5→7.0 放宽高波动票
+    "stop_cap_atr_mult": 0.9,           # ATR 自适应封顶：上限 = max(stop_cap_pct, k×ATR%)，高波动票止损不被压过紧
     "min_stop_width_pct": 1.0,          # 止损宽度下限（%）：< 此值视为数据异常拒绝开仓
     "atr_min_bars": 15,                 # ATR 可用最少历史 bar 数；不足则拒绝开仓
-    "leg1_r": 0.8,                      # 第一腿触发（R 倍数）
-    "leg2_r": 1.5,                      # 第二腿触发（R 倍数）
+    "leg1_r": 1.0,                      # 第一腿触发（R 倍数）【2026-12-24】0.8→1.0 止盈略微抬高
+    "leg2_r": 2.0,                      # 第二腿触发（R 倍数）【2026-12-24】1.5→2.0 强势余仓跑得更远
     "leg1_frac": 0.3333,                # 第一腿卖出比例
     "leg2_frac": 0.3333,                # 第二腿卖出比例
     "breakeven_fee_pct": 0.5,           # 保本线加的来回费用（%）
@@ -155,7 +158,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     #   risk_budget  = 新口径：股数 = min(单票标准槽位, 单笔风险上限, 剩余组合热度, 单票市值上限)
     #                  即「风险决定上限、槽位决定常态」—— 既保证战法横向可比（槽位一致），
     #                  又保证低波动/高波动票的单笔风险都不越预算（这是专业台子的做法）。
-    "sizing_mode": "fixed_amount",      # fixed_amount | risk_budget
+    "sizing_mode": "risk_budget",       # fixed_amount | risk_budget【2026-12-24】切风险预算：止损放宽时每笔风险不变
     "risk_pct_per_trade": 0.6,          # 单笔最大风险占净值 %
     "portfolio_risk_pct": 6.0,          # 组合总热度上限（全部持仓同时在险的风险合计）%
     "max_position_pct": 10.0,           # 单票市值上限占净值 %（宽度太窄时兜底）
@@ -303,6 +306,8 @@ class PaperTradingConfig:
     ma_break_exit_period: int = 20
     ma10_late_exit_period: int = 10
     ma_late_check_time: str = "14:55"
+    ma20_late_check_minute: int = 890
+    ma_bear_filter_enabled: bool = True
     # 【2026-12-18 P6L 专属】按 strategy_id 生效的 MA60 破位出场（只影响 P6L-0x 仓位）
     p6l_ma60_exit_enabled: bool = True
     p6l_ma60_period: int = 60
@@ -334,11 +339,12 @@ class PaperTradingConfig:
     exit_mode: str = "legacy"
     atr_period: int = 14
     atr_k_stop: float = 1.2
-    stop_cap_pct: float = 4.5
+    stop_cap_pct: float = 7.0
+    stop_cap_atr_mult: float = 0.9
     min_stop_width_pct: float = 1.0
     atr_min_bars: int = 15
-    leg1_r: float = 0.8
-    leg2_r: float = 1.5
+    leg1_r: float = 1.0
+    leg2_r: float = 2.0
     leg1_frac: float = 0.3333
     leg2_frac: float = 0.3333
     breakeven_fee_pct: float = 0.5
@@ -362,7 +368,7 @@ class PaperTradingConfig:
     # 【2026-12-22 P1-9】资金流替代口径（量价强度）是否入打分标注
     flow_proxy_enabled: bool = True
     # 仓位口径：fixed_amount（固定金额/只）| risk_budget（风险预算，见 DEFAULT_CONFIG 注释）
-    sizing_mode: str = "fixed_amount"
+    sizing_mode: str = "risk_budget"
     # ATR 不可得时的兜底：skip（不买）| legacy_fixed（退回旧固定止损，单独标记口径）
     atr_unavailable_action: str = "skip"
     max_per_sector: int = 3
@@ -437,14 +443,15 @@ class PaperTradingConfig:
         self.ma_late_check_minute = _parse_hhmm(self.ma_late_check_time, 895)
         # 【2026-11-27】出场阶梯 v3 派生比例（负数/越界一律回落安全默认，
         # 因为这里任何一个值写错都会直接改交易行为，不能静默生效）
-        self.stop_cap_ratio = _safe_pos(self.stop_cap_pct, 4.5, 0.1, 30.0) / 100.0
+        self.stop_cap_ratio = _safe_pos(self.stop_cap_pct, 7.0, 0.1, 30.0) / 100.0
+        self.stop_cap_atr_mult = _safe_pos(getattr(self, "stop_cap_atr_mult", 0.9), 0.9, 0.0, 3.0)
         self.min_stop_width_ratio = _safe_pos(self.min_stop_width_pct, 1.0, 0.0, 20.0) / 100.0
         self.breakeven_fee_ratio = _safe_pos(self.breakeven_fee_pct, 0.5, 0.0, 5.0) / 100.0
         # 手搓 PaperTradingConfig(...) 时（测试/脚本路径）同样不能绕过范围校验：
         # 一个 -1 的 atr_k_stop 会让止损宽度变成负数，等于关掉止损却看不出来。
         self.atr_k_stop = _safe_pos(self.atr_k_stop, 1.2, 0.3, 5.0)
-        self.leg1_r = _safe_pos(self.leg1_r, 0.8, 0.1, 10.0)
-        self.leg2_r = _safe_pos(self.leg2_r, 1.5, 0.2, 20.0)
+        self.leg1_r = _safe_pos(self.leg1_r, 1.0, 0.1, 10.0)
+        self.leg2_r = _safe_pos(self.leg2_r, 2.0, 0.2, 20.0)
         self.leg1_frac = _safe_pos(self.leg1_frac, 0.3333, 0.05, 0.9)
         self.leg2_frac = _safe_pos(self.leg2_frac, 0.3333, 0.05, 0.9)
         self.trail_k_atr = _safe_pos(self.trail_k_atr, 1.5, 0.3, 10.0)
@@ -639,6 +646,8 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             ma_break_exit_period=safe_ma20_period,
             ma10_late_exit_period=safe_ma10_period,
             ma_late_check_time=str(merged.get("ma_late_check_time", "14:55") or "14:55").strip(),
+            ma20_late_check_minute=int(_safe_pos(merged.get("ma20_late_check_minute", 890), 890, 0, 1159)),
+            ma_bear_filter_enabled=bool(merged.get("ma_bear_filter_enabled", True)),
             stop_loss_by_board=safe_board,
             enforce_t_plus_1=bool(merged.get("enforce_t_plus_1")),
             lot_size=int(merged.get("lot_size", 100)),
@@ -654,11 +663,12 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             exit_mode=safe_exit_mode,
             atr_period=int(_safe_pos(merged.get("atr_period", 14), 14, 5, 60)),
             atr_k_stop=_safe_pos(merged.get("atr_k_stop", 1.2), 1.2, 0.3, 5.0),
-            stop_cap_pct=_safe_pos(merged.get("stop_cap_pct", 4.5), 4.5, 0.5, 30.0),
+            stop_cap_pct=_safe_pos(merged.get("stop_cap_pct", 7.0), 7.0, 0.5, 30.0),
+            stop_cap_atr_mult=_safe_pos(merged.get("stop_cap_atr_mult", 0.9), 0.9, 0.0, 3.0),
             min_stop_width_pct=_safe_pos(merged.get("min_stop_width_pct", 1.0), 1.0, 0.0, 20.0),
             atr_min_bars=int(_safe_pos(merged.get("atr_min_bars", 15), 15, 5, 120)),
-            leg1_r=_safe_pos(merged.get("leg1_r", 0.8), 0.8, 0.1, 10.0),
-            leg2_r=_safe_pos(merged.get("leg2_r", 1.5), 1.5, 0.2, 20.0),
+            leg1_r=_safe_pos(merged.get("leg1_r", 1.0), 1.0, 0.1, 10.0),
+            leg2_r=_safe_pos(merged.get("leg2_r", 2.0), 2.0, 0.2, 20.0),
             leg1_frac=_safe_pos(merged.get("leg1_frac", 0.3333), 0.3333, 0.05, 0.9),
             leg2_frac=_safe_pos(merged.get("leg2_frac", 0.3333), 0.3333, 0.05, 0.9),
             breakeven_fee_pct=_safe_pos(merged.get("breakeven_fee_pct", 0.5), 0.5, 0.0, 5.0),
@@ -670,10 +680,10 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             portfolio_risk_pct=_safe_pos(merged.get("portfolio_risk_pct", 6.0), 6.0, 0.5, 100.0),
             max_position_pct=_safe_pos(merged.get("max_position_pct", 10.0), 10.0, 1.0, 100.0),
             sizing_mode=(
-                str(merged.get("sizing_mode", "fixed_amount") or "").strip().lower()
-                if str(merged.get("sizing_mode", "fixed_amount") or "").strip().lower()
+                str(merged.get("sizing_mode", "risk_budget") or "").strip().lower()
+                if str(merged.get("sizing_mode", "risk_budget") or "").strip().lower()
                 in ("fixed_amount", "risk_budget")
-                else "fixed_amount"
+                else "risk_budget"
             ),
             atr_unavailable_action=(
                 str(merged.get("atr_unavailable_action", "skip") or "").strip().lower()

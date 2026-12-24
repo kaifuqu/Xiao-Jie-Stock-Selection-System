@@ -115,9 +115,10 @@ def plan_entry(
     atr_abs: float,
     structural_dist_pct: float = 0.0,
     k_atr: float = 1.2,
-    stop_cap_ratio: float = 0.045,
-    leg1_r: float = 0.8,
-    leg2_r: float = 1.5,
+    stop_cap_ratio: float = 0.07,
+    stop_cap_atr_mult: float = 0.0,
+    leg1_r: float = 1.0,
+    leg2_r: float = 2.0,
     breakeven_fee_pct: float = 0.005,
 ) -> Optional[LadderPlan]:
     """开仓时生成出场阶梯。任何参数非法 → None（调用方必须拒绝开仓，fail-closed）。
@@ -150,9 +151,15 @@ def plan_entry(
         return None
     cap = max(float(stop_cap_ratio), 0.0)
     if cap > 1.0:
-        # 传入的是百分数（4.5 而不是 0.045）—— 这种单位错误必须显式暴露，
-        # 静默 min(0.048, 4.5) 会让封顶失效，而调用方以为限额生效了。
-        raise ValueError(f"stop_cap_ratio 必须是小数比例（0.045），收到 {stop_cap_ratio}")
+        # 传入的是百分数（7.0 而不是 0.07）—— 这种单位错误必须显式暴露，
+        # 静默 min(0.048, 7.0) 会让封顶失效，而调用方以为限额生效了。
+        raise ValueError(f"stop_cap_ratio 必须是小数比例（0.07），收到 {stop_cap_ratio}")
+    # 【2026-12-24】ATR 自适应封顶：上限 = max(stop_cap_ratio, k×ATR%)。
+    # 高波动票（ATR% 大）不再被固定 4.5% 压太紧、被日内正常回踩洗出去；
+    # 低波动票 k×ATR% 小于 stop_cap_ratio 时仍取 stop_cap_ratio，两者取大。
+    _atr_cap = float(stop_cap_atr_mult or 0.0)
+    if _atr_cap > 0 and ap > 0:
+        cap = max(cap, _atr_cap * float(ap))
     w = min(raw_w, cap) if cap > 0 else raw_w
     if w <= 0.002:      # 宽度 < 0.2%（跳一下就破）→ 视为数据异常
         return None
@@ -355,6 +362,7 @@ def decide_exit(
     ma20: float = 0.0,
     ma10: float = 0.0,
     ma10_late: bool = False,
+    ma20_late: bool = False,
     day_drop_px: float = 0.0,
     day_rise_px: float = 0.0,
     timeout: bool = False,
@@ -390,29 +398,41 @@ def decide_exit(
     stop_code = "STOP_LOSS"
     if leg1_done and breakeven_px > 0 and breakeven_px > stop_line:
         stop_line, stop_leg, stop_code = float(breakeven_px), LEG_BREAKEVEN, "BREAKEVEN_STOP"
-    if leg1_done and leg2_done:
+    # 【2026-12-24 优化·让利润奔跑】首腿之后即启用移动止盈（不再等第二腿）。
+    # 余仓止损 floor 仍是保本价：强势票给足「最高价 − k×ATR」的回撤空间去奔跑，
+    # 走弱时 trail 会自然回落到保本价，不会比原来更松。
+    if leg1_done:
         trail = trailing_stop_px(
             peak_price=max(peak_price, price), atr_abs=atr_abs,
             breakeven_px=breakeven_px, k_trail=trail_k,
         )
         if trail > stop_line:
             stop_line, stop_leg, stop_code = float(trail), LEG_TRAIL, "TRAIL_STOP"
-    _add(stop_leg, _fill_stop(price, day_low, stop_line), close_all=True, reason_code=stop_code)
+    # 【2026-12-24 修复·幽灵止损】动态止损线（保本 / 移动止盈）是盘中才抬高的，
+    # 绝不能用「当日最低(day_low)」回判触及——否则会被抬高止损线之前的早盘低点误触发
+    # （典型: 12-24 汇川 58.39、宁波华翔 20.23 这类「时间与价格对不上」的成交）。
+    # 动态线只认「采样价穿越」；初始止损(LEG_STOP)自建仓起一直有效，day_low 仍成立。
+    if stop_leg == LEG_STOP:
+        _stop_fill = _fill_stop(price, day_low, stop_line)
+    else:
+        _stop_fill = float(price) if float(price) <= stop_line + 1e-9 else None
+    _add(stop_leg, _stop_fill, close_all=True, reason_code=stop_code)
 
     # ---- 2) 当日跌幅线（默认 shadow；engine 传 0 进来即自动关闭）----
     if day_drop_px > 0:
         _add(LEG_DAY_DROP, _fill_stop(price, day_low, day_drop_px), close_all=True,
              reason_code="DAY_DROP")
 
-    # ---- 5) 破均线（结构失效）。已保本后才让均线接管，避免开盘噪声双杀 ----
+    # ---- 5) 破均线（结构失效）----
+    # 【2026-12-24 用户规则】跌破 MA20、尾盘 14:50 仍未收回(price<MA20) → 一律卖出：
+    #   盘中破线不卖（避免被盘中量化洗出去），只在尾段确认失败才清仓；不受「已保本」门控。
+    if ma20 > 0 and ma20_late and price < ma20:
+        _add(LEG_MA20, price, close_all=True, reason_code="MA20_LATE_BREAK")
+    # MA10 尾段破位（沿用旧逻辑：仅在已保本后由均线接管，防开盘噪声双杀）
     _ma_active = (not ma_after_breakeven_only) or leg1_done
-    if _ma_active:
-        if ma20 > 0:
-            _add(LEG_MA20, price if price < ma20 else None, close_all=True,
-                 reason_code="MA20_BREAK")
-        if ma10_late and ma10 > 0:
-            _add(LEG_MA10, price if price < ma10 else None, close_all=True,
-                 reason_code="MA10_LATE_BREAK")
+    if _ma_active and ma10_late and ma10 > 0:
+        _add(LEG_MA10, price if price < ma10 else None, close_all=True,
+             reason_code="MA10_LATE_BREAK")
 
     # ---- 6) 第二腿 +1.5R ----
     if not leg2_done and leg2_shares > 0:

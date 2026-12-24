@@ -1527,6 +1527,7 @@ def _build_exit_plan(
         structural_dist_pct=struct_pct,
         k_atr=float(cfg.atr_k_stop),
         stop_cap_ratio=float(cfg.stop_cap_ratio),
+        stop_cap_atr_mult=float(getattr(cfg, "stop_cap_atr_mult", 0.0)),
         leg1_r=float(cfg.leg1_r),
         leg2_r=float(cfg.leg2_r),
         breakeven_fee_pct=float(cfg.breakeven_fee_ratio),
@@ -1594,7 +1595,12 @@ def _atr_sizing_shares(
     raw_w = max(float(cfg.atr_k_stop) * (atr_abs / exec_price), max(struct_pct, 0.0))
     if raw_w <= 0:
         return 0, None
+    # 【2026-12-24】ATR 自适应封顶：上限 = max(stop_cap_ratio, k×ATR%)，与 plan_entry 同口径
+    _ap = (atr_abs / exec_price) if exec_price > 0 else 0.0
     cap = float(cfg.stop_cap_ratio)
+    _atr_cap = float(getattr(cfg, "stop_cap_atr_mult", 0.0) or 0.0)
+    if _atr_cap > 0 and _ap > 0:
+        cap = max(cap, _atr_cap * _ap)
     width = min(raw_w, cap) if cap > 0 else raw_w
     if width < float(cfg.min_stop_width_ratio):
         return 0, None
@@ -1633,6 +1639,7 @@ def _atr_sizing_shares(
         entry_price=exec_price, shares=int(n), atr_abs=atr_abs,
         structural_dist_pct=struct_pct,
         k_atr=float(cfg.atr_k_stop), stop_cap_ratio=float(cfg.stop_cap_ratio),
+        stop_cap_atr_mult=float(getattr(cfg, "stop_cap_atr_mult", 0.0)),
         leg1_r=float(cfg.leg1_r), leg2_r=float(cfg.leg2_r),
         breakeven_fee_pct=float(cfg.breakeven_fee_ratio),
     )
@@ -1863,11 +1870,32 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
                 "出场阶梯与风险预算均未生效", len(_codes),
             )
 
+    # 【2026-12-24 用户规则】均线空头排列(MA5<MA10<MA20)一律不买入：本批一次性取候选票 MA
+    ma_bear_filter = bool(getattr(cfg, "ma_bear_filter_enabled", True))
+    bear_map: Dict[str, bool] = {}
+    if ma_bear_filter:
+        _bcodes = [str(s["code"]) for s in sigs if s.get("code")]
+        try:
+            _m5 = _load_ma_map(con, _bcodes, trade_date, 5)
+            _m10 = _load_ma_map(con, _bcodes, trade_date, 10)
+            _m20 = _load_ma_map(con, _bcodes, trade_date, 20)
+            for _c in _bcodes:
+                v5 = _m5.get(_c); v10 = _m10.get(_c); v20 = _m20.get(_c)
+                if v5 and v10 and v20 and v5 > 0 and v10 > 0 and v20 > 0 and v5 < v10 < v20:
+                    bear_map[_c] = True
+        except Exception as e:  # noqa: BLE001
+            _log.debug("[模拟盘][ma_bear] 均线取数失败（本次不拦）: %s", e)
+
     for sig in sorted(sigs, key=sort_key):
         code = sig["code"]
         # 【V30.4 A股合规】退市整理期 / PT 标的：模拟盘不建仓。
         if is_excluded_name(sig.get("name")):
             _record_skip(con, sig, reason="EXCLUDED_DELISTING", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
+            skipped += 1
+            continue
+        # 【2026-12-24 用户规则】均线空头排列(MA5<MA10<MA20)一律不买入
+        if ma_bear_filter and bear_map.get(code):
+            _record_skip(con, sig, reason="MA_BEAR_ALIGN", pool=pool_key, trade_date=trade_date, order_ts=order_ts)
             skipped += 1
             continue
         # ---- 【P0-1 2026-11-30】红牌战法硬闸：命中即不建仓（存量持仓照常按规则出场）----
@@ -3496,6 +3524,7 @@ def _atr_exit_decision(
     today: str,
     now_minute: int,
     late_minute: int,
+    ma20_late_minute: int = 890,
     ma20_map: Dict[str, float],
     ma10_map: Dict[str, float],
     ma_enabled: bool,
@@ -3576,6 +3605,7 @@ def _atr_exit_decision(
         ma20=ma20,
         ma10=ma10,
         ma10_late=bool(ma_enabled and now_minute >= late_minute),
+        ma20_late=bool(ma_enabled and now_minute >= ma20_late_minute),
         day_drop_px=day_drop_px,
         day_rise_px=day_rise_px,
         timeout=_should_force_timeout(
@@ -3949,6 +3979,7 @@ def _on_tick_tx(
         if _p6l_codes:
             ma60_map = _load_ma_map(con, _p6l_codes, today, int(getattr(cfg, "p6l_ma60_period", 60) or 60))
     late_minute = int(getattr(cfg, "ma_late_check_minute", 895) or 895)
+    ma20_late_minute = int(getattr(cfg, "ma20_late_check_minute", 890) or 890)
     # 【2026-11-19 审计补丁A·MA可观测性】均线覆盖数进返回值；覆盖 <80% 持仓数就 WARN。
     # 背景：_load_ma_map 失败曾是静默 _log.debug + 返回 {} → 均线规则无声死亡，
     # 心跳里看不出「规则已经不生效」。这里把覆盖率显式化。
@@ -4035,6 +4066,7 @@ def _on_tick_tx(
             _decision = _atr_exit_decision(
                 pos=pos, price=price, day_high=day_high, day_low=day_low,
                 today=today, now_minute=now_minute, late_minute=late_minute,
+                ma20_late_minute=ma20_late_minute,
                 ma20_map=ma20_map, ma10_map=ma10_map, ma_enabled=ma_enabled,
                 pre_close=pre_close, cfg=cfg,
             )
@@ -4124,7 +4156,7 @@ def _on_tick_tx(
         #   ① 现价 < MA20 → 立即清仓（趋势破坏，不等尾段）；
         #   ② 现价 < MA10 且时间 ≥ 14:55 仍未拉回 → 强制清仓（14:55 前破线容忍，给日内拉回机会）。
         ma20 = _f(ma20_map.get(code), 0.0)
-        hit_ma20 = ma_enabled and ma20 > 0.0 and price < ma20
+        hit_ma20 = ma_enabled and ma20 > 0.0 and now_minute >= ma20_late_minute and price < ma20
         ma10 = _f(ma10_map.get(code), 0.0)
         hit_ma10_late = ma_enabled and now_minute >= late_minute and ma10 > 0.0 and price < ma10
         # 【P0-3 修复】到期强平判定（交易日口径，非自然日）。
