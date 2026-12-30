@@ -214,22 +214,6 @@ def refresh(force: bool = False) -> dict:
             })
         sectors.sort(key=lambda s: s["pct_w"], reverse=True)
 
-        # ---- 热股（实时成交额前 10）----
-        hot = []
-        for tc, q in quotes.items():
-            u = meta_i.get(tc)
-            if not u:
-                continue
-            hot.append({
-                "code": tc[2:],
-                "name": q["name"],
-                "pct": q["pct"],
-                "amount_yi": round(q["amount_wan"] / 1e4, 1),
-                "industry": u["industry"],
-            })
-        hot.sort(key=lambda h: h["amount_yi"], reverse=True)
-        hot = hot[:10]
-
         quote_ts = max((q.get("quote_ts") or "" for q in quotes.values()), default="")
         as_of = now.strftime("%Y-%m-%d")
         if len(quote_ts) >= 8 and quote_ts[:8].isdigit():
@@ -244,7 +228,6 @@ def refresh(force: bool = False) -> dict:
             "source": "intraday",
             "universe_n": len(quotes),
             "sectors": sectors,
-            "hot_stocks": hot,
             "limit_up_total": sum(lu.values()),
             "error": err,
         }

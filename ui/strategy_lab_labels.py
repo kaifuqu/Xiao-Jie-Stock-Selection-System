@@ -557,7 +557,7 @@ def lab_input_step(default: float, lo: float, hi: float, is_int: bool) -> float:
 
     [2026-10-18 修复] 步长必须同时受「量级步长」与「区间点数」双向约束。
     历史实现只有 min(step, span/20) 单边收敛：对 span 巨大、default 很小的参数
-    （如 p2.s4_strth_ratio_of_circ_mv_wan，default=0.0004 / span=5e7）
+    （如 p3.s4_strth_ratio_of_circ_mv_wan，default=0.0004 / span=5e7）
     步长被压到 1e-4 → 默认扫描点数 5e11，全景扫描永远跑不完。
     现在取 max(量级步长, span/目标点数) 保证默认点数 ≤ 目标点数，
     再用 min(step, span) 保证至少能扫出 2 个点。

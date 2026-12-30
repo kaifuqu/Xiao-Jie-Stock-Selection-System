@@ -23,7 +23,7 @@ P2/P3/P4 各池内部都有固定 9.4/9.5% 的"一字板" / "昨日跌停" / "T+
     pct = get_limit_up_pct_fast("300750.SZ", "*ST宁德")  # → 19.5（创业板 ST 不降档）
 
 【集成】
-  - core/strategies/p2_auction_screener.py 内部 _BOARD_LIMIT_UP_CACHE（已迁移）
+  - 历史 _BOARD_LIMIT_UP_CACHE（已迁移）
   - core/strategies/p3_intraday_screener.py 一字板 / T+1 涨停风险
   - core/strategies/p4_tail_screener.py 一字板 / 跌停拦截
 """

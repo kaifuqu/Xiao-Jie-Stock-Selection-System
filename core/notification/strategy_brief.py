@@ -204,14 +204,14 @@ def _self_test() -> None:
                    "net_win_rate": 0.6, "avg_net_return": -0.84, "avg_net_excess_blend": -1.097},
         "P5-03A": {"strategy_label": "★资金方向", "n_signals": 25, "n_evaluated": 25,
                    "net_win_rate": 0.2, "avg_net_return": -3.9, "avg_net_excess_blend": -3.892},
-        "P3-10": {"strategy_label": "★均线粘合突破", "n_signals": 4, "n_evaluated": 4,
+        "P3-05": {"strategy_label": "★均线粘合突破", "n_signals": 4, "n_evaluated": 4,
                   "net_win_rate": 0.5, "avg_net_return": 0.5, "avg_net_excess_blend": 0.9},
     }}
     body = format_strategy_brief(fake, {"live": 900, "close_fill": 100})
     assert "策略有效性简报" in body
     assert "口径披露" in body and "风险倾向" in body
     assert "P5-03A" in body  # n=25：入围组 + 净超额为负 → 风险倾向各出现一次
-    assert "P3-10" not in body.split("观察组")[0] or "P3-10" in body  # n=4：不入任何档的底线校验
+    assert "P3-05" not in body.split("观察组")[0] or "P3-05" in body  # n=4：不入任何档的底线校验
     print("[strategy_brief] self-test OK")
 
 

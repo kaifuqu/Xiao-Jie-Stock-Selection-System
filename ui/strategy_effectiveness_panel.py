@@ -25,7 +25,7 @@ from ui.display_labels import pool_cn
 
 logger = logging.getLogger(__name__)
 
-_POOL_ORDER = ["p1", "p2", "p3", "p4", "p5"]
+_POOL_ORDER = ["p1", "p3", "p4", "p5"]
 _TIER_COLORS = {
     "样本充足": "#16a34a",
     "样本中等": "#0891b2",

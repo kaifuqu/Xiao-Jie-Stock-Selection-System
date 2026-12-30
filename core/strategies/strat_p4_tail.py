@@ -1054,7 +1054,7 @@ class P4Tail:
 
             # 【V26.80 统一 A 股特色评分】P4 尾盘场景：涨停板状态 + 炸板修复
             try:
-                from core.p2_p5_a_share_enhance import unified_a_share_score
+                from core.p34_a_share_enhance import unified_a_share_score
 
                 _a_share = unified_a_share_score(df, rt)
                 if _a_share.get("is_p2_p5_veto"):
@@ -1083,7 +1083,7 @@ class P4Tail:
 
             # 【V26.80 跨池信号接力】P1→P2→P3→P4 接力加分
             try:
-                from core.p2_p5_signal_relay import apply_relay_bonus_to_pool_res
+                from core.p34_signal_relay import apply_relay_bonus_to_pool_res
 
                 ts_code = str(rt.get("ts_code", rt.get("code", "")) or "")
                 if ts_code:
@@ -1252,8 +1252,8 @@ class P4Tail:
             #   且在涨幅 0-2% / 2-3.5% / 3.5-5% 三档里单调成立。
             #   即「尾盘收在最高价」不是强势确认，而是次日回落的概率来源。
             #   注意排除涨停区（>=7% 由 STRETCH 组与涨停龙头加成单独处理，避免双罚）。
-            # 【V37】命中「长上影豁免」的战法（P5-22 龙头首阴要求收盘回落 ≥2.4%、
-            #   P4-13 倍量过左峰要求放量突破）时，这一条属于误伤 —— 它们的形态前提
+            # 【V37】命中「长上影豁免」的战法（P5-27 龙头首阴要求收盘回落 ≥2.4%、
+            #   P4-04 倍量过左峰要求放量突破）时，这一条属于误伤 —— 它们的形态前提
             #   本来就是「收在相对高位」或「带长上影」。此时不罚，仅留诊断。
             _relief_from_hits = set()
             try:
@@ -1601,23 +1601,23 @@ class P4Tail:
                 _strat_hint = ("【底仓趋势延续】20日线向上且收盘贴近20日线，趋势未破未追高。\n"
                                "次日若低开<1%可在20日线附近观察承接；高开>2%勿追，等回踩。\n"
                                "止损：跌破20日线收盘价0.5%出场。止盈：涨幅>8%可分批卖。")
-            elif any("P4-07" in h or "连板" in h for h in hits):
+            elif any("P4-13" in h or "连板" in h for h in hits):
                 _strat_hint = ("【连板缩量整理】连板后缩量整理二次买点。\n"
                                "次日站稳MA5可加仓，回踩不破MA5继续持有。\n"
                                "止损：跌破MA5收盘价0.5%出场。止盈：连板预期>10%。")
-            elif any("P4-08" in h or "金叉" in h for h in hits):
+            elif any("P4-09" in h or "金叉" in h for h in hits):
                 _strat_hint = ("【双均线金叉确认】5日线上穿20日线，趋势由弱转多。\n"
                                "次日沿MA5持有；回踩MA5不破可加仓，跌破MA5收盘0.5%离场。\n"
                                "止盈：涨幅>6%分批；若MA5再度下穿MA20则清仓。")
-            elif any("P4-11" in h for h in hits):
+            elif any("P4-14" in h for h in hits):
                 _strat_hint = ("【长下影破位收回】盘中恐慌跌破20日支撑后尾盘收回，洗盘诱空特征。\n"
                                "止损=当日最低价；次日站稳支撑上方可持有，上影突破今收=验证有效。\n"
                                "若次日再破支撑且不收回，视为真破位，放弃。")
-            elif any("P4-13" in h for h in hits):
+            elif any("P4-04" in h for h in hits):
                 _strat_hint = ("【倍量过左峰】倍量吃掉前期高点阻力，右侧突破确认。\n"
                                "止损=左峰价位下方1%（跌回峰下即突破失败）。\n"
                                "次日站稳左峰上方可持有；若缩量滞涨或跌回左峰内，立即离场。")
-            elif any("P4-14" in h for h in hits):
+            elif any("P4-11" in h for h in hits):
                 _strat_hint = ("【老鸭头】金叉后回调不破MA20，鸭嘴重新张开。\n"
                                "止损=MA20下方0.5%（鸭鼻孔破位=形态失效）。\n"
                                "沿MA5持有，MA5下穿MA10即减仓，跌破MA20清仓。")

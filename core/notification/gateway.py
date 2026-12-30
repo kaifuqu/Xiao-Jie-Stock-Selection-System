@@ -718,7 +718,7 @@ class WechatNotificationGateway:
         except Exception as e:
             logger.debug("P5 早盘剔除闸读取失败(不拦截): %s", e)
         score_v = _finite_float_or_none(stock_dict.get("综合分", stock_dict.get("score", 0.0)))
-        if str(pool_key).lower() in {"p2", "p3", "p4"} and (score_v is None or score_v < 40.0):
+        if str(pool_key).lower() in {"p3", "p4"} and (score_v is None or score_v < 40.0):
             logger.debug("企微推送跳过：%s 分数过低 score=%s code=%s", pool_key, score_v, ts_code)
             return
         pk_slot = (pool_key_for_dedup or pool_key).strip().lower()

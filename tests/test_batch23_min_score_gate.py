@@ -13,6 +13,12 @@ def iso_db(tmp_path, monkeypatch):
     monkeypatch.setattr(conn, "db_path", str(tmp_path / "quant_data.duckdb"))
     monkeypatch.setattr(conn, "_write_con", None)
     monkeypatch.setattr(conn, "_read_con", None)
+    import core.observation.passport as _pp
+    from core.paper_trading import store
+    monkeypatch.setattr(
+        _pp, "load_current_passport",
+        lambda: _pp.make_passport(source="daily_data", trade_date=store.today_yyyymmdd(), coverage_ratio=1.0),
+    )
     yield tmp_path
 
 

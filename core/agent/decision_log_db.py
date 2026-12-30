@@ -268,7 +268,7 @@ def ingest_signal_log(con=None, snapshot_path: str = None, *, lookback_days: int
                 trade_date = date[:10].replace("-", "")[:8]
                 if trade_date and trade_date < cutoff:
                     continue
-                if pool and pool not in ("p2", "p3", "p4", "p5"):
+                if pool and pool not in ("p3", "p4", "p5"):
                     continue
                 is_obs = bool(obs) or spos.startswith("0")
                 action = "watch" if is_obs else "buy"

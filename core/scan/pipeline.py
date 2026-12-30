@@ -19,7 +19,7 @@ core/scan/pipeline.py
 - core.scan.utils（_p1_scan_min_circ_mv_yi, BJ_TZ, _safe_float, _a_share_elapsed_minutes,
   _sanitize_rt_vol_ratio, _intraday_ma5_vol_baseline_hand, _extract_scan_surface_metrics,
   _route_scored_pool_row, _try_auto_sync_recent_days_for_scan, _expected_latest_daily_anchor_for_intraday,
-  golden_engine, p2_engine, p3_engine, p4_engine, p5_engine,
+  golden_engine, p3_engine, p4_engine, p5_engine,
   fetch_realtime_batch, get_realtime_sector_ranking, get_latest_daily_data_trade_date_yyyymmdd,
   get_stock_industry, get_all_basic_industry,
   path_intraday_snapshots_json, would_trigger_danger_sell, normalize_stock_display_name,
@@ -85,7 +85,6 @@ from core.scan.utils import (
     neutral_ranks,
     normalize_stock_display_name,
     path_intraday_snapshots_json,
-    p2_engine,
     p3_engine,
     p4_engine,
     p5_engine,
@@ -435,7 +434,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             rt_map_mfl = None
 
     # ---------- 【V37】反向域救援通道（Rescue Lane）----------
-    # 背景：P3-11 RSI 超跌反转 / P4-11 长下影破位收回 / P5-21 首板低开 / P5-23 龙回头
+    # 背景：P3-13 RSI 超跌反转 / P4-14 长下影破位收回 / P5-26 首板低开 / P5-20 龙回头
     # 这些战法的设计前提与 P1 的准入前提**相反**（RSI≤30 就是「在跌」，而 P1 要求站上 MA60）。
     # 把它们挂在 P1 池上 = 结构性恒 0 命中，且日志里看不出原因。
     # 这里额外准备一份「不走 P1 形态闸、只走市值/致命项」的救援票源，
@@ -933,9 +932,9 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             if pe_raw_p1 is None or pd.isna(pe_raw_p1) or str(pe_raw_p1).strip() in ("", "-"):
                 pe_raw_p1 = hist.get("pe", 0)
             pe_p1 = _safe_float(pe_raw_p1)
-            # 【2026-11-23 P4-12】industry / pe_ttm 注入 rt：
+            # 【2026-11-23 P4-10】industry / pe_ttm 注入 rt：
             # 两者此前都是本函数局部变量，从未写入 rt，导致读取它们的战法恒拿默认值。
-            # P4-12 的「行业均线多头」与「PE<100」硬条件依赖这两个字段。
+            # P4-10 的「行业均线多头」与「PE<100」硬条件依赖这两个字段。
             rt["industry"] = industry
             rt["pe_ttm"] = pe_p1
             ind_stats_p1 = industry_pe_stats_scan.get(industry, global_stats_scan)
@@ -977,7 +976,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                 except Exception:
                     p1_gene_score = p1_gene
             item["p1_score"] = float(p1_smooth)
-            # 【2026-10-15 P4-06（旧P4-07）重写修复】把 P1 多维平滑分注入实时上下文 rt。
+            # 【2026-10-15 P4-06（旧P4-13）重写修复】把 P1 多维平滑分注入实时上下文 rt。
             #   根因：p1_score 只写进 item（UI 展示用），从未进入 rt；
             #   而 P4 战法链只拿得到 rt（core/scan/pipeline.py 之后 engine.run_all(df, rt)），
             #   ⇒ P4-06 读 rt.get("p1_score") 永远拿到默认 0.0 ⇒ 第一道门恒不成立。
@@ -1076,7 +1075,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
             is_danger_buy_added = False
 
             # ==================== P2/P3/P4/P5 战法循环 ====================
-            for pool_key, engine_obj in [('p2', p2_engine), ('p3', p3_engine), ('p4', p4_engine), ('p5', p5_engine)]:
+            for pool_key, engine_obj in [('p3', p3_engine), ('p4', p4_engine), ('p5', p5_engine)]:
                 if not p1_strategies_allowed:
                     continue
                 # 【V37 救援通道】救援票只为它所属的目标池准备，不在别的池上乱跑
@@ -1175,14 +1174,14 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         and hit_res.get("p3_obs_only", False)
                     )
 
-                    # 【V36】P4 观察档单发路径：仅观察档（P4-09/P4-10）命中时放行观察信号
+                    # 【V36】P4 观察档单发路径：仅观察档（P4-19/P4-20）命中时放行观察信号
                     p4_obs_signal_only = bool(
                         pool_key == "p4"
                         and isinstance(hit_res, dict)
                         and hit_res.get("p4_obs_only", False)
                     )
 
-                    # 【V36】P5 观察档单发路径：仅观察档（P5-21/P5-22）命中时放行观察信号
+                    # 【V36】P5 观察档单发路径：仅观察档（P5-26/P5-27）命中时放行观察信号
                     p5_obs_signal_only = bool(
                         pool_key == "p5"
                         and isinstance(hit_res, dict)
@@ -1295,7 +1294,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                         has_golden = any("金·" in h for h in hits)
 
                         # 【V37】把「命中战法」折算成本轮可用的全局惩罚减免标记。
-                        # 典型例子：P4-13 倍量过左峰的设计允许 bias≤18%，
+                        # 典型例子：P4-04 倍量过左峰的设计允许 bias≤18%，
                         # 而 P1 的高位熔断在 bias>10% 就重罚 —— 那不是风控，是把战法前提当缺点。
                         # 未登记的战法不提供任何减免（保守口径，见 core/strategy_intent.py）。
                         try:
@@ -1477,6 +1476,19 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                 continue
                         final_score = final_score * crowd_mult * p3_guard_mult
 
+                        # 【ERA4 2026-12-29 预期收益因子倾斜】
+                        # 本机 292234 行日线因子 IC：52周高点/筹码集中/低ATR/股息/主力净流入为正，
+                        # ret20/ret60/高ATR/MAX 为负；在最终综合分上叠加有界倾斜分（±5 分上限），
+                        # 不增删任何战法，仅把「选出有盈利预期的票」写进排序层。
+                        try:
+                            from core.strategies.era4_factors import era4_factors, expected_return_tilt, _tilt_cfg
+                            if _tilt_cfg().get("enabled", True):
+                                _ef = era4_factors(df_target, None, rt)
+                                _tilt = max(-5.0, min(5.0, expected_return_tilt(_ef)))
+                                final_score = max(0.0, final_score + _tilt)
+                        except Exception:
+                            pass
+
                         min_pass = float(min_pass_map.get(pool_key, 60.0))
                         if relaxed_gate_applied and (not strict_gate) and (not core_screener_bypass) and market_contraction_score >= 0.7:
                             min_pass = 55.0
@@ -1489,7 +1501,7 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                             b["观察项"] = "--"
                         b["综合分"] = round(final_score, 2)
                         if final_score < 85.0:
-                            b["操盘提示"] = "综合分未达85，建议谨慎操作（仅供参考）"
+                            b["操盘提示"] = "分数偏低"
                         else:
                             b["操盘提示"] = "--"
 
@@ -1890,6 +1902,15 @@ def run_scan_engine(target_pools, base_items, regime="震荡市", progress_callb
                                 normalized_row["__paper_ok__"] = True
                             else:
                                 normalized_row["__paper_persist_failed__"] = True
+                            try:
+                                from core.observation import decision_ledger as _dl
+                                _dl.emit("official" if _signal_persisted else "official_persist_failed",
+                                         pool=pool_key,
+                                         code=str(b.get("代码") or "").split(".")[0][:6],
+                                         signal_uid=_dl.signal_uid(b.get("trade_date") or b.get("日期"), pool_key, b.get("代码")),
+                                         score=b.get("综合分"), rule_version=b.get("rule_version"))
+                            except Exception:
+                                pass
                         elif (not p4_observation_only) and (not _is_rescue_item):
                             # 【2026-12-17 对齐展示口径】主池展示但未达真实交易门槛：仅打展示标记（不落库、不买入）
                             normalized_row["__paper_below_official__"] = True

@@ -2,6 +2,16 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-30 · feat(live-panel-era4)：实时观测看板、双轨数据护照与全市场实时宽度
+
+- **市场热度改造**：`live_panel/heat_rt.py` 移除热股采样与 `hot_stocks` 字段；`queries.heat()` 新增 `_sector_period_returns()`（行业市值加权日收益累乘，近 5 / 21 交易日）、`_split_sector_extremes()` 输出 `sectors_best`（TOP6）与 `sectors_worst`（BOTTOM6），盘中/收盘两条路径均带 `pct_5d`/`pct_21d`；盘中涨停数统一取实时宽度，不再用陈旧 `hithink` 池（197 家 → 实测 49 家）。
+- **ERA4 四层决策布局**：`live_panel/static/index.html` 重排为 ① 决策层（仓位与风险使用率 / 退出计划 R 倍数 / 成本滑点交易质量 / 双轨数据护照 / 实时市场宽度）、② 市场与执行层（板块强弱 / 新闻 TOP5 / 分桶归因与板块资金流 / 成交 / 拦截原因分布 / 隔夜名单）、③ 研究与复盘层（持仓体检 / 战法体检）、④ 诊断层（折叠 DB/Agent）。移除热股、自我进化、DB 健康主卡；进入折叠诊断与战法体检才懒加载。
+- **服务端只读聚合（O2）**：`queries.py` 新增 `risk_snapshot()`、`cost_snapshot()`、`attribution_snapshot()`、`breadth_snapshot()`、`passport_snapshot()`；`server.py` 新增 `GET /api/risk`、`/api/cost`、`/api/attribution`。持仓明细增加 R 倍数列；新闻按重要性排序 TOP5 + 折叠；今日被拦改为原因分布 TOP5 + 展开明细。
+- **双轨数据护照（核心安全边界）**：门禁护照 `data/runtime/state/data_passport_current.json` 仍由 daemon 收盘日线权威生成，日期不匹配即 `data_insufficient` fail-closed、禁止新开仓；新增 `live_panel/rt_breadth.py` 产出**实时观测护照**（腾讯行情全市场 5932 只，覆盖 99.98%，交易时段 09:20–15:05 每 120 秒刷新，缓存 `live_panel/cache/rt_breadth.json`）。顶栏徽标显示「实时 HH:MM:SS · 覆盖 % · 门禁状态」，两者严格不混用。
+- **市场宽度自算与实时化**：`breadth_snapshot()` 先按 `daily_data` 涨跌停价自算（不再依赖空表 `hithink_special_limit_break_pool` 和陈旧 `hithink_special_limit_up_pool`，假 100% 封板率已修）；盘中优先切 `rt_breadth.py` 全市场实时数据，按行情源涨停价/跌停价（f[47]/f[48]）算涨停/跌停/炸板/封板率/连板梯队/昨涨停今溢价/全市场均涨幅，非交易时段回落收盘口径。
+- **架构与体验**：分频刷新（高频 10s / 中频 60s / 低频 300s）、折叠状态 localStorage 记忆、空卡隐藏、768px 以下表格横向滚动适配；启动服务须用 `C:\Python312\python.exe`（项目 venv 无 fastapi）。
+- **数据底座恢复**：`config.yaml` 的 `tushare.token` 被清空导致 09:00–13:08 daemon 误判非交易日、12-29 晚间链失败；从项目既有备份恢复原 token 并验证 `trade_cal` 正常，12-29 日线 1308 行与派生列补齐；门禁护照刷新到 12-29（`coverage=1.0, quality=ok`），当日日线待 19:45 晚间增量落库后自动更新到 12-30。**未改任何评分/阈值/买卖规则/风控参数；Freeze v3 基线红线不动**。
+
 ## 2026-12-21 · feat(paper-entry-window-v2)：分池买入时点 + 全量买卖企微推送（v2026-12-21B）
 
 - **分池买入时点（按用户口径）**：

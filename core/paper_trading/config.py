@@ -35,7 +35,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "fixed_amount_per_position": 50000.0,
     "position_pct": 0.20,
     "max_positions": 20,
-    # 分池买入时间窗（2026-12-21B）：P3 10:30–14:29；P4 14:30–14:56；P5 次日验证后；P6 次日回踩/开盘窗口；P2 保留既有规则
+    # 分池买入时间窗（2026-12-21B）：P3 10:30–14:29；P4 14:30–14:56；P5 次日验证后
     "entry_window_enabled": True,
     "entry_priority_after_1430": True,
     "entry_max_chase_pct": 3.0,
@@ -77,14 +77,11 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "entry_pullback_confirm": True,    # 回踩确认总开关：现价须回到 MA5×(1+tol) 之内才买
     "entry_pullback_mode": "shadow",   # shadow=只记录不拦（先观察）| enforce=真拦
     "entry_pullback_ma5_tol_pct": 2.0, # 回踩确认容差（%）：现价 ≤ MA5×(1+该%)
-    "entry_chase_all_pools": False,    # 是否把"不追高"也套到 P5/P6 次日池（默认放行隔夜跳空）
+    "entry_chase_all_pools": False,    # 是否把"不追高"也套到 P5 次日池（默认放行隔夜跳空）
     "entry_vwap_confirm": True,        # 回踩确认用 VWAP（现价 ≤ 当日成交均价 = amount/volume）
     "entry_vwap_tol_pct": 0.0,         # VWAP 容差（%）：现价 ≤ VWAP×(1+该%)
     "entry_pullback_use_ma5": False,   # 是否叠加 MA5 做回踩参照（默认只用 VWAP，严格"≤VWAP"口径）
-    # 【2026-12-18 P6L 专属】按 strategy_id 生效：只对 P6L-0x 仓位按 MA60 破位清仓，
-    # 其它池（P2–P5、旧 P6 中线）完全不受影响。缺 MA60 数据时不触发（不误杀）。
-    "p6l_ma60_exit_enabled": True,
-    "p6l_ma60_period": 60,
+    "entry_pullback_intent_gate_mode": "shadow",  # E3/P1-1 战法意图分闸：off/shadow/enforce
     "stop_loss_by_board": {
         "main": -3.0,
         "chi_next": -3.0,
@@ -117,7 +114,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     # 【P0 2026-11-30】v2026-11-19A → v2026-12-01A：exit_mode 切 atr（ATR 阶梯/风险预算）、
     # 红牌+H1 情绪硬闸、卖出冷却上线。存量 17 只 legacy 仓仍含旧戳（进场版本），
     # 卖出流水按「仓位进场版本」继承（engine SELL 落库已改），新旧口径永不混表。
-    "rule_version": "v2026-12-21B",
+    "rule_version": "v2026-12-28A",
     # 【P1 2026-11-30】卖出冷却：同一只票卖出后 N 个交易日内禁止重开仓（含卖出当日）。
     # 背景：30 秒监控 + 2.5 分钟扫描下，止损卖出的票当日又被扫描信号买回，
     # 形成「卖出→回买→再止损」的手续费绞肉机。1 = 当日禁回买、次一交易日恢复；
@@ -147,6 +144,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "exit_mode": "legacy",              # legacy | atr
     "atr_period": 14,                   # Wilder ATR 周期（只用买入日之前的 bar）
     "atr_k_stop": 1.2,                  # 止损宽度 = k × ATR%（海龟 2N 的紧档，A股 T+1 适配）
+    "atr_k_stop_shadow": 1.8,           # q5a 影子 A/B 宽度（默认不改 live）
+    "atr_k_stop_shadow_mode": "shadow", # shadow | off
     "stop_cap_pct": 7.0,                # 止损宽度上限（%）：封顶时落 capped=1 标记【2026-12-24】4.5→7.0 放宽高波动票
     "stop_cap_atr_mult": 0.9,           # ATR 自适应封顶：上限 = max(stop_cap_pct, k×ATR%)，高波动票止损不被压过紧
     "min_stop_width_pct": 1.0,          # 止损宽度下限（%）：< 此值视为数据异常拒绝开仓
@@ -323,9 +322,7 @@ class PaperTradingConfig:
     entry_vwap_confirm: bool = True
     entry_vwap_tol_pct: float = 0.0
     entry_pullback_use_ma5: bool = False
-    # 【2026-12-18 P6L 专属】按 strategy_id 生效的 MA60 破位出场（只影响 P6L-0x 仓位）
-    p6l_ma60_exit_enabled: bool = True
-    p6l_ma60_period: int = 60
+    entry_pullback_intent_gate_mode: str = "shadow"
     ma_late_check_minute: int = field(default=895, init=False)
     # 【P0 修复 2026-10-19】按板止损 dict（key=main/chi_next/star，value=负百分比）
     stop_loss_by_board: Dict[str, float] = field(default_factory=lambda: {"main": -3.0, "chi_next": -5.0, "star": -5.0})
@@ -343,7 +340,7 @@ class PaperTradingConfig:
     notify_attribution: bool = True
     # 【2026-11-19 审计补丁A】规则版本戳（每次改变交易行为的规则 +1；报表按版本切分）
     # 【P0 2026-11-30】v2026-11-19A → v2026-11-30A（exit_mode=atr + 红牌硬闸 + 卖出冷却上线）
-    rule_version: str = "v2026-12-21B"
+    rule_version: str = "v2026-12-28A"
     # 【P1 2026-11-30】卖出冷却：卖出后 N 个交易日内禁重开仓（0=关闭）
     rebuy_cooldown_days: int = 1
     # 【2026-12 第二批】入场分数下限（0=关闭）+ 执行模式（shadow 只记录 / enforce 真拦）
@@ -354,6 +351,8 @@ class PaperTradingConfig:
     exit_mode: str = "legacy"
     atr_period: int = 14
     atr_k_stop: float = 1.2
+    atr_k_stop_shadow: float = 1.8
+    atr_k_stop_shadow_mode: str = "shadow"
     stop_cap_pct: float = 7.0
     stop_cap_atr_mult: float = 0.9
     min_stop_width_pct: float = 1.0
@@ -656,8 +655,6 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             day_exit_mode=safe_day_exit_mode,
             rule_version=safe_rule_version,
             ma_exit_enabled=bool(merged.get("ma_exit_enabled", True)),
-            p6l_ma60_exit_enabled=bool(merged.get("p6l_ma60_exit_enabled", True)),
-            p6l_ma60_period=int(_safe_pos(merged.get("p6l_ma60_period", 60), 60, 5, 250)),
             ma_break_exit_period=safe_ma20_period,
             ma10_late_exit_period=safe_ma10_period,
             ma_late_check_time=str(merged.get("ma_late_check_time", "14:55") or "14:55").strip(),
@@ -675,6 +672,12 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             entry_vwap_confirm=bool(merged.get("entry_vwap_confirm", True)),
             entry_vwap_tol_pct=_safe_pos(merged.get("entry_vwap_tol_pct", 0.0), 0.0, 0.0, 30.0),
             entry_pullback_use_ma5=bool(merged.get("entry_pullback_use_ma5", False)),
+            entry_pullback_intent_gate_mode=(
+                str(merged.get("entry_pullback_intent_gate_mode", "shadow") or "shadow").strip().lower()
+                if str(merged.get("entry_pullback_intent_gate_mode", "shadow") or "shadow").strip().lower()
+                in ("off", "shadow", "enforce")
+                else "shadow"
+            ),
             stop_loss_by_board=safe_board,
             enforce_t_plus_1=bool(merged.get("enforce_t_plus_1")),
             lot_size=int(merged.get("lot_size", 100)),
@@ -690,6 +693,13 @@ def load_config(*, reload: bool = False) -> PaperTradingConfig:
             exit_mode=safe_exit_mode,
             atr_period=int(_safe_pos(merged.get("atr_period", 14), 14, 5, 60)),
             atr_k_stop=_safe_pos(merged.get("atr_k_stop", 1.2), 1.2, 0.3, 5.0),
+            atr_k_stop_shadow=_safe_pos(merged.get("atr_k_stop_shadow", 1.8), 1.8, 0.3, 5.0),
+            atr_k_stop_shadow_mode=(
+                str(merged.get("atr_k_stop_shadow_mode", "shadow") or "shadow").strip().lower()
+                if str(merged.get("atr_k_stop_shadow_mode", "shadow") or "shadow").strip().lower()
+                in ("off", "shadow", "enforce")
+                else "shadow"
+            ),
             stop_cap_pct=_safe_pos(merged.get("stop_cap_pct", 7.0), 7.0, 0.5, 30.0),
             stop_cap_atr_mult=_safe_pos(merged.get("stop_cap_atr_mult", 0.9), 0.9, 0.0, 3.0),
             min_stop_width_pct=_safe_pos(merged.get("min_stop_width_pct", 1.0), 1.0, 0.0, 20.0),

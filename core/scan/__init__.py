@@ -97,7 +97,6 @@ from core.scan.utils import (
     _a_share_elapsed_minutes,
     _golden_evaluate,
     golden_engine,
-    p2_engine,
     p3_engine,
     p4_engine,
     p5_engine,
@@ -151,7 +150,7 @@ __all__ = [
     "T1_MEMORY_SCHEMA_VERSION",
     "DEFAULT_RISK_CONFIG",
     # 引擎实例
-    "p2_engine", "p3_engine", "p4_engine", "p5_engine",
+    "p3_engine", "p4_engine", "p5_engine",
     "golden_engine", "evaluate_3layer_risk",
     # 路径
     "get_project_root", "ensure_runtime_data_layout",

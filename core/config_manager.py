@@ -205,7 +205,6 @@ def dataclass_from_merged(cls: Type[T], yaml_flat: dict, lab_flat: dict) -> T:
 
 # 策略 YAML / 策略实验室会话中旧键 → 当前 dataclass 字段（新键缺省时拷贝数值，不删旧键以免干扰排查）
 _STRATEGY_YAML_ALIASES: Dict[str, Dict[str, str]] = {
-    "p2": {"s4_net_elg_ratio_of_float_mv": "s4_net_main_ratio_of_float_mv"},
     "p3": {
         "s4_net_elg_ratio_of_float_mv": "s4_net_main_ratio_of_float_mv",
         "s2_ma10_touch_ratio": "s2_ma20_touch_ratio",
@@ -609,16 +608,6 @@ def get_p1_threshold_profile_label(regime_name: Optional[str] = None) -> str:
     if any(k in name for k in ["退潮", "空头", "主跌"]):
         return "退潮/空头·适度放宽"
     return "震荡市·稳健中性"
-
-
-def get_p2_screener_config() -> Any:
-    from core.strategies.p2_auction_screener import P2ScreenerConfig
-
-    s = get_strategies_dict()
-    flat = s.get("p2") if isinstance(s.get("p2"), dict) else {}
-    flat = _apply_strategy_flat_aliases(flat, "p2")
-    lab = _apply_strategy_flat_aliases(_lab_for("p2"), "p2")
-    return dataclass_from_merged(P2ScreenerConfig, flat, lab)
 
 
 def get_p3_intraday_screener_config() -> Any:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""回归：每日盘后复盘推送必须展示 P2–P6（含 P6 中线 / P6 长线）全部持仓。"""
+"""回归：每日盘后复盘推送按池过滤，只展示 P3–P5 活跃持仓（历史退役池留痕不展示）。"""
 from core.notification.paper_review import build_payload, format_paper_review
 
 
@@ -47,9 +47,9 @@ def test_daily_review_contains_p2_to_p6_holdings():
     assert payload["positions"][-1]["unrealized_pnl_pct"] == -6.0
 
     body = format_paper_review(payload)
-    assert "当前持仓（P2–P6，6 只）" in body
-    for pool_label in ("**P2竞价**（1只）", "**P3盘中**（1只）", "**P4尾盘**（1只）",
-                       "**P5盘后**（1只）", "**P6中线**（1只）", "**P6长线**（1只）"):
+    # 历史 p2/p6_* 行按池过滤，不在推送中展示（库内保留审计留痕）
+    assert "当前持仓（P3–P5，3 只）" in body
+    for pool_label in ("**P3盘中**（1只）", "**P4尾盘**（1只）", "**P5盘后**（1只）"):
         assert pool_label in body
-    assert "600001 P2样本" in body
-    assert "600006 P6长线样本" in body
+    assert "600001 P2样本" not in body
+    assert "600006 P6长线样本" not in body

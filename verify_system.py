@@ -5,7 +5,7 @@
 ================================================================================
 【用途】start_daemon_24x7.bat 看门狗启动前的强校验脚本。
    - 任一 P0 检查失败：拒绝启动，返回 exit code 1
-   - 仅 P2 检查失败：warn 打印但不阻塞启动
+   - 仅 P1/P2/P3 优先级检查失败：warn 打印但不阻塞启动
 
 【检查项】
    P0 (阻塞):
@@ -288,8 +288,8 @@ def check_config_yaml() -> None:
         )
         return
     try:
-        with open(cfg_path, "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f)
+        from core import config_manager as _cm
+        cfg = _cm._load_yaml_raw(force=True)  # D6: 与运行时一致，合并 .env 覆盖后再体检
         if not isinstance(cfg, dict):
             p_fail("config.yaml 解析结果不是 dict")
             return
@@ -337,7 +337,6 @@ def check_core_modules() -> None:
         ("core.scan_engine", "run_scan_engine"),
         ("core.pool_manager", "build_p1_pool_and_cache"),
         ("core.strategies.score_calibration", "compute_p1_multi_dim_smooth_score"),
-        ("core.strategies.strat_p2_auction", "P2Auction"),
         ("core.strategies.strat_p3_intraday", "P3Intraday"),
         ("core.strategies.strat_p4_tail", "P4Tail"),
         ("core.strategies.strat_p5_postmarket", "P5Postmarket"),
@@ -568,9 +567,8 @@ def check_rate_limiter() -> None:
 def check_wechat_webhook() -> None:
     p_section("P0-8 企微 Webhook")
     try:
-        import yaml
-        with open(os.path.join(_PROJECT_ROOT, "config.yaml"), "r", encoding="utf-8") as f:
-            cfg = yaml.safe_load(f)
+        from core import config_manager as _cm
+        cfg = _cm._load_yaml_raw(force=True)  # D6: 与运行时一致，合并 .env 覆盖后再体检
         url_main = cfg.get("notification", {}).get("wechat_webhook_url", "")
         url_sec = cfg.get("notification", {}).get("wechat_webhook_url_secondary", "")
         if url_main and "key=" in url_main:

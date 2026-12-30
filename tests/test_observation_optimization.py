@@ -31,10 +31,10 @@ def test_evidence_lifecycle(tmp_path):
 
 
 def test_strategy_cards_70_and_gate():
-    cards = build_strategy_cards(disabled_ids={"P2-01"}, stats={"P3-01": {"red_card": "RED"}})
-    assert len(cards) == 70
+    cards = build_strategy_cards(disabled_ids={"P3-06"}, stats={"P3-01": {"red_card": "RED"}})
+    assert len(cards) == 75
     by = {c["strategy_id"]: c for c in cards}
-    assert by["P2-01"]["disabled"] and not by["P2-01"]["paper_buy_allowed"]
+    assert by["P3-06"]["disabled"] and not by["P3-06"]["paper_buy_allowed"]
     assert by["P3-01"]["red_card"] and not by["P3-01"]["paper_buy_allowed"]
     assert by["P4-18"]["paper_buy_allowed"]
     assert by["P5-31"]["strategy_id"] == "P5-31"
@@ -92,3 +92,98 @@ def test_paper_review_accepts_passport_and_market_snapshot():
     assert p["data_passport"]["quality_status"] == "incomplete" or p["data_passport"]["quality_status"] == "ok"
     body = format_paper_review(p)
     assert "当前持仓" in body or "样本" in body
+
+
+class _FakeCursor:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def fetchall(self):
+        return self._rows
+
+
+class _FakeDailyCon:
+    DATES = ["20260101", "20260102", "20260103", "20260105", "20260106"]
+    PRICES = {"20260101": 10.0, "20260102": 11.0, "20260103": 12.0, "20260105": 13.0, "20260106": 14.0}
+
+    def execute(self, sql, params=None):
+        s = str(sql)
+        if s.startswith("DESCRIBE daily_data"):
+            return _FakeCursor([("trade_date",), ("ts_code",), ("close",)])
+        if "SELECT DISTINCT REPLACE(CAST(trade_date" in s:
+            return _FakeCursor([(d,) for d in self.DATES])
+        if "regexp_replace(CAST(ts_code" in s:
+            return _FakeCursor([("600000.SH", d, px) for d, px in self.PRICES.items()])
+        raise AssertionError(f"unexpected SQL: {s}")
+
+
+def test_export_forward_returns_normalizes_dates_and_codes():
+    from tools import export_validation_pack as evp
+
+    fwd = evp._forward_returns(_FakeDailyCon(), ["600000.SH"], ["2026-01-01 10:00:00"])
+    assert abs(fwd["20260101|600000"]["t1_ret_pct"] - 10.0) < 1e-6
+    assert abs(fwd["20260101|600000"]["t3_ret_pct"] - 30.0) < 1e-6
+    assert evp._shadow_date_key("2026-12-29 14:08:10") == "20261229"
+    assert evp._shadow_fwd_key("2026-01-01 10:00:00", "600000.SH") == "20260101|600000"
+
+
+def test_build_entry_gate_shadow_attaches_runtime_forward_labels(tmp_path, monkeypatch):
+    from tools import export_validation_pack as evp
+
+    rt = tmp_path / "observability"
+    rt.mkdir()
+    (rt / "risk_gate_shadow.jsonl").write_text(
+        json.dumps({"ts": "2026-01-01 10:00:00", "trade_date": "20260101", "code": "600000.SH",
+                    "pool": "p3", "gate": "min_score", "mode": "enforce", "reason": "MIN_SCORE(45<60)"}) + "\n",
+        encoding="utf-8",
+    )
+    pending = [{
+        "signal_date": "20260101", "code": "600000", "pool": "p3",
+        "drop_reason": "ENTRY_PRICE_CHASE>3%",
+    }]
+    rows = evp._build_entry_gate_shadow(_FakeDailyCon(), pending, str(tmp_path))
+    assert len(rows) == 2
+    by_gate = {r["gate"]: r for r in rows}
+    assert abs(by_gate["entry_price_gate"]["t1_ret_pct"] - 10.0) < 1e-6
+    assert abs(by_gate["min_score"]["t3_ret_pct"] - 30.0) < 1e-6
+    assert by_gate["min_score"]["status"] == "enforce"
+
+
+def test_shadow_lab_metrics_and_shortlist_guard():
+    from tools import shadow_optimization_lab as sol
+
+    assert sol.wilson_lo95(0, 10) < 0.10
+    st = sol.summarize_returns([2.0, -4.0, 6.0], ["20260101", "20260101", "20260102"])
+    assert st["independent_days"] == 2 and st["pf"] == 2.0
+    assert sol.classify_strategy({"n": 60, "independent_days": 20, "expectancy_pct": 0.3,
+                                   "pf": 1.5, "expectancy_ci_lo95": 0.1}) == "RELIABLE_POSITIVE"
+    assert sol.classify_strategy({"n": 5, "independent_days": 2, "expectancy_pct": 5.0,
+                                   "pf": 9.0, "expectancy_ci_lo95": 0.1}) == "INSUFFICIENT"
+    short = sol.build_shortlist([], {"signals_all": []})
+    assert short["candidates"] == [] and short["status"] == "EMPTY_NO_RELIABLE_POSITIVE_EXPECTANCY"
+    assert sol.bucket_reason("PASSPORT_DATE_MISMATCH:20261227!=20261221") == "PASSPORT_DATE_MISMATCH"
+    assert sol.bucket_reason("H1_ALL_BLOCK:score=35.0") == "H1_SENTIMENT_BLOCK"
+
+
+def test_shadow_lab_analyze_readonly(tmp_path):
+    from tools import shadow_optimization_lab as sol
+
+    exp = tmp_path / "20261230"
+    exp.mkdir()
+    headers = {
+        "trades_closed": ["signal_date", "code", "pool", "strategy_ids", "net_pnl_pct", "mfe_pct", "mae_pct", "exit_reason"],
+        "signals_all": ["trade_date", "ts_code", "pool", "strategy_ids", "score", "regime"],
+        "orders_all": ["trade_date", "pool", "code", "side", "skip_reason"],
+        "pending_queue": ["signal_date", "pool", "code", "status", "drop_reason"],
+        "entry_gate_shadow": ["trade_date", "code", "pool", "gate", "status", "drop_reason", "t1_ret_pct", "t3_ret_pct", "source"],
+        "push_vs_fill": ["signal_date", "pool", "code", "pushed", "enqueued", "bought", "drop_reason"],
+    }
+    for name, cols in headers.items():
+        (exp / f"{name}.csv").write_text(",".join(cols) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+    report = sol.analyze(exp, out)
+    assert report["verdict"] == "EMPTY_NO_RELIABLE_POSITIVE_EXPECTANCY"
+    assert report["live_changed"] is False
+    assert (out / "preregistration.json").is_file()
+    assert (out / "report.json").is_file()
+    assert (out / "strategy_expectancy.csv").is_file()

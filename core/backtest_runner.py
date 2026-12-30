@@ -42,7 +42,6 @@ except ImportError:
         return vol_hand * close / circ_mv_wan
 
 try:
-    from core.strategies.strat_p2_auction import P2Auction
     from core.strategies.strat_p3_intraday import P3Intraday
     from core.strategies.strat_p4_tail import P4Tail
     from core.strategies.strat_p5_postmarket import P5Postmarket
@@ -53,7 +52,7 @@ except ImportError as e:
     class DummyEngine:
         def run_all(self, df, rt): return []
         def evaluate(self, df, rt, *args, **kwargs): return [], 0.0, 0.0
-    P2Auction = P3Intraday = P4Tail = P5Postmarket = DummyEngine
+    P3Intraday = P4Tail = P5Postmarket = DummyEngine
 
 # 跨平台字体适配
 system_name = platform.system()
@@ -63,7 +62,6 @@ else: plt.rcParams['font.sans-serif'] = ['DejaVu Sans']
 plt.rcParams['axes.unicode_minus'] = False
 
 # 实例化所有引擎
-p2_engine = P2Auction()
 p3_engine = P3Intraday()
 p4_engine = P4Tail()
 p5_engine = P5Postmarket()
@@ -253,10 +251,7 @@ def realize_one_trade(ts_code, df, buy_pos: int, sell_pos: int,
 def run_strategy_backtest(ts_code, strategy_key, generate_plot=True):
     """单只大盘股的战法回测逻辑 (极致性能优化版)"""
     # 动态选择引擎（加入“共振”关键词路由）
-    if any(x in strategy_key for x in ["竞价", "拍卖", "P2", "01_一进二", "黄金缺口"]):
-        engine = p2_engine
-        engine_name = "P2竞价"
-    elif any(x in strategy_key for x in ["P5", "真龙", "盘后"]):
+    if any(x in strategy_key for x in ["P5", "真龙", "盘后"]):
         engine = p5_engine
         engine_name = "P5盘后"
     elif any(x in strategy_key for x in ["尾盘", "收盘", "P4", "82_", "83_", "84_", "共振"]):
@@ -655,8 +650,8 @@ def _build_mock_rt_painpoint_row(row: pd.Series, vr_val: float, vol_col: str) ->
 
 
 def _any_engine_signal_painpoint(sub_df: pd.DataFrame, mock_rt: Dict[str, Any]) -> bool:
-    """P2–P5 任一引擎出非空 strategies 即视为「上车」信号。"""
-    for eng in (p2_engine, p3_engine, p4_engine, p5_engine):
+    """P3–P5 任一引擎出非空 strategies 即视为「上车」信号。"""
+    for eng in (p3_engine, p4_engine, p5_engine):
         try:
             if hasattr(eng, "run_all"):
                 res = eng.run_all(sub_df, mock_rt)
@@ -679,7 +674,7 @@ def run_painpoint_backtest(
 
     统计口径：
     - 标的池：痛点窗口「最后一个交易日」流通市值落在 [100,500] 亿元（万元见 backtest_painpoint_config）。
-    - 命中率：上述标的中，窗口内任一日触发 P2–P5 任一引擎信号的标的占比。
+    - 命中率：上述标的中，窗口内任一日触发 P3–P5 任一引擎信号的标的占比。
     - 平均持仓时长：对每个命中日，取计划持仓 min(5, 剩余可交易日至序列末尾) 的样本均值。
     - danger_sell：窗口内逐日调用 would_trigger_danger_sell 的累计次数（全样本）。
     - 主力连红>8 日：窗口内以当日为尾的连续 net_main_amount>0 天数≥8 时，T+5 收盘相对当日收盘涨幅%。

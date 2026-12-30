@@ -7,8 +7,7 @@ core/paper_trading/daemon_hooks.py — 守护进程挂钩层
 这样模拟盘的任何异常都不会波及 P3/P4 扫描与企微推送主链路。
 
 挂钩点：
-  1. P2/P3/P4 扫描出正式行之后 → paper_on_signals_safe(pool, rows)（当日买入）
-     · P2 时刻额外结算「昨日 P5 待执行队列」（V36：P5 盘后行 → 次日竞价价近似成交）
+  1. P3/P4 扫描出正式行之后 → paper_on_signals_safe(pool, rows)（当日买入）
   2. P5 盘后扫描出正式行之后 → paper_on_signals_safe("p5", rows)（仅入队，不当日成交）
   3. 每 monitor_interval_sec 一拍（交易时段） → paper_tick_job()
   4. 15:05 收盘 → paper_settle_job()
@@ -82,10 +81,10 @@ def paper_on_signals_safe(pool_key: str, rows: Any) -> Optional[Dict[str, Any]]:
 
 
 def paper_settle_pending_safe() -> Optional[Dict[str, Any]]:
-    """按分池窗口结算待执行队列（与 P2 扫描是否出正式行无关）。
+    """按分池窗口结算待执行队列（不依赖任何已退役池的扫描）。
 
-    v2026-12-21B：P6 次日 09:26–10:29 首批可成交；P5 次日 09:35 早盘验证后–10:29
-    （缺失 09:45 兜底）；P3 10:30–14:29；P4 14:30–14:56；P2 保留既有窗口。
+    v2026-12-21B：P5 次日 09:35 早盘验证后–10:29（缺失 09:45 兜底）；
+    P3 10:30–14:29；P4 14:30–14:56。
     交易时段 `paper_tick_job` 每 30 秒也会推进队列，09:26 这里只是开盘首次触发。
 
     【2026-12 多模型面板接入】先消费「面板共识买入」交接队列（agent 写、daemon 读），
@@ -118,7 +117,7 @@ def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:
     """持仓阈值监控一拍（按出场阶梯 v3 或 legacy 规则执行）。
 
     交易时段内每拍同时推进分池待执行队列（P3 10:30–14:29、P4 14:30–14:56、
-    P5 次日 09:35 验证后–10:29、P6 次日 09:26–10:29、P2 保留既有窗口）。
+    P5 次日 09:35 验证后–10:29）。
     force=True 时忽略时间桶去重（仅测试用）。
     """
     global _last_bucket
@@ -147,7 +146,7 @@ def paper_tick_job(*, force: bool = False) -> Optional[Dict[str, Any]]:
         sold = int((out or {}).get("sold") or 0)
         if sold:
             _log.info("[模拟盘] 本轮卖出 %d 笔", sold)
-        # 2026-12-21B 分池买入窗：每 30 秒推进一次，到各自窗口的 P3/P4/P5/P6 队列即执行。
+        # 2026-12-21B 分池买入窗：每 30 秒推进一次，到各自窗口的 P3/P4/P5 队列即执行。
         try:
             from core.paper_trading.engine import settle_pending_signals
             pend = settle_pending_signals()
@@ -229,48 +228,6 @@ def paper_init_job() -> Optional[Dict[str, Any]]:
         return None
 
 
-def paper_on_p6_signals_safe(*, dry_run: bool = False) -> Optional[Dict[str, Any]]:
-    """P6 中线池 → 模拟买入（读最新只读产物，走既有买入/门禁，异常全吞）。
-
-    只读 data/runtime/p6_midterm 的最新产物，映射成信号行后调用 on_signals("p6_midterm", rows)。
-    不改任何交易参数；模拟盘 is_enabled() 关闭时空跑。供 daemon 在 P6 产物生成后调用（可幂等）。
-    """
-    if not is_enabled():
-        return None
-    try:
-        from core.paper_trading import p6_bridge
-
-        out = p6_bridge.feed(None, dry_run=dry_run)
-        if out and out.get("reason") not in ("NO_ARTIFACT", "NO_CANDIDATE"):
-            _log.info("[模拟盘][p6_midterm] 买入=%s 跳过=%s",
-                      out.get("bought"), out.get("skipped"))
-        return out
-    except Exception as e:  # noqa: BLE001
-        _log.warning("[模拟盘][p6_midterm] 喂入外层异常（已吞）: %s", e)
-        return None
-
-
-def paper_on_p6_longterm_signals_safe(*, dry_run: bool = False) -> Optional[Dict[str, Any]]:
-    """P6 中长期 4 子池 → 模拟盘买入（读最新只读产物，走既有买入/门禁，异常全吞）。
-
-    只读 data/runtime/p6_longterm 的最新产物，映射成信号行后 on_signals("p6_longterm", rows)。
-    不改交易参数；模拟盘 is_enabled() 关闭时空跑；产物由 tools/p6_longterm.py 生成。
-    """
-    if not is_enabled():
-        return None
-    try:
-        from core.paper_trading import p6_longterm_bridge
-
-        out = p6_longterm_bridge.feed(None, dry_run=dry_run)
-        if out and out.get("reason") not in ("NO_ARTIFACT", "NO_CANDIDATE"):
-            _log.info("[模拟盘][p6_longterm] 买入=%s 跳过=%s",
-                      out.get("bought"), out.get("skipped"))
-        return out
-    except Exception as e:  # noqa: BLE001
-        _log.warning("[模拟盘][p6_longterm] 喂入外层异常（已吞）: %s", e)
-        return None
-
-
 def _self_test() -> None:
     """纯逻辑自检：交易时段边界。"""
     assert in_trading_session(datetime(2026, 10, 17, 9, 15, tzinfo=BJ_TZ)) is True
@@ -293,8 +250,6 @@ __all__ = [
     "is_enabled",
     "paper_init_job",
     "paper_on_signals_safe",
-    "paper_on_p6_signals_safe",
-    "paper_on_p6_longterm_signals_safe",
     "paper_settle_job",
     "paper_settle_pending_safe",
     "paper_tick_job",

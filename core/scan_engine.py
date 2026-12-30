@@ -30,7 +30,7 @@ from core.scan import (  # noqa: F401,F403
     BJ_TZ, PROJECT_ROOT, DANGER_BUY_VWAP_MIN_DAY_PCT, T1_MEMORY_SCHEMA_VERSION,
     DEFAULT_RISK_CONFIG,
     # 引擎实例
-    p2_engine, p3_engine, p4_engine, p5_engine,
+    p3_engine, p4_engine, p5_engine,
     golden_engine, evaluate_3layer_risk,
     # 路径
     get_project_root, ensure_runtime_data_layout,
@@ -91,7 +91,7 @@ __all__ = [
     "load_p1_cache",
     "BJ_TZ", "PROJECT_ROOT", "DANGER_BUY_VWAP_MIN_DAY_PCT",
     "T1_MEMORY_SCHEMA_VERSION", "DEFAULT_RISK_CONFIG",
-    "p2_engine", "p3_engine", "p4_engine", "p5_engine",
+    "p3_engine", "p4_engine", "p5_engine",
     "golden_engine", "evaluate_3layer_risk",
     "get_project_root", "ensure_runtime_data_layout",
     "path_blacklist_json", "path_intraday_snapshots_json", "path_wash_metrics_json",

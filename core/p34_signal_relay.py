@@ -1,23 +1,19 @@
 # -*- coding: utf-8 -*-
 """
-小杰AI选股系统 Pro V26.80 — P1→P5 跨池信号接力
+小杰AI选股系统 — P3/P4/P5 跨池信号接力
 
 【背景】
 A 股实战中，一只票常在多个池中"接力"出现：
-  - P1 底仓入选 → 第二天 P2 竞价 → P3 盘中 → P4 尾盘 → P5 盘后
+  - P1 底仓入选 → P3 盘中 → P4 尾盘 → P5 盘后
   - 同一只票在不同池中的信号应当**累积加分**
 
 【本模块】
   1. 跨池信号记录（每次扫描后写入 session_state）
-  2. 跨池信号接力评分：
-     - 同一票连续 2 个池命中 +5 分
-     - 连续 3 个池命中 +10 分
-     - 连续 4 个池命中 +15 分
-     - 连续 5 个池命中 +20 分
-  3. 反向信号：曾被 P5 拒绝的票，P2 应当谨慎
+  2. 跨池信号接力评分
+  3. 反向信号：曾被 P5 拒绝的票，后续池应当谨慎
 
 【使用】
-  from core.p2_p5_signal_relay import (
+  from core.p34_signal_relay import (
       record_pool_hit,
       calc_relay_bonus,
       was_rejected_in_pool,
@@ -39,7 +35,7 @@ logger = logging.getLogger(__name__)
 
 # ==================== 持久化 ====================
 
-_RELAY_FILE = "_p2_p5_relay_history.json"
+_RELAY_FILE = "_p34_relay_history.json"
 _LOCK = RLock()
 
 
@@ -101,7 +97,7 @@ def record_pool_hit(
 
     Args:
         ts_code: 股票代码
-        pool_key: p1/p2/p3/p4/p5
+        pool_key: p1/p3/p4/p5
         burst_score: 当前分数
         is_rejected: 是否被拒绝
         reject_reason: 拒绝原因
@@ -140,7 +136,7 @@ def record_pool_hit(
 # ==================== 信号接力评分 ====================
 
 # 池子顺序
-_POOL_ORDER = ["p1", "p2", "p3", "p4", "p5"]
+_POOL_ORDER = ["p1", "p3", "p4", "p5"]
 
 
 def calc_relay_bonus(ts_code: str, current_pool: str) -> Dict[str, Any]:
@@ -149,12 +145,12 @@ def calc_relay_bonus(ts_code: str, current_pool: str) -> Dict[str, Any]:
 
     Args:
         ts_code: 股票代码
-        current_pool: 当前池（p2/p3/p4/p5）
+        current_pool: 当前池（p3/p4/p5）
 
     Returns:
         {
             "relay_bonus": 0~20,
-            "consecutive_pools": ["p2", "p3", "p4"],
+            "consecutive_pools": ["p3", "p4", "p5"],
             "tags": ["🔥[三连命中]"]
         }
     """
@@ -242,7 +238,7 @@ def was_rejected_in_pool(
         return None
 
 
-# ==================== P2/P3/P4/P5 注入辅助 ====================
+# ==================== P3/P4/P5 注入辅助 ====================
 
 def apply_relay_bonus_to_pool_res(
     res: Dict[str, Any],

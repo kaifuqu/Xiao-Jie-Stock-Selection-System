@@ -27,7 +27,7 @@ import re
 from typing import Dict, List, Optional, Tuple
 
 
-# 原子战法 ID 形如 P5-09 / P4-01 / P3-10 / P1-07B
+# 原子战法 ID 形如 P5-09 / P4-01 / P3-05 / P1-07B
 # 说明：[1-6] 池编号；-\d{2} 战法序号；[A-Z] 可选分档后缀
 # （V35 编号重整后现行编号无字母后缀，后缀仅用于兼容历史 signal_log 的 05A/05B/05C 等旧写法）
 _ATOM_ID_RE = re.compile(r"(?<![A-Za-z0-9])([Pp][1-6][A-Za-z]?-\d{2}[A-Za-z]?)(?![A-Za-z0-9])")

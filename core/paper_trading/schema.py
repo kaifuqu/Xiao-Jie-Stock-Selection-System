@@ -26,9 +26,9 @@ TABLE_ACCOUNT = "paper_account"
 TABLE_POSITION = "paper_position"
 TABLE_ORDER = "paper_order"
 TABLE_EQUITY = "paper_equity_daily"
-# 【V36 P2+P5 接入】P5 盘后行的「次日待执行队列」：
+# 【V36 P5 待执行队列】P5 盘后行的「次日待执行队列」：
 # P5 在收盘后才出信号，按收盘价当日成交存在前视偏差；
-# 因此 P5 行先入队，次日 P2 集合竞价行到达时按集合竞价价（≈开盘价）近似成交。
+# 因此 P5 行先入队，次日 09:35 早盘验证后按实时价成交。
 TABLE_PENDING_SIGNAL = "paper_pending_signal"
 # 【2026-11-19 审计补丁B·B1】资金事件账（TWR 的唯一 flow 来源）：
 # 口径钉死 —— 买入/卖出不是 flow（资金在现金与持仓间转移，NAV 不变）；

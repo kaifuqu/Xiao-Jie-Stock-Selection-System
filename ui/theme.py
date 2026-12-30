@@ -13,7 +13,7 @@
     theme.inject_theme()                     # 注入全局 CSS（幂等）
     theme.hero("小杰选股系统", "航母指挥舱", ["只读视图", "V33.0"])
     theme.kpi_row([...])                     # KPI 卡片行
-    theme.section_header("五池扫描", "P1 底仓 · P2-P5 战法命中")
+    theme.section_header("分池扫描", "P1 底仓 · P3-P5 战法命中")
     theme.pill_row([("状态", "运行中"), ("样本", 619)])
 
 红线：本模块只渲染，不读库、不参与任何业务判断；任何异常降级为「不注入样式」，

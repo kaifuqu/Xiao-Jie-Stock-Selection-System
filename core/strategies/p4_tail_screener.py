@@ -6,7 +6,7 @@
 ① 战略赛道容错：硬科技/军工等战略赛道在强势放量（量比≥2.0、涨幅≤5.5%）时，
    允许短期 bias 略微突破常规上限，slope<=0 时也宽容。
 ② 【已清理】北向资金 3 日评分与 hk_vol 门槛全部移除（hk_hold 数据源下线后全库 hk_vol 恒为 0，
-   依赖它们的旧 P4-03「机构尾盘潜伏」已随退役战法从代码层彻底删除）。
+   依赖它们的旧 P4-07「机构尾盘潜伏」已随退役战法从代码层彻底删除）。
 ③ 涨幅上限收紧：机构主导市场中尾盘涨幅>5.5%（非战略赛道）更可能是游资接力，
    收紧全局否决阈值。
 ④ winner_rate 机构地板：任一策略通过后，若 winner_rate < 80% 仍降权否决，
@@ -15,29 +15,29 @@
 【V26.88 换手口径】100% 使用真实自由换手 turnover_rate_f；缺失时用 vol(手)×close/circ_mv(万) 反算，禁止 turnover_rate。
 
 对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 16 个客观战法（13 正选/买入档 + 2 观察档 + 1 买入档定制；满足任一即打标签）。
-【V35 战法编号重整 2026-11】原子战法重排为 P4-01~P4-08 连续编号，旧→新对照（供历史 signal_log 复盘）：
-  旧01→P4-01 光头阳线抢筹   旧02→P4-02 筹码锁死创新高   旧04→P4-03 均线缩量低吸
-  旧05→P4-04 强势洗盘承接   旧06→P4-05 动能突破共振     旧07→P4-06 底仓趋势延续
-  旧12→P4-07 连板缩量整理   旧13→P4-08 双均线金叉确认
-【V36 观察档新增 2026-11】P4-09 两点半加速 / P4-10 水位突破确认（均为 obs 观察档）：
+【V35 战法编号重整 2026-11】原子战法重排为 P4-01~P4-09 连续编号，旧→新对照（供历史 signal_log 复盘）：
+  旧01→P4-01 光头阳线抢筹   旧02→P4-02 筹码锁死创新高   旧04→P4-07 均线缩量低吸
+  旧05→P4-12 强势洗盘承接   旧06→P4-03 动能突破共振     旧07→P4-06 底仓趋势延续
+  旧12→P4-13 连板缩量整理   旧13→P4-09 双均线金叉确认
+【V36 观察档新增 2026-11】P4-19 两点半加速 / P4-20 水位突破确认（均为 obs 观察档）：
   源自 D:\量化 策略档案（2024《两点半后超短高频小仓位》、2021《日内交易策略R-breaker》
   聚宽 post/26397）；本系统无逐笔高频通道，按「尾盘 14:30–15:00 窗口」改造为确认型观察：
   单发命中只产生观察信号（pipeline 打 👁️ 标签并进入模拟盘买入验证），
   不独占 p4_core_screener_pass 豁免，模拟盘 2-4 周达标后再考虑升档。
 已从代码层彻底删除的旧编号：03 机构尾盘潜伏（北向下线后恒假）/ 08·09·10·11（函数存在但
 从未进注册表的死实现，V26.88 清理时连同 cfg 字段与专属辅助函数一并删除）。
-【2026-11-23 买入档新增】P4-12 均线多头放量精选（用户定制）：
+【2026-11-23 买入档新增】P4-10 均线多头放量精选（用户定制）：
   个股 MA5>MA10>MA20 多头排列 + 尾盘实时量比 2~6 + 0<PE<100 + 申万 L1 行业指数 MA5>MA10 多头。
   行业日线取自 sw_sector_daily（行业名经 sw_industry_name_map 映射），进程内 15 分钟缓存；
   行业数据缺失时判「不通过」（行业多头为本策略核心假设，不允许数据缺失放行）。
-【2026-11-27 买入档新增】P4-13 倍量过左峰 / P4-14 老鸭头 / P4-15 N字反转（用户定档，命中即可直接买入）：
+【2026-11-27 买入档新增】P4-04 倍量过左峰 / P4-11 老鸭头 / P4-15 N字反转（用户定档，命中即可直接买入）：
   三条均源自用户提供的第三方策略截图，按本系统「尾盘 14:30–15:00 + 真实换手 turnover_rate_f」
   底座改造后直接进买入档（不进 obs 观察档），与既有战法的分工：
-  · P4-13 倍量过左峰：核心是「量能倍增 + 吃掉前高阻力」，**不要求主力净额**，
-    因此能捞到 P4-05（资金驱动型突破）漏掉的放量突破票；刻意不要求「创新高」，
-    因为左峰的意义正在于「前方有阻力被突破」，与 P4-05 的 20 日新高互为补充。
-  · P4-14 老鸭头：要求「金叉—回调不破 MA20—再上攻」的**历史序列**，
-    与 P4-03（单日回踩+极致缩量）、P4-04（盘中下影+主力净额）的判定维度正交。
+  · P4-04 倍量过左峰：核心是「量能倍增 + 吃掉前高阻力」，**不要求主力净额**，
+    因此能捞到 P4-03（资金驱动型突破）漏掉的放量突破票；刻意不要求「创新高」，
+    因为左峰的意义正在于「前方有阻力被突破」，与 P4-03 的 20 日新高互为补充。
+  · P4-11 老鸭头：要求「金叉—回调不破 MA20—再上攻」的**历史序列**，
+    与 P4-07（单日回踩+极致缩量）、P4-12（盘中下影+主力净额）的判定维度正交。
   · P4-15 N字反转：上涨段—回调段—再起段三段结构，在**尾盘**确认「回调已结束」，
     比盘中判定可靠（这是它从 P5 挪进 P4 的合理性所在）。
 ================================================================================
@@ -244,7 +244,7 @@ class P4TailScreenerConfig:
 
     # ---------- 【V34+ 新增】策略十三：双均线金叉确认（源自 ai_quant_trade DualMovingAverage 5/20）----------
     # 定位：近 2 个交易日内 MA5 上穿 MA20（金叉），今日尾盘价格站在两线之上确认，多头趋势成立。
-    # 与 P4-01/P4-05 的区别：那两条按当日涨幅/资金动能选股，本策略按「均线结构转折」选股，
+    # 与 P4-01/P4-03 的区别：那两条按当日涨幅/资金动能选股，本策略按「均线结构转折」选股，
     # 允许涨幅温和（1%~4.5%）——尾盘确权金叉、次日沿均线走趋势。
     s13_cross_window_days: int = 2   # 金叉发生在近 N 个交易日内（1=昨日K线内，2=最多回溯2日）
     s13_pct_low: float = 1.0         # 金叉确认日涨幅下限（太弱说明金叉无效）
@@ -252,7 +252,7 @@ class P4TailScreenerConfig:
     s13_vr_min: float = 1.1          # 量比确认（缩量金叉不追）
     s13_winner_min: float = 78.0     # winner_rate 地板（与 P5-06 口径一致）
     s13_require_macd_positive: bool = True  # MACD 柱为正（与均线多头共振，防诱多金叉）
-    # ---------- 策略十二（P4-09）：两点半加速（观察档，源：2024《两点半后超短高频小仓位》）----------
+    # ---------- 策略十二（P4-19）：两点半加速（观察档，源：2024《两点半后超短高频小仓位》）----------
     # 原帖为「14:30 后动量加速买入、次日开盘卖出」的超短高频打法；本系统无逐笔通道且有
     # T+1 约束，故改造为尾盘确认型观察信号（P4 引擎运行窗本身即 14:30–15:00）。
     s14_pct_low: float = 2.0
@@ -262,7 +262,7 @@ class P4TailScreenerConfig:
     s14_vr_min: float = 1.5
     s14_upper_shadow_max: float = 0.02     # 上影 ≤ 2%（冲高未回落）
     s14_turnover_f_max: float = 25.0       # 真实换手上限（不接高位爆量）
-    # ---------- 策略十三（P4-10）：水位突破确认（观察档，源：2021《R-breaker》post/26397）----------
+    # ---------- 策略十三（P4-20）：水位突破确认（观察档，源：2021《R-breaker》post/26397）----------
     # 原帖偏高频：突破 R3 买、破 S2 卖；本系统降级为「站稳昨日区间上沿 R1 的确认单」，
     # 并把 Pivot/R1/S1 写入 detail 作为止损/加仓水位参考（不构成独立高频信号）。
     s15_pct_low: float = 1.5
@@ -271,7 +271,7 @@ class P4TailScreenerConfig:
     s15_upper_shadow_max: float = 0.025
     s15_require_above_pivot: bool = True   # 高开跳空护栏：现价须 ≥ Pivot 才对确认信号放行
 
-    # ---------- P4-11 长下影破位收回（买入档，源：《最新笔记2.0》低位恐慌洗盘/迈瑞医疗案例；2026-11-19 用户定档入买入档） ----------
+    # ---------- P4-14 长下影破位收回（买入档，源：《最新笔记2.0》低位恐慌洗盘/迈瑞医疗案例；2026-11-19 用户定档入买入档） ----------
     # 盘中长下影跌破近 20 日支撑（跌破越深/下影越长/恐慌量越大越好），尾盘收回支撑上方
     # ⇒ 洗盘诱空，当日尾盘是短线博弈点；止损=当日最低价，次日上影突破今收 = 验证有效。
     # 前缀用 s16_ 以避免与旧策略十的 s11_hold_bars_min_ratio 死字段冲突（编号体系不同步所致）。
@@ -283,11 +283,11 @@ class P4TailScreenerConfig:
     s16_pct_high: float = 3.5
     s16_vr_min: float = 1.2               # 恐慌量越大越好（缩量跌破不算诱空）
 
-    # ---------- P4-12 均线多头放量精选（买入档，2026-11-23 用户定制直接进买入档） ----------
+    # ---------- P4-10 均线多头放量精选（买入档，2026-11-23 用户定制直接进买入档） ----------
     # 四重 AND：个股 MA5>MA10>MA20 多头排列 + 现价站上五线 + 尾盘量比≥2 + 0<PE<100
     # + 所属申万 L1 行业指数 MA5>MA10 多头。行业数据缺失时判「不通过」（行业多头是本策略核心假设，
     # 不能因数据缺失而放行）。量比封顶防游资异动；PE 下限>0 排除亏损股。
-    s17_pct_low: float = 1.0              # 当日涨幅下限（与 P4-08 对齐，滤平盘滞涨）
+    s17_pct_low: float = 1.0              # 当日涨幅下限（与 P4-09 对齐，滤平盘滞涨）
     s17_pct_high: float = 4.5             # 当日涨幅上限（不追涨停）
     s17_vol_ratio_min: float = 2.0        # 14:30 后实时量比下限
     s17_vol_ratio_max: float = 6.0        # 量比上限（防游资/利空爆量）
@@ -295,12 +295,12 @@ class P4TailScreenerConfig:
     s17_pe_max: float = 100.0             # PE 上限
     s17_require_industry_bull: bool = True  # 行业均线多头硬条件（缺失=不通过）
 
-    # ---------- P4-13 倍量过左峰（买入档，2026-11-27 用户定档：命中即买入） ----------
+    # ---------- P4-04 倍量过左峰（买入档，2026-11-27 用户定档：命中即买入） ----------
     # 经典「倍量过前高」：左侧有明确峰（不是新高而是在突破前高），当日量能 ≥ 前5日均量×倍数，
     # 收盘价站上「左峰」高点，且突破距今天数 ≤ N（越新鲜越好）。
-    # 与 P4-05 动能突破共振的分工：P4-05 看「主力净额 + 绝对多头 + 20日新高」，
+    # 与 P4-03 动能突破共振的分工：P4-03 看「主力净额 + 绝对多头 + 20日新高」，
     # 核心是资金；本策略核心是「**量能倍增** + 前高突破」，不强制要求主力净额，
-    # 因此能捞到 P4-05 漏掉的「放量突破但主力数据缺失/未达标」的票。
+    # 因此能捞到 P4-03 漏掉的「放量突破但主力数据缺失/未达标」的票。
     s18_vol_mult: float = 1.9             # 当日量 ≥ 前5日均量 × 倍数（倍量）
     s18_left_peak_days: int = 60          # 左峰回溯窗口（找 60 日内的前高）
     s18_break_days_max: int = 5           # 左峰距今 ≤ N 日（突破要新鲜，避免过期前高）
@@ -311,11 +311,11 @@ class P4TailScreenerConfig:
     s18_close_above_peak: float = 1.002   # 收盘须站上左峰 × 此值（有效突破，留缓冲）
     s18_bias_ma20_max: float = 18.0       # 离 ma20 乖离上限（防追到天上）
 
-    # ---------- P4-14 老鸭头（买入档，2026-11-27 用户定档：命中即买入） ----------
+    # ---------- P4-11 老鸭头（买入档，2026-11-27 用户定档：命中即买入） ----------
     # 经典老鸭头：MA5 上穿 MA10 → 回调不破（鸭鼻孔）→ MA5/MA10 再次上攻且 MA20 向上（鸭嘴张开）。
-    # 与 P4-03 均线缩量低吸的分工：P4-03 是「回踩 ma20/ma5 + 极致缩量」的一日行为，
+    # 与 P4-07 均线缩量低吸的分工：P4-07 是「回踩 ma20/ma5 + 极致缩量」的一日行为，
     # 本策略要求「**发生过金叉—回调—再金叉的多段结构**」，是形态历史序列，不是单日缩量。
-    # 与 P4-04 强势洗盘承接的分工：P4-04 看盘中下影收回 + 主力净额，不要求均线结构。
+    # 与 P4-12 强势洗盘承接的分工：P4-12 看盘中下影收回 + 主力净额，不要求均线结构。
     s19_pullback_max_days: int = 20       # 从金叉到回调低点的最长天数窗口
     s19_nostril_tolerance: float = 0.985  # 回调低点 ≥ ma20 × 此值（鸭鼻孔不破 ma20）
     s19_ma20_slope_min: float = 0.0       # ma20 斜率下限（百分比，>0 表示鸭颈向上）
@@ -498,7 +498,7 @@ def _high_20_prev(df: pd.DataFrame, y: pd.Series) -> float:
           因此恒有 high_20 >= high >= close ⇒ `close_live > high_20` 永不成立。
     实测：daily_data 全量 218499 行中 close>high_20 命中 0 次；
           换成不含当日的 20 日高点后命中 12578 次（5.76%）。
-    影响：P4-02 筹码锁死创新高、P4-05 动能突破共振 两条战法恒不命中。
+    影响：P4-02 筹码锁死创新高、P4-03 动能突破共振 两条战法恒不命中。
     先例：P5 已于 p5_postmarket_screener.py:349 用 high_20_prev 修过同一 BUG，P4 未同步。
     改法：优先用 high_20_prev 列（若上游已产出），否则用 high.shift(1).rolling(20) 现算。
           不改任何阈值 / 权重 / 过滤规则，只修正「突破基准」这一事实性错误。
@@ -522,7 +522,7 @@ def _high_20_prev(df: pd.DataFrame, y: pd.Series) -> float:
 
 
 def _low_20_prev(df: pd.DataFrame) -> float:
-    """近 20 个交易日（不含当日）最低价 —— P4-11 长下影破位收回的支撑基准。
+    """近 20 个交易日（不含当日）最低价 —— P4-14 长下影破位收回的支撑基准。
 
     口径与 _high_20_prev 对称：若上游已产出 low_20_prev 列优先用；
     否则用 low 序列排除末行后取前 20 根最小值。缺失返回 0（调用方 fail-closed）。
@@ -1107,7 +1107,7 @@ def _strategy_p1_trend_continuation(
     cfg: P4TailScreenerConfig,
 ) -> Tuple[bool, str]:
     """
-    【2026-10-15 重写】策略十一 P4-06「底仓趋势延续」（旧名「底仓不破均线」，旧编号 P4-07）。
+    【2026-10-15 重写】策略十一 P4-06「底仓趋势延续」（旧名「底仓不破均线」，旧编号 P4-13）。
 
     重写根因：旧门禁在真实 P4 候选域上恒不成立（死策略）——
       p1_score>=76 后 98/1294 条，再叠加 vwap_hold_ratio>=0.78 后 0/1294。
@@ -1378,7 +1378,7 @@ def _strategy_half_past_accel(
     pct: float,
     low_d: float,
 ) -> Tuple[bool, str]:
-    """策略十二：两点半加速（观察档，P4-09）。
+    """策略十二：两点半加速（观察档，P4-19）。
 
     来源：2024 档案《两点半后超短高频小仓位》（14:30 后动量加速、小仓位高频、
     次日早盘了结）。本系统 P4 引擎仅在 14:30–15:00 运行，时间条件天然满足；
@@ -1422,7 +1422,7 @@ def _strategy_rbreaker_confirm(
     pct: float,
     _low_d: float,
 ) -> Tuple[bool, str]:
-    """策略十三：水位突破确认（观察档，P4-10）。
+    """策略十三：水位突破确认（观察档，P4-20）。
 
     来源：2021 档案《日内交易策略R-breaker》（post/26397）。原帖按昨日 H/L/C 计算
     R-breaker 水位，突破 R3 入场；本系统无逐笔高频通道，降级为尾盘确认单：
@@ -1460,7 +1460,7 @@ def _strategy_low_shadow_reclaim(
     pct: float,
     low_d: float,
 ) -> Tuple[bool, str]:
-    """P4-11 长下影破位收回（买入档）。源：《最新笔记2.0》低位恐慌洗盘（迈瑞医疗 20240416 案例）。
+    """P4-14 长下影破位收回（买入档）。源：《最新笔记2.0》低位恐慌洗盘（迈瑞医疗 20240416 案例）。
 
     日记原理：盘中下影线跌破重要支撑，跌破幅度越大越好、下影线越长越好、恐慌量越大越好，
     随后缓慢拉升收盘收回支撑上方 ⇒ 上午恐慌盘止损出局、下午收回（人性不会认错买回）
@@ -1512,7 +1512,7 @@ def _strategy_low_shadow_reclaim(
 
 
 # ---------------------------------------------------------------------------
-# P4-12 行业均线多头：申万 L1 行业指数 MA5 > MA10
+# P4-10 行业均线多头：申万 L1 行业指数 MA5 > MA10
 # 行业 K 线是日频数据，盘中不变 → 进程内按行业名缓存，避免每票每轮重复查库。
 # ---------------------------------------------------------------------------
 _IND_MA_BULL_CACHE: Dict[str, Tuple[float, Optional[bool], str]] = {}
@@ -1606,7 +1606,7 @@ def _strategy_ma_bull_volume_select(
     close_live: float,
     pct: float,
 ) -> Tuple[bool, str]:
-    """P4-12 均线多头放量精选（买入档）。
+    """P4-10 均线多头放量精选（买入档）。
 
     四重 AND：
       1. 个股多头排列 ma5 > ma10 > ma20，且现价站上 ma5；
@@ -1664,12 +1664,12 @@ def _strategy_ma_bull_volume_select(
 
 
 # ===========================================================================
-# P4-13 倍量过左峰（买入档）
+# P4-04 倍量过左峰（买入档）
 # ---------------------------------------------------------------------------
-# 与 P4-05 动能突破共振的分工（防重复计数）：
-#   P4-05 = 绝对多头 + 20日新高 + 主力净额达标 + 量能≥5日均量45%（**资金驱动**为主）
-#   P4-13 = 倍量（≥前5日均量1.9倍）+ 突破「左峰」+ 突破新鲜度≤5日，不要求主力净额
-# 刻意不要求「创新高」：左峰意味着**前面有阻力被吃掉**，这正是与 P4-05「新高」的分界线。
+# 与 P4-03 动能突破共振的分工（防重复计数）：
+#   P4-03 = 绝对多头 + 20日新高 + 主力净额达标 + 量能≥5日均量45%（**资金驱动**为主）
+#   P4-04 = 倍量（≥前5日均量1.9倍）+ 突破「左峰」+ 突破新鲜度≤5日，不要求主力净额
+# 刻意不要求「创新高」：左峰意味着**前面有阻力被吃掉**，这正是与 P4-03「新高」的分界线。
 # ===========================================================================
 def _left_peak_and_age(
     df: pd.DataFrame,
@@ -1761,7 +1761,7 @@ def _strategy_double_volume_left_peak(
     pct: float,
     cfg: P4TailScreenerConfig,
 ) -> Tuple[bool, str]:
-    """P4-13 倍量过左峰（买入档）。
+    """P4-04 倍量过左峰（买入档）。
 
     五重 AND：
       1. 当日量 ≥ 前 5 日均量 × s18_vol_mult（倍量）；
@@ -1821,12 +1821,12 @@ def _strategy_double_volume_left_peak(
 
 
 # ===========================================================================
-# P4-14 老鸭头（买入档）
+# P4-11 老鸭头（买入档）
 # ---------------------------------------------------------------------------
 # 形态三段：鸭颈（MA5 上穿 MA10）→ 鸭鼻孔（回调不破 MA20）→ 鸭嘴张开（MA5 再度上攻）。
-# 与 P4-03 均线缩量低吸的分工：P4-03 是「单日回踩 + 极致缩量」，无历史结构要求；
+# 与 P4-07 均线缩量低吸的分工：P4-07 是「单日回踩 + 极致缩量」，无历史结构要求；
 # 本策略要求「金叉—回调—再起」的历史序列，命中集合天然不同（实测见验证脚本）。
-# 与 P4-04 强势洗盘承接的分工：P4-04 看盘中下影 + 主力净额，不要求均线结构。
+# 与 P4-12 强势洗盘承接的分工：P4-12 看盘中下影 + 主力净额，不要求均线结构。
 # ===========================================================================
 def _strategy_old_duck_head(
     df: pd.DataFrame,
@@ -1836,7 +1836,7 @@ def _strategy_old_duck_head(
     pct: float,
     cfg: P4TailScreenerConfig,
 ) -> Tuple[bool, str]:
-    """P4-14 老鸭头（买入档）。
+    """P4-11 老鸭头（买入档）。
 
     判定顺序（任何一步失败即返回原因，便于复盘）：
       1. 当前多头：ma5 > ma10（× s19_ma5_above_ma10_mult）且 ma20 向上；
@@ -2014,7 +2014,7 @@ def _strategy_n_shape_reversal(
 
 
 def _strategy_close_high_volume(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
-    """P4-16 ★尾盘放量收高（2026-11-30 全球实践新增 · 模拟盘验证档）。
+    """P4-17 ★尾盘放量收高（2026-11-30 全球实践新增 · 模拟盘验证档）。
 
     全球机构尾盘建仓标准形态（MOC/收盘价买入逻辑）的 A 股映射：涨幅温和（1.5~5%）、
     收盘收在日高 97.5% 以上、放量确认、日线动能正 —— 本质是「今天的资金愿意拿到收盘」。
@@ -2036,7 +2036,7 @@ def _strategy_close_high_volume(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
 
 
 def _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg) -> Tuple[bool, str]:
-    """P4-17 ★缩量回踩十日线（2026-11-30 全球实践新增 · 模拟盘验证档）。
+    """P4-08 ★缩量回踩十日线（2026-11-30 全球实践新增 · 模拟盘验证档）。
 
     全球通用的「上升趋势首次回踩 10 日线」低吸（Oneil/Minervini 口径）尾盘确权版：
     MA10>MA20 趋势成立、当日回踩触及 MA10、收盘站回、缩量（量比 ≤1）。
@@ -2089,7 +2089,7 @@ def _strategy_tail_fund_reflow(df, rt, y, close_live, pct, cfg) -> Tuple[bool, s
 
 
 def _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
-    """P4-19 ★尾盘放量突破20日新高（2026-12-19 策略重构新增）。"""
+    """P4-05 ★尾盘放量突破20日新高（2026-12-19 策略重构新增）。"""
     try:
         high_prev = _high_20_prev(df, y)
         if high_prev <= 0:
@@ -2113,7 +2113,7 @@ def _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
 
 
 def _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
-    """P4-20 ★尾盘强势缩量整理（2026-12-19 策略重构新增）。
+    """P4-16 ★尾盘强势缩量整理（2026-12-19 策略重构新增）。
 
     强势趋势中的缩量横盘/小幅整理：均线多头、涨幅温和、量比收缩、MACD 动能仍正。
     """
@@ -2133,6 +2133,99 @@ def _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
         if _macd_hist_row(y) <= 0:
             return False, "MACD柱 ≤ 0"
         return True, f"尾盘强势缩量整理: 涨{pct:.2f}% 量比{vr:.2f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _era4_p4_base(df, rt, y, close_live) -> tuple:
+    from core.strategies.era4_factors import era4_factors
+    f = era4_factors(df, y, rt)
+    if close_live > 0:
+        f["close"] = close_live
+    try:
+        if f.get("circ_mv", 0.0) < 1200000.0:
+            return f, False, "流通市值 <120亿"
+        nm = str((rt.get("name") or y.get("name") or "")).upper()
+        if "ST" in nm or "退" in nm:
+            return f, False, "ST/退市"
+        if f.get("close", 0.0) <= 0 or f.get("atr_pct", 0.0) > 9.0:
+            return f, False, "价格/ATR异常"
+        return f, True, ""
+    except Exception as ex:  # noqa: BLE001
+        return f, False, f"异常:{ex}"
+
+
+def _strategy_tail_lowvol_inflow(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-21 ★尾盘低波资金承接（ERA4·低波动 + 短期反转 + 主力净流入）。
+
+    实证：vol20<=2 + ret20<5 + 主力净流入>0，5 日超额 +0.37%（t=12.7）、10 日超额 +0.95%。
+    """
+    try:
+        f, ok, why = _era4_p4_base(df, rt, y, close_live)
+        if not ok:
+            return False, why
+        if f["vol20"] > 2.0 or f["atr_pct"] > 4.0:
+            return False, f"波动过高 vol20={f['vol20']:.1f} ATR={f['atr_pct']:.1f}"
+        if f["ret20"] >= 5.0:
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 5%"
+        if f["net_main_amount"] <= 0:
+            return False, "主力净流入 ≤ 0"
+        if not (-1.0 <= pct <= 2.5):
+            return False, f"涨幅 {pct:.2f}% 不在 -1~2.5%"
+        if f["vol_ratio"] > 1.0:
+            return False, f"尾盘量比 {f['vol_ratio']:.2f} > 1（非缩量承接）"
+        return True, f"尾盘低波资金承接: vol20={f['vol20']:.1f} 20日{f['ret20']:.1f}% 主力净流入"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_tail_ma10_quiet(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-22 ★尾盘MA10缩量回踩（ERA4·贴线回踩 + 缩量 + 主力净流入）。
+
+    实证：close 贴 MA10 ±3% + vol_ratio<=1 + 主力净流入>0，
+    5 日超额 +0.23%（t=7.1）、10 日超额 +0.73%，两半样本均为正。
+    """
+    try:
+        f, ok, why = _era4_p4_base(df, rt, y, close_live)
+        if not ok:
+            return False, why
+        ma10 = f.get("ma10", 0.0)
+        if ma10 <= 0 or not (ma10 * 0.97 <= f["close"] <= ma10 * 1.03):
+            return False, f"现价未贴 MA10（{f['close']:.2f} vs {ma10:.2f}）"
+        if f["vol_ratio"] > 1.0:
+            return False, f"尾盘量比 {f['vol_ratio']:.2f} > 1（非缩量）"
+        if f["net_main_amount"] <= 0:
+            return False, "主力净流入 ≤ 0"
+        if f["ret20"] >= 6.0:
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 6%"
+        if not (-1.5 <= pct <= 2.0):
+            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2%"
+        return True, f"尾盘MA10缩量回踩: 偏离MA10 {((f['close']/ma10)-1)*100:+.1f}% 量比{f['vol_ratio']:.2f}"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_tail_dividend_dip(df, rt, y, close_live, pct, cfg) -> Tuple[bool, str]:
+    """P4-23 ★尾盘分红低波吸筹（ERA4·股息 + 低波 + 反转 + 资金）。
+
+    实证：ret20<0 + dv_ratio>0.5 + ATR<=3.5 + 主力净流入>0，
+    5 日超额 +0.47%（t=14.2）、10 日超额 +0.99%，两半样本均为正。
+    """
+    try:
+        f, ok, why = _era4_p4_base(df, rt, y, close_live)
+        if not ok:
+            return False, why
+        if f["dv_ratio"] <= 0.5:
+            return False, f"股息率 {f['dv_ratio']:.2f}% ≤ 0.5%"
+        if f["atr_pct"] > 3.5:
+            return False, f"ATR% {f['atr_pct']:.1f} > 3.5"
+        if f["ret20"] >= 0.0:
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 0（非回踩域）"
+        if f["net_main_amount"] <= 0:
+            return False, "主力净流入 ≤ 0"
+        if not (-1.5 <= pct <= 2.0):
+            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2%"
+        return True, f"尾盘分红低波吸筹: 股息{f['dv_ratio']:.2f}% ATR{f['atr_pct']:.1f}% 20日{f['ret20']:.1f}%"
     except Exception as ex:  # noqa: BLE001
         return False, f"异常:{ex}"
 
@@ -2166,47 +2259,51 @@ def evaluate_p4_tail_screener(
     pct = _pct_chg_today(rt, y, close_live)
     vol_hand = _today_vol_hand(rt, y)
 
-    # 【V35 编号重整】P4 注册表重排为 P4-01~P4-08 连续编号（旧号→新号对照见模块头 docstring）。
+    # 【V35 编号重整】P4 注册表重排为 P4-01~P4-09 连续编号（旧号→新号对照见模块头 docstring）。
     #   退役战法（旧03 机构尾盘潜伏等）的实现、配置与注释已从代码层全部删除。
     strats = [
         ("P4-01·★光头阳线抢筹", lambda: _strategy_bald_bull(df, rt, y, cfg, close_live, pct)),
         ("P4-02·★筹码锁死创新高", lambda: _strategy_chip_lock_high(df, rt, y, close_live, vol_hand, cfg)),
-        ("P4-03·★均线缩量低吸", lambda: _strategy_ma_shrink_dip(df, rt, y, close_live, low_d, pct, vol_hand, cfg)),
-        ("P4-04·★强势洗盘承接", lambda: _strategy_wash_rebound(df, rt, y, close_live, low_d, pct, cfg)),
-        ("P4-05·★动能突破共振", lambda: _strategy_momentum_break(df, rt, y, close_live, pct, cfg)),
+        ("P4-07·★均线缩量低吸", lambda: _strategy_ma_shrink_dip(df, rt, y, close_live, low_d, pct, vol_hand, cfg)),
+        ("P4-12·★强势洗盘承接", lambda: _strategy_wash_rebound(df, rt, y, close_live, low_d, pct, cfg)),
+        ("P4-03·★动能突破共振", lambda: _strategy_momentum_break(df, rt, y, close_live, pct, cfg)),
         ("P4-06·★底仓趋势延续", lambda: _strategy_p1_trend_continuation(df, rt, y, close_live, pct, cfg)),
-        ("P4-07·★连板缩量整理", lambda: _strategy_limit_up_consolidation(df, rt, y, close_live, pct, cfg)),
+        ("P4-13·★连板缩量整理", lambda: _strategy_limit_up_consolidation(df, rt, y, close_live, pct, cfg)),
         # 【V34+ 新增】源自 ai_quant_trade DualMovingAverage(5/20) → 尾盘确权金叉
-        ("P4-08·★双均线金叉确认", lambda: _strategy_ma_cross_confirmed(df, rt, y, close_live, pct, cfg)),
+        ("P4-09·★双均线金叉确认", lambda: _strategy_ma_cross_confirmed(df, rt, y, close_live, pct, cfg)),
         # 【日记移植 2026-11｜2026-11-19 用户定档：买入档】长下影破位收回
         # （源：《最新笔记2.0》低位恐慌洗盘/迈瑞医疗案例，直接参与进池与模拟盘检验）
-        ("P4-11·★长下影破位收回", lambda: _strategy_low_shadow_reclaim(df, rt, y, cfg, close_live, pct, low_d)),
+        ("P4-14·★长下影破位收回", lambda: _strategy_low_shadow_reclaim(df, rt, y, cfg, close_live, pct, low_d)),
         # 【2026-11-23 用户定制｜直接进买入档】均线多头放量精选
         # 四重 AND：个股多头排列 + 尾盘量比≥2 + 0<PE<100 + 申万L1行业指数 MA5>MA10 多头
-        ("P4-12·★均线多头放量精选", lambda: _strategy_ma_bull_volume_select(df, rt, y, cfg, close_live, pct)),
+        ("P4-10·★均线多头放量精选", lambda: _strategy_ma_bull_volume_select(df, rt, y, cfg, close_live, pct)),
         # 【2026-11-27 用户定档：买入档，命中即可直接买入】
         # 三条均来自用户提供的策略截图（AI 盯盘指挥台），经本系统数据底座改造：
-        #   P4-13 倍量过左峰   ← 截图「倍量过左峰」（量比≥1、突破新高<5天、倍量过前高）
-        #   P4-14 老鸭头       ← 截图「老鸭头」（MA5>MA10>MA20、鸭子张嘴、得分≥25）
+        #   P4-04 倍量过左峰   ← 截图「倍量过左峰」（量比≥1、突破新高<5天、倍量过前高）
+        #   P4-11 老鸭头       ← 截图「老鸭头」（MA5>MA10>MA20、鸭子张嘴、得分≥25）
         #   P4-15 N 字反转     ← 截图「N字反转」（上涨-回调-再起、MACD≥0、MA60向上、量比≥1.2）
-        # 分工说明见各函数头部注释，均已针对 P4-03/04/05 做过去重论证。
-        ("P4-13·★倍量过左峰", lambda: _strategy_double_volume_left_peak(df, rt, y, close_live, pct, cfg)),
-        ("P4-14·★老鸭头", lambda: _strategy_old_duck_head(df, rt, y, close_live, pct, cfg)),
+        # 分工说明见各函数头部注释，均已针对 P4-07/04/05 做过去重论证。
+        ("P4-04·★倍量过左峰", lambda: _strategy_double_volume_left_peak(df, rt, y, close_live, pct, cfg)),
+        ("P4-11·★老鸭头", lambda: _strategy_old_duck_head(df, rt, y, close_live, pct, cfg)),
         ("P4-15·★N字反转", lambda: _strategy_n_shape_reversal(df, rt, y, close_live, pct, cfg)),
         # 【2026-11-30 全球实践新增 · 模拟盘验证档】MOC 收高 / 缩量贴线企稳（不独占正选门禁豁免）
-        ("P4-16·★尾盘放量收高", lambda: _strategy_close_high_volume(df, rt, y, close_live, pct, cfg)),
-        ("P4-17·★缩量回踩十日线", lambda: _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg)),
+        ("P4-17·★尾盘放量收高", lambda: _strategy_close_high_volume(df, rt, y, close_live, pct, cfg)),
+        ("P4-08·★缩量回踩十日线", lambda: _strategy_shrink_ma10(df, rt, y, close_live, low_d, pct, vol_hand, cfg)),
         # 【2026-12-19 策略重构新增三条】资金回流收强 / 放量突破20日新高 / 强势缩量整理
         ("P4-18·★尾盘资金回流收强", lambda: _strategy_tail_fund_reflow(df, rt, y, close_live, pct, cfg)),
-        ("P4-19·★尾盘放量突破20日新高", lambda: _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg)),
-        ("P4-20·★尾盘强势缩量整理", lambda: _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg)),
+        ("P4-05·★尾盘放量突破20日新高", lambda: _strategy_tail_break_high20(df, rt, y, close_live, pct, cfg)),
+        ("P4-16·★尾盘强势缩量整理", lambda: _strategy_tail_quiet_strong(df, rt, y, close_live, pct, cfg)),
+        # 【ERA4 2026-12-29 全局审计优化】3 条经本机日线实证 + 公开研究锚定的低波/回踩/红利策略
+        ("P4-21·★尾盘低波资金承接", lambda: _strategy_tail_lowvol_inflow(df, rt, y, close_live, pct, cfg)),
+        ("P4-22·★尾盘MA10缩量回踩", lambda: _strategy_tail_ma10_quiet(df, rt, y, close_live, pct, cfg)),
+        ("P4-23·★尾盘分红低波吸筹", lambda: _strategy_tail_dividend_dip(df, rt, y, close_live, pct, cfg)),
     ]
 
     # 【V36 观察档新增】来自 D:\量化 档案的两条改造确认战法：
     # 仅产生观察信号（pipeline 👁️ 打标 → 模拟盘买入验证），不独占正选门禁豁免。
     obs_strats = [
-        ("P4-09·★两点半加速", lambda: _strategy_half_past_accel(df, rt, y, cfg, close_live, pct, low_d)),
-        ("P4-10·★水位突破确认", lambda: _strategy_rbreaker_confirm(df, rt, y, cfg, close_live, pct, low_d)),
+        ("P4-19·★两点半加速", lambda: _strategy_half_past_accel(df, rt, y, cfg, close_live, pct, low_d)),
+        ("P4-20·★水位突破确认", lambda: _strategy_rbreaker_confirm(df, rt, y, cfg, close_live, pct, low_d)),
     ]
 
     hits: List[str] = []
@@ -2242,7 +2339,7 @@ def evaluate_p4_tail_screener(
         "circ_mv_wan": round(cmw, 2),
         "turnover_f_eff_pct": round(_trf(rt, y, close_live), 3),
         "is_strategic_industry": is_strategic,         # 是否战略赛道
-        # 【V36】R-breaker 水位（P4-10 参考位；跌破 pivot 视为水位失效，作止损参考）
+        # 【V36】R-breaker 水位（P4-20 参考位；跌破 pivot 视为水位失效，作止损参考）
         "rbreaker": {k: round(v, 4) for k, v in (_rbreaker_levels(df.iloc[-2]) if len(df) >= 3 else {}).items()},
         "p4_obs_hits": obs_hits,
     }

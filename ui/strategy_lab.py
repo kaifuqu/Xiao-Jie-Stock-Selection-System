@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 """
 小杰AI选股系统 Pro V26.88 — 策略实验室：P1–P5 会话覆写 + 当日缓存回放 + 实验落库/回档。
 """
@@ -30,7 +30,6 @@ from core.config_manager import (
     get_observation_pool_relax_settings,
     get_p1_profiles_merged,
     get_p1_thresholds_for_profile,
-    get_p2_screener_config,
     get_p3_intraday_screener_config,
     get_p4_tail_screener_config,
     get_p5_postmarket_config,
@@ -68,7 +67,7 @@ except ImportError:
         )
 
 _STRATEGY_LAB_SNAPSHOT_KEY = "_strategy_lab_last_snapshot"
-_STRATEGY_LAB_POOL_KEYS = frozenset({"p1", "p2", "p3", "p4", "p5", "golden_burst"})
+_STRATEGY_LAB_POOL_KEYS = frozenset({"p1", "p3", "p4", "p5", "golden_burst"})
 _P1_PROFILE_PARAM_KEYS_FALLBACK = frozenset(
     {
         "trend_ma120_min_ratio",
@@ -219,10 +218,6 @@ def _yaml_flat_scalar_keys_under_pool(pool_key: str) -> Set[str]:
 
 def _dataclass_field_names_for_flat_pool(pool_key: str) -> Set[str]:
     try:
-        if pool_key == "p2":
-            from core.strategies.p2_auction_screener import P2ScreenerConfig
-
-            return {f.name for f in fields(P2ScreenerConfig)}
         if pool_key == "p3":
             from core.strategies.p3_intraday_screener import P3IntradayScreenerConfig
 
@@ -269,7 +264,7 @@ def _allowed_p1_profile_param_keys(profile_name: str) -> Set[str]:
         # _render_number_input_bounded 里 float(list) 抛
         # TypeError: float() argument must be a string or a real number, not 'list'，
         # 导致 run_lab.py / 策略实验室整个池页直接崩溃。
-        # 根因：与 P2–P5 分支已有的"按运行值类型判定"过滤规则不一致。
+        # 根因：与 P3–P5 分支已有的"按运行值类型判定"过滤规则不一致。
         # 修复：与下方 else 分支（fields(cls) + isinstance(v,(bool,int,float))）口径统一，
         # 只保留数值型参数（bool 仍按原历史行为保留，由 types_int=False 渲染）。
         kset = {k for k, v in ref.items() if isinstance(v, (bool, int, float))}
@@ -288,7 +283,7 @@ def _sanitize_lab_overrides_core_locked() -> None:
         if tk not in _STRATEGY_LAB_POOL_KEYS:
             root.pop(tk, None)
 
-    for pool_key in ("p2", "p3", "p4", "p5", "golden_burst"):
+    for pool_key in ("p3", "p4", "p5", "golden_burst"):
         block = root.get(pool_key)
         if block is None:
             continue
@@ -372,10 +367,6 @@ def _field_is_int_for_dataclass(cls: Type[Any], name: str) -> bool:
 
 
 def _get_config_cls(pool: str) -> Type[Any]:
-    if pool == "p2":
-        from core.strategies.p2_auction_screener import P2ScreenerConfig
-
-        return P2ScreenerConfig
     if pool == "p3":
         from core.strategies.p3_intraday_screener import P3IntradayScreenerConfig
 
@@ -392,9 +383,7 @@ def _get_config_cls(pool: str) -> Type[Any]:
 
 
 def _merged_flat_pool_values(pool: str) -> Dict[str, Any]:
-    if pool == "p2":
-        cfg = get_p2_screener_config()
-    elif pool == "p3":
+    if pool == "p3":
         cfg = get_p3_intraday_screener_config()
     elif pool == "p4":
         cfg = get_p4_tail_screener_config()
@@ -732,7 +721,7 @@ def _lab_run_scan_numbers(
     progress_callback,
 ) -> Tuple[int, float, List[Tuple[str, int]], List[Dict[str, Any]]]:
     """
-    假定调用方已写入 strategy_lab_overrides（P1 profiles / P2–P5 平面）。
+    假定调用方已写入 strategy_lab_overrides（P1 profiles / P3–P5 平面）。
     只做测算，不修改覆写字典。
     """
     top5: List[Tuple[str, int]] = []
@@ -810,7 +799,7 @@ def update_strategy_lab_prod_baseline() -> None:
     _ensure_lab_state()
     b = st.session_state.get("_strategy_lab_prod_baseline") or {}
     sr = st.session_state.get("scan_results") or {}
-    for k in ("p2", "p3", "p4", "p5"):
+    for k in ("p3", "p4", "p5"):
         lst = sr.get(k) or []
         b[k] = {"count": len(lst), "max_score": _max_score_scan_rows(lst)}
     p1k = "p0_base_items_cache" if st.session_state.get("pool_mode") == "P0" else "p1_base_items_cache"
@@ -836,13 +825,13 @@ def render_strategy_lab(*, curr_regime: str, progress_placeholder, progress_bar)
 对应 `config.yaml` → `sop_v11.observation_pool_relax`：`vr_shrink_gate`、`large_cap_yi_min`、`turnover_floor_pct`。  
 与全市场 `market_contraction_score`、`adaptive_relaxed_golden_gate_ok`、观察池降档入表线联动。
 
-**P2–P5 立即测试 / 平原扫描**  
+**P3–P5 立即测试 / 平原扫描**  
 调用 `service.scan_service.scan_pools`，与**航母指挥舱**同一扫描链。结果侧可对照指挥舱中的：  
 `funnel`（战法→黄金门禁→命中→及格分）、`observation`（缩量期备选）、`sop_market_breaker`（指数熔断元数据）。
 
 **市值与风控**  
 全市场扫描层：**流通市值不足约 100 亿**标的不会进入战法结果表（与 `pool_manager` 宪法一致）。  
-各池输出可含 **风险标签、建议最低综合分**（三层风控软降权 + 引擎 penalty）；**硬否决**在策略/风控引擎内完成，本页滑块对应 **P1 Profile 与 P2–P5 `*ScreenerConfig` / `PostmarketConfig`**，不含 `RiskControlConfig` 全量字段（避免与引擎内嵌阈值重复维护）。
+各池输出可含 **风险标签、建议最低综合分**（三层风控软降权 + 引擎 penalty）；**硬否决**在策略/风控引擎内完成，本页滑块对应 **P1 Profile 与 P3–P5 `*ScreenerConfig` / `PostmarketConfig`**，不含 `RiskControlConfig` 全量字段（避免与引擎内嵌阈值重复维护）。
 
 **危险清单**  
 指挥舱另表展示 **danger_sell / danger_buy**，与 `core.danger_signal_utils.would_trigger_danger_sell` 及黑名单逻辑对齐；实验室报表**不**单独列出该表。
@@ -907,7 +896,7 @@ def render_strategy_lab(*, curr_regime: str, progress_placeholder, progress_bar)
             f"大盘亿下限 {_opr_eff['large_cap_yi_min']:.0f}，换手底线 {_opr_eff['turnover_floor_pct']:.2f}"
         )
 
-    pool_list = ["p1", "p2", "p3", "p4", "p5"]
+    pool_list = ["p1", "p3", "p4", "p5"]
     pool = st.selectbox("池", pool_list, format_func=lambda k: POOL_LABELS.get(k, k), key="strategy_lab_active_pool")
 
     prev_pool = st.session_state.get("_strategy_lab_prev_pool_sel")
@@ -1267,7 +1256,7 @@ def render_strategy_lab(*, curr_regime: str, progress_placeholder, progress_bar)
     with st.expander("📜 历史", expanded=False):
         hist_pool = st.selectbox(
             "筛选档位",
-            ["全部", "p1", "p2", "p3", "p4", "p5"],
+            ["全部", "p1", "p3", "p4", "p5"],
             format_func=lambda k: "全部" if k == "全部" else pool_cn(k),
             key="lab_hist_filter_pool",
         )
@@ -1310,7 +1299,7 @@ def render_strategy_lab(*, curr_regime: str, progress_placeholder, progress_bar)
                             ti[kk] = False
                         _merge_p1_lab_profile(p1p, flat)
                         _sync_widgets_from_flat("p1", p1p, flat, yaml_d, ti)
-                    elif row_pool in ("p2", "p3", "p4", "p5"):
+                    elif row_pool in ("p3", "p4", "p5"):
                         cls = _get_config_cls(row_pool)
                         allowed = _allowed_flat_pool_override_keys(row_pool)
                         flat = {}

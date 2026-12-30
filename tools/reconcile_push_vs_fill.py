@@ -22,7 +22,7 @@ import sys
 import duckdb
 
 DB_PATH = r"live_panel/cache/live.duckdb"
-POOLS = ("p5", "p3", "p4", "p6_midterm", "p6_longterm")
+POOLS = ("p5", "p3", "p4")
 
 
 def _dash(d: str) -> str:

@@ -28,7 +28,6 @@ import pytest
 import yaml
 
 import core.config_manager as cm
-from core.strategies.p2_auction_screener import P2ScreenerConfig
 from core.strategies.p3_intraday_screener import P3IntradayScreenerConfig
 from core.strategies.p4_tail_screener import P4TailScreenerConfig
 from core.strategies.p5_postmarket_screener import P5PostmarketConfig
@@ -79,7 +78,7 @@ def test_top_level_sections_exist():
 
 def test_strategies_pools_exist():
     s = cm.get_strategies_dict(force_reload=True)
-    for pool in ("p1", "p2", "p3", "p4", "p5"):
+    for pool in ("p1", "p3", "p4", "p5"):
         assert pool in s, f"strategies 缺少 {pool} 段"
         assert isinstance(s[pool], dict), f"strategies.{pool} 必须是 dict"
 
@@ -141,10 +140,6 @@ def test_p4_config_type():
 
 def test_p5_config_type():
     assert isinstance(cm.get_p5_postmarket_config(), P5PostmarketConfig)
-
-
-def test_p2_config_type():
-    assert isinstance(cm.get_p2_screener_config(), P2ScreenerConfig)
 
 
 def test_strategic_industries_injected():
@@ -231,14 +226,14 @@ def test_from_merged_rejects_non_dataclass():
 
 def test_flat_aliases_map_old_to_new():
     flat = cm._apply_strategy_flat_aliases(
-        {"s4_net_elg_ratio_of_float_mv": 0.001}, "p2"
+        {"s4_net_elg_ratio_of_float_mv": 0.001}, "p3"
     )
     assert flat["s4_net_main_ratio_of_float_mv"] == pytest.approx(0.001)
 
 
 def test_flat_aliases_do_not_overwrite_existing_new_key():
     flat = cm._apply_strategy_flat_aliases(
-        {"s4_net_elg_ratio_of_float_mv": 0.001, "s4_net_main_ratio_of_float_mv": 0.003}, "p2"
+        {"s4_net_elg_ratio_of_float_mv": 0.001, "s4_net_main_ratio_of_float_mv": 0.003}, "p3"
     )
     assert flat["s4_net_main_ratio_of_float_mv"] == pytest.approx(0.003)
 
@@ -270,7 +265,6 @@ DEAD_KEY_BASELINE = {
 }
 
 _POOL_CLASSES = {
-    "p2": P2ScreenerConfig,
     "p3": P3IntradayScreenerConfig,
     "p4": P4TailScreenerConfig,
     "p5": P5PostmarketConfig,
@@ -283,13 +277,6 @@ def _dead_keys(pool: str) -> set:
     flat = cm._apply_strategy_flat_aliases(s.get(pool) or {}, pool)
     field_names = {f.name for f in fields(_POOL_CLASSES[pool])}
     return {k for k in flat.keys() if k not in field_names}
-
-
-def test_no_new_dead_keys_p2():
-    assert _dead_keys("p2") == set(), (
-        f"P2 出现未登记的 YAML 死键: {sorted(_dead_keys('p2'))} —— "
-        "请检查 config.yaml 键名拼写，或在 dataclass 中补字段"
-    )
 
 
 @pytest.mark.parametrize("pool", ["p3", "p4", "p5"])
@@ -336,9 +323,6 @@ def test_every_pool_dataclass_defaults_are_sane():
 
 # dataclass 字段名 → 配对的 high 字段名（命名不规则者在此显式登记）
 _EXTRA_PAIRS = {
-    "p2": [("s2_pct_low", "s2_pct_high"),
-           ("s2_auction_pct_low", "s2_auction_pct_high"),
-           ("s2_prev_pct_low", "s2_prev_pct_high")],
     "p3": [("s10_touch_bias_ma20_low", "s10_touch_bias_ma20_high")],
     "p5": [("global_bias_low", "global_bias_high"),
            ("s6_pct_low", "s6_pct_high"),
@@ -384,7 +368,7 @@ def _threshold_pairs(pool: str):
     return sorted(set(pairs))
 
 
-@pytest.mark.parametrize("pool", ["p2", "p3", "p4", "p5"])
+@pytest.mark.parametrize("pool", ["p3", "p4", "p5"])
 def test_threshold_pairs_low_not_above_high(pool):
     """每个 (low, high) 阈值对都必须满足 low <= high，否则该条件恒为假。
 
@@ -408,11 +392,10 @@ def test_threshold_pairs_low_not_above_high(pool):
     )
 
 
-@pytest.mark.parametrize("pool", ["p2", "p3", "p4", "p5"])
+@pytest.mark.parametrize("pool", ["p3", "p4", "p5"])
 def test_threshold_pairs_low_not_above_high_in_yaml(pool):
     """同一检查也要对「实际生效配置」跑一遍（YAML 可能覆盖默认值）。"""
     getter = {
-        "p2": cm.get_p2_screener_config,
         "p3": cm.get_p3_intraday_screener_config,
         "p4": cm.get_p4_tail_screener_config,
         "p5": cm.get_p5_postmarket_config,

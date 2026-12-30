@@ -256,13 +256,13 @@ def _format_p4_trade_language(hits, stock_memory_score=0.0, sector_beta=1.0, clo
         tags.append("🔥抢筹")
     if any("P4-02" in h or "筹码锁死" in h for h in hits):
         tags.append("🧲锁筹")
-    if any("P4-03" in h or "均线缩量低吸" in h for h in hits):
+    if any("P4-07" in h or "均线缩量低吸" in h for h in hits):
         tags.append("↘️回踩")
-    if any("P4-04" in h or "强势洗盘承接" in h for h in hits):
+    if any("P4-12" in h or "强势洗盘承接" in h for h in hits):
         tags.append("🧱承接")
-    if any("P4-05" in h or "动能突破共振" in h for h in hits):
+    if any("P4-03" in h or "动能突破共振" in h for h in hits):
         tags.append("🚀突破")
-    # 【V35】P4-06 底仓趋势延续（旧编号 P4-07，旧名「底仓不破均线」），两个名字都要匹配
+    # 【V35】P4-06 底仓趋势延续（旧编号 P4-13，旧名「底仓不破均线」），两个名字都要匹配
     if any("P4-06" in h or "底仓趋势延续" in h or "底仓不破均线" in h for h in hits):
         tags.append("🛡️底仓")
     if stock_memory_score >= 12.0:

@@ -53,7 +53,6 @@ OUT_FILE = os.path.join(ROOT, "data", "push_threshold_recommendation.json")
 
 # 各池当前的生产硬编码阈值（作为对比基线）
 CURRENT_THRESHOLDS: Dict[str, float] = {
-    "p2": 50.0,
     "p3": 50.0,
     "p4": 55.0,
     "p5": 70.0,

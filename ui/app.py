@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
 """
 小杰AI选股系统 Pro V26.88 实盘指挥舱（单页大屏；策略实验室已迁移至项目根 `run_lab.py` 独立进程）。
-本页不启动任何后台调度器或 Streamlit 异步轮询；P2–P5 扫描为点击后同步执行 `run_scan_engine`，定时任务请用外部守护进程。
+本页不启动任何后台调度器或 Streamlit 异步轮询；P3–P5 扫描为点击后同步执行 `run_scan_engine`，定时任务请用外部守护进程。
 【UI版面功能】：
 1. 🐉 P5 真龙池：全面扩充出第 5 个盘后验证专池，在视觉和物理内存上与 P4 盘中彻底分离。
-2. 📊 上下分层布局：上半区专注“盘尾/盘后”决战 (P4/P5)，下半区统管“底仓/早盘/盘中”常规战 (P1/P2/P3)。
+2. 📊 上下分层布局：上半区专注“盘尾/盘后”决战 (P4/P5)，下半区统管“底仓/盘中”常规战 (P1/P3)。
 3. 🚀 缓存加固：刷新/跨日态由 session 与落盘缓存兜底；**渲染层禁止** `@st.cache_resource` 持有 `duckdb.connect` 句柄，查库一律短时 `with get_read_conn(read_only=True)`；仅允许 `@st.cache_data(ttl=60)` 缓存 DataFrame/元组等可序列化结果。
 4. ✨ 列序优化：将全局 5 大股票池的“现价”列提前至“综合分”前方，提升复盘视觉动线。
 """
@@ -638,10 +638,10 @@ def _build_funnel_scan_compare_rows(
     pool_name_map: Dict[str, str],
 ) -> List[tuple]:
     """
-    左=本轮扫描、右=上一轮点击扫描；按 P2~P5 对齐成行。仅当至少一侧该池有候选时输出一行。
+    左=本轮扫描、右=上一轮点击扫描；按 P3~P5 对齐成行。仅当至少一侧该池有候选时输出一行。
     """
     out: List[tuple] = []
-    for pk in ("p2", "p3", "p4", "p5"):
+    for pk in ("p3", "p4", "p5"):
         label = pool_name_map.get(pk, pk.upper())
         left = _funnel_pool_row_dict(funnel_curr, pk, pool_name_map)
         right = _funnel_pool_row_dict(funnel_prev, pk, pool_name_map)
@@ -725,7 +725,7 @@ def render_scan_funnel_card(scan_results):
             "SOP 大盘防空洞（指数）："
             + html_escape.escape(str(_sop.get("message", "") or "已触发"))
         )
-    pool_name_map = {k: POOL_KEY_CN[k] for k in ("p2", "p3", "p4", "p5")}
+    pool_name_map = {k: POOL_KEY_CN[k] for k in ("p3", "p4", "p5")}
     _fp = st.session_state.get(_FUNNEL_PREV_SNAPSHOT_KEY)
     funnel_prev: Dict[str, Any] = _fp if isinstance(_fp, dict) else {}
     row_pairs = _build_funnel_scan_compare_rows(funnel, funnel_prev, pool_name_map)
@@ -765,7 +765,7 @@ def render_scan_funnel_card(scan_results):
     _render_scan_funnel_wide_14col_scan_compare(row_pairs)
     # 门禁拦截 Top 原因（每个战区 Top3）
     reason_rows = []
-    for k in ["p2", "p3", "p4", "p5"]:
+    for k in ["p3", "p4", "p5"]:
         f = funnel.get(k)
         if not isinstance(f, dict):
             continue
@@ -1075,7 +1075,7 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
     参数:
         col: st.column 上下文
         title: 卡片标题
-        pool_id: 'p1' / 'p2' / 'p3' / 'p4' / 'p5'
+        pool_id: 'p1' / 'p3' / 'p4' / 'p5'
         data_list: 列表[dict]
         cols: 显示列顺序
         empty_msg: 空数据提示
@@ -1209,7 +1209,7 @@ def render_styled_pool(col, title, pool_id, data_list, cols, empty_msg="未扫�
             st.error(f"UI 渲染阻断: {e}")
             st.dataframe(df, width='stretch', hide_index=True)
 
-    # 【V26.88+ 周线 buff 可视化】仅在 P3/P4/P5 池展示；P1/P2 不参与（避免噪音）
+    # 【V26.88+ 周线 buff 可视化】仅在 P3/P4/P5 池展示；P1 不参与（避免噪音）
     if pool_id in ("p3", "p4", "p5"):
         _render_weekly_buff_panel(data_list, pool_id)
 
@@ -1557,7 +1557,7 @@ def _load_rejected_maybe_legacy(json_path, pkl_path, label):
 if 'last_scan_time' not in st.session_state: st.session_state['last_scan_time'] = "未执行"
 if 'scan_results' not in st.session_state:
     st.session_state['scan_results'] = {
-        'p1': [], 'p2': [], 'p3': [], 'p4': [], 'p5': [],
+        'p1': [], 'p3': [], 'p4': [], 'p5': [],
         'danger_buy': [], 'danger_sell': [], 'funnel': {}, 'observation': {},
         'adaptive_reason': '', 'adaptive_sample_count': 0, 'market_contraction_score': 0.0,
         'sop_market_breaker': {},
@@ -1837,7 +1837,7 @@ with st.sidebar:
         )
 
     st.markdown("### 📡 系统状态探针")
-    st.caption("盘中 P2–P5 扫描为同步执行；定时快照与异步队列由外部守护进程负责，前端不启后台任务。")
+    st.caption("盘中 P3–P5 扫描为同步执行；定时快照与异步队列由外部守护进程负责，前端不启后台任务。")
 
     st.markdown("### 🔭 池子视图")
     if "pool_view_mode_radio" not in st.session_state:
@@ -1901,10 +1901,9 @@ btn_p1_text = (
     else "P1底仓池"
 )
 
-col_btn_1, col_btn_refresh, col_btn_2 = st.columns(3)
+col_btn_1, col_btn_refresh = st.columns(2)
 with col_btn_1: btn_p1 = st.button(btn_p1_text, width="stretch", type="primary")
 with col_btn_refresh: btn_refresh_market = st.button("♻️ 刷新大盘", width="stretch")
-with col_btn_2: btn_p2 = st.button("2档竞价池", width="stretch")
 
 col_btn_3, col_btn_4, col_btn_5 = st.columns(3)
 with col_btn_3: btn_p3 = st.button("3档盘中池", width="stretch")
@@ -1975,10 +1974,10 @@ def _release_large_session_caches_before_heavy_job():
     释放 session_state 中挂载大 DataFrame 的缓存键，降低长时间跨日运行 OOM 风险。
     对大列表类键：先 del 键（显式断开 Streamlit 状态树中的引用），再赋空列表，最后 gc.collect()。
     结构重置与页面初始化一致，不改变表格列定义与渲染样式代码。
-    刷新大盘 / 启动洗盘（P1 管线）的第一步调用；P2–P5 单独扫描不调用以免误清空底仓。
+    刷新大盘 / 启动洗盘（P1 管线）的第一步调用；P3–P5 单独扫描不调用以免误清空底仓。
     """
     _empty_scan = {
-        'p1': [], 'p2': [], 'p3': [], 'p4': [], 'p5': [],
+        'p1': [], 'p3': [], 'p4': [], 'p5': [],
         'danger_buy': [], 'danger_sell': [], 'funnel': {}, 'observation': {},
         'adaptive_reason': '', 'adaptive_sample_count': 0, 'market_contraction_score': 0.0,
         'sop_market_breaker': {},
@@ -2361,7 +2360,7 @@ def execute_scan(target_pool_list):
                     st.session_state['scan_results']['danger_sell'] = dehydrate_scan_results_list(
                         scan_results_update.get('danger_sell', [])
                     )
-                    if set(scan_targets) & {"p2", "p3", "p4", "p5"}:
+                    if set(scan_targets) & {"p3", "p4", "p5"}:
                         _prev_fu = st.session_state.get("scan_results", {}).get("funnel")
                         if isinstance(_prev_fu, dict) and _prev_fu:
                             st.session_state[_FUNNEL_PREV_SNAPSHOT_KEY] = copy.deepcopy(_prev_fu)
@@ -2421,7 +2420,6 @@ if btn_refresh_market:
     # 仅刷新顶部三大指数缓存，禁止调用全量释放（否则会清空底仓与扫描结果）
     st.session_state.pop("dash_idx_cache", None)
     st.rerun()
-if btn_p2 and not st.session_state.get(_SCAN_MUTEX_KEY): execute_scan(['p2'])
 if btn_p3 and not st.session_state.get(_SCAN_MUTEX_KEY): execute_scan(['p3'])
 if btn_p4 and not st.session_state.get(_SCAN_MUTEX_KEY): execute_scan(['p4'])
 if btn_p5 and not st.session_state.get(_SCAN_MUTEX_KEY): execute_scan(['p5'])
@@ -2578,21 +2576,18 @@ if st.session_state.get("pool_view_mode") == "main_plus_obs":
 
 _pvm = st.session_state.get("pool_view_mode", "main_plus_obs")
 _obs = res_dict.get("observation") or {}
-p2m = res_dict.get("p2", [])
 p3m = res_dict.get("p3", [])
 p4m = res_dict.get("p4", [])
 p5m = res_dict.get("p5", [])
 if _pvm == "main_plus_obs":
-    s2 = {str(x.get("代码")) for x in p2m}
     s3 = {str(x.get("代码")) for x in p3m}
     s4 = {str(x.get("代码")) for x in p4m}
     s5 = {str(x.get("代码")) for x in p5m}
-    p2_data = p2m + [r for r in (_obs.get("p2") or []) if str(r.get("代码")) not in s2]
     p3_data = p3m + [r for r in (_obs.get("p3") or []) if str(r.get("代码")) not in s3]
     p4_data = p4m + [r for r in (_obs.get("p4") or []) if str(r.get("代码")) not in s4]
     p5_data = p5m + [r for r in (_obs.get("p5") or []) if str(r.get("代码")) not in s5]
 else:
-    p2_data, p3_data, p4_data, p5_data = p2m, p3m, p4m, p5m
+    p3_data, p4_data, p5_data = p3m, p4m, p5m
 
 _scmcs = float(res_dict.get("market_contraction_score") or 0.0)
 _scasc = int(res_dict.get("adaptive_sample_count") or 0)
@@ -2601,8 +2596,8 @@ _shrink_txt_scan = (
 )
 
 def enhance_pool_data(pool_data, pool_id: str = ""):
-    """P2–P5 行：补全新列、用底仓 hist/df 刷新量比与集中度（与会话内未重扫的缓存对齐）。
-    pool_id: 'p1'/'p2'/'p3'/'p4'/'p5'，仅 P3 引擎会写量能爆能列；其它池子显式占位 '--'。
+    """P3–P5 行：补全新列、用底仓 hist/df 刷新量比与集中度（与会话内未重扫的缓存对齐）。
+    pool_id: 'p1'/'p3'/'p4'/'p5'，仅 P3 引擎会写量能爆能列；其它池子显式占位 '--'。
     """
     for row in pool_data:
         # 【多层级池子】说明：观察池行已由引擎写好仓位/标签，禁止用主池逻辑覆盖
@@ -2666,7 +2661,6 @@ def enhance_pool_data(pool_data, pool_id: str = ""):
         if "缩量说明" not in row:
             row["缩量说明"] = "--"
 
-enhance_pool_data(p2_data, "p2")
 enhance_pool_data(p3_data, "p3")
 enhance_pool_data(p4_data, "p4")
 enhance_pool_data(p5_data, "p5") 
@@ -2690,12 +2684,11 @@ try:
 except Exception:
     pass
 
-# 上层（常规作战区）：P1 底仓 / P2 竞价 / P3 盘中
-col_bot1, col_bot2, col_bot3 = st.columns(3)
+# 上层（常规作战区）：P1 底仓 / P3 盘中
+col_bot1, col_bot2 = st.columns(2)
 # [V26.88+10-8 底仓可视扩容] P1 底仓池至少显示 20 行, 防止 ≥15 只的池子被截断成 ~10 行
 render_styled_pool(col_bot1, "⭐ 1档·底仓", "p1", p1_display_data, display_cols, "底仓为空，请点击上方大按钮进行洗盘。", min_visible_rows=20)
-render_styled_pool(col_bot2, "🔥 2档·竞价", "p2", p2_data, display_cols)
-render_styled_pool(col_bot3, "🌊 3档·盘中", "p3", p3_data, display_cols)
+render_styled_pool(col_bot2, "🌊 3档·盘中", "p3", p3_data, display_cols)
 
 st.markdown("<hr style='margin: 2.0em 0; border: 0; border-top: 1px dashed #cbd5e1;'>", unsafe_allow_html=True)
 
@@ -2929,7 +2922,6 @@ with st.expander("🛠️ 后勤工具箱 (一键导出 & 沙盘推演)", expand
                         for c in codes: f.write(f"{c}\n")
                             
                 write_txt(f"{curr_mode}_底仓.txt", [str(x.get('code', '')).split('.')[0][:6] for x in p1_raw if x.get('code')])
-                write_txt("P2_竞价.txt", [str(x.get('代码', '')) for x in res_dict.get('p2', []) if x.get('代码')])
                 write_txt("P3_盘中.txt", [str(x.get('代码', '')) for x in res_dict.get('p3', []) if x.get('代码')])
                 write_txt("P4_盘尾.txt", [str(x.get('代码', '')) for x in res_dict.get('p4', []) if x.get('代码')])
                 write_txt("P5_真龙.txt", [str(x.get('代码', '')) for x in res_dict.get('p5', []) if x.get('代码')]) # 🐉 P5 导出支持

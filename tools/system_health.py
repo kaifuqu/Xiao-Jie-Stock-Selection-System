@@ -7,7 +7,7 @@
   · 覆盖率：daily_data 有多少票 vs 在全市多少票
   · 哪些表长期空表（有声明无供给）
   · 交易日历是否过期
-  · signal_log 五档是否有样本（P2/P4 是否仍为 0）
+  · signal_log 分池是否有样本（P3/P4/P5）
   · 模拟盘是否真的成交过
   · daemon 日志最后一次写入是何时
 
@@ -442,8 +442,8 @@ def main() -> int:
         try:
             got = dict(con.execute("select pool, count(*) from signal_log group by 1").fetchall())
             total = sum(got.values())
-            miss = [p for p in ("p2", "p3", "p4", "p5") if got.get(p, 0) == 0]
-            msg = " ".join(f"{p}={got.get(p, 0)}" for p in ("p2", "p3", "p4", "p5")) + f" 合计={total}"
+            miss = [p for p in ("p3", "p4", "p5") if got.get(p, 0) == 0]
+            msg = " ".join(f"{p}={got.get(p, 0)}" for p in ("p3", "p4", "p5")) + f" 合计={total}"
             if miss:
                 emit("FAIL", "信号样本", msg + f" → {'/'.join(miss)} 从未落库，对应战法无法被评估", rows)
             else:

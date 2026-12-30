@@ -4,11 +4,11 @@ P1 前端闸（P1 Front Gate）
 =====================================
 
 【要解决的问题】
-本系统 P2–P5 的四套战法都跑在同一份「P1 底仓」票源上。
+本系统 P3–P5 的四套战法都跑在同一份「P1 底仓」票源上。
 原实现里 P1 不只是「底仓」，还兼任**前端闸门**，在战法跑之前就把票掐掉：
 
   1. 平滑分闸：`compute_p1_multi_dim_smooth_score` 未达标 →
-     `p1_strategies_allowed = False` → P2/P3/P4/P5 战法循环**整段 continue**。
+     `p1_strategies_allowed = False` → P3/P4/P5 战法循环**整段 continue**。
   2. 市值闸（扫描层）：`circ_mv_yi < _p1_scan_min_circ_mv_yi()` → 整票 continue。
   3. 市值闸（战法层）：`strat_p3/strat_p4` 入口各有一份
      `if circ_mv_yi < _p1_min_circ_mv_yi_strat(): return res`。

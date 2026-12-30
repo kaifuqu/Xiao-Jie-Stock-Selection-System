@@ -12,16 +12,16 @@
   P5-01~06  量价/资金底座（量价趋势/放量/确认；资金方向/质量/确认）
   P5-07~14  核心四因子/单峰/机构回踩/中军点火/欧奈尔/箱体突破/回踩/均线发散确认
   P5-15~20  缩量低吸/高位旗形/双均线金叉/布林突破/量价新高/MACD金叉
-  P5-21~22  观察档（首板低开/龙头首阴）
-  P5-23~28  龙回头/首板回踩/高量柱/金叉回踩/缩量回踩十日线/温和放量新高
+  P5-26~22  观察档（首板低开/龙头首阴）
+  P5-20~28  龙回头/首板回踩/高量柱/金叉回踩/缩量回踩十日线/温和放量新高
   P5-29~31  新增（2026-12-19）：量价齐升·资金回流 / 多头缩量回踩十日线 / 低波趋势稳步向上
-【V36 观察档新增 2026-11】P5-21 首板低开候补 / P5-22 龙头首阴低吸（均为「观察」档）：
+【V36 观察档新增 2026-11】P5-26 首板低开候补 / P5-27 龙头首阴低吸（均为「观察」档）：
   源自 D:\量化 策略档案（2024《首板低开策略》post/44901 wywy1995、202402《龙头首阴战法改版二》
   post/36382 游资小码哥）；盘后日线向量化改造，单发只出观察信息（不进池），
   由 pipeline 👁️ 观察路径进模拟盘买入验证，2-4 周达标后再考虑登记进「低吸/追涨」档。
-【日记移植 2026-11｜2026-11-19 用户定档：直接买入档】P5-23~P5-26（均为「低吸」档，源：《最新笔记2.0》机构操盘日记）：
-  P5-23 龙回头下影承接（龙回头战法+进击K线）  P5-24 首板回踩情绪点（首板涨停回踩战法）
-  P5-25 高量柱攻防线（高量柱战法/王子量学）    P5-26 金叉共振回踩（均线金叉共振战法）
+【日记移植 2026-11｜2026-11-19 用户定档：直接买入档】P5-20~P5-23（均为「低吸」档，源：《最新笔记2.0》机构操盘日记）：
+  P5-20 龙回头下影承接（龙回头战法+进击K线）  P5-21 首板回踩情绪点（首板涨停回踩战法）
+  P5-22 高量柱攻防线（高量柱战法/王子量学）    P5-23 金叉共振回踩（均线金叉共振战法）
   用户定档：不走观察档单发路径，直接按买入档参与进池，由既有 100 天交易模拟检验/淘汰。
 ================================================================================
 """
@@ -145,7 +145,7 @@ class P5PostmarketConfig:
 
     # ---------- 策略十五：高位旗形蓄势（HighTightFlag，源自 Sequoia-X）----------
     # 定位：40 日强动量 + 近 10 日极度收敛 + 高位抗跌 + 缩量锁定，捕捉「突破前蓄势态」。
-    # 与 P5-12 箱体突破的区别：P5-12 要求已突破且当日涨幅 3~4.8%；本策略（P5-16）要求尚未突破、当日缩量。
+    # 与 P5-12 箱体突破的区别：P5-12 要求已突破且当日涨幅 3~4.8%；本策略（P5-25）要求尚未突破、当日缩量。
     # 参数经 94 日底池内 6808 样本扫描确定：
     #   1.3 / 1.25 / 缩量 0.7 → 5日 +0.92%、10日 +1.29%（超额），日均约 5 只
     #   缩量阈值越严格超额越高但样本越少；0.7 为收益/覆盖率平衡点。
@@ -155,21 +155,21 @@ class P5PostmarketConfig:
     s15_shrink_vol_mult: float = 0.70   # 今日量 < 前 20 日均量 × 0.7（缩量，不含当日）
     s15_min_bars: int = 40             # 需要 40 根 K 线，新股掩码据此排除
 
-    # ---------- 【V34+ 新增】策略十六~二十（现编号 P5-17 ~ P5-20 / P5-11）：源自 _ext_repos 外部策略移植（配套性已逐条审计）----------
-    # P5-17 双均线金叉（ai_quant_trade DualMovingAverage 5/20：MA5 上穿 MA20 当日成立）
+    # ---------- 【V34+ 新增】策略十六~二十（现编号 P5-16 ~ P5-19 / P5-11）：源自 _ext_repos 外部策略移植（配套性已逐条审计）----------
+    # P5-16 双均线金叉（ai_quant_trade DualMovingAverage 5/20：MA5 上穿 MA20 当日成立）
     s16_pct_low: float = 0.5          # 金叉日涨幅下限（太弱视为假金叉）
     s16_pct_high: float = 6.0         # 涨幅上限（不追极端拉高）
     s16_vr_min: float = 1.0           # 量比确认（缩量金叉不追）
     s16_winner_min: float = 74.0      # winner_rate 地板（缺失不误杀）
-    # P5-18 布林上轨突破（ai_quant_trade BollingerBreakout：20 日 ±2σ 固定口径，与源一致）
+    # P5-17 布林上轨突破（ai_quant_trade BollingerBreakout：20 日 ±2σ 固定口径，与源一致）
     s17_pct_low: float = 0.5
     s17_pct_high: float = 6.0
     s17_vol_ratio_min: float = 1.0
     s17_winner_min: float = 72.0
-    # P5-19 量价新高突破（ai_quant_trade MomentumVolumeBreakout：收盘 > 前20日最高 + 量能确认）
+    # P5-18 量价新高突破（ai_quant_trade MomentumVolumeBreakout：收盘 > 前20日最高 + 量能确认）
     s18_vol_mult: float = 1.2         # 今日量 ≥ 前 20 日均量 × 1.2
     s18_pct_high: float = 7.0         # 涨幅上限（防涨停追高；涨停另走 P5 封板逻辑）
-    # P5-20 MACD 金叉趋势（ai_quant_trade MACDTrend 12/26/9：DIF 上穿 DEA 当日）
+    # P5-19 MACD 金叉趋势（ai_quant_trade MACDTrend 12/26/9：DIF 上穿 DEA 当日）
     s19_pct_low: float = -1.0
     s19_pct_high: float = 5.5
     s19_winner_min: float = 70.0
@@ -240,7 +240,7 @@ class P5PostmarketConfig:
     strategic_bias_loosen: bool = True
     strategic_bias_high_loose: float = 14.0
     strategic_trend_loosen: bool = True
-    # ---------- 策略廿六（P5-21）：首板低开候补（观察档，源：2024《首板低开策略》post/44901）----------
+    # ---------- 策略廿六（P5-26）：首板低开候补（观察档，源：2024《首板低开策略》post/44901）----------
     # 原帖：昨日首板涨停（非连板）+ 60 日相对位置 ≤ 0.5 + 次日低开 3–4% 买入、11:28/14:50 了结。
     # 本系统盘后化：今日收盘识别「首板涨停 + 位置不高 + 封板质量好」→ 次日低开观察计划。
     s26_limit_pct: float = 9.3            # 今日涨停阈（大票 10cm；20cm 票同样覆盖）
@@ -251,7 +251,7 @@ class P5PostmarketConfig:
     s26_to_high: float = 18.0             # 真实换手上限（%）
     s26_vr_min: float = 1.0
     s26_circ_mv_min_wan: float = 200000.0 # 流通市值 ≥ 20 亿（大票化底线，单位万元）
-    # ---------- 策略廿七（P5-22）：龙头首阴低吸（观察档，源：202402 post/36382 游资小码哥）----------
+    # ---------- 策略廿七（P5-27）：龙头首阴低吸（观察档，源：202402 post/36382 游资小码哥）----------
     # 原帖主分支（L241）：近有连板（≥2）且涨停总数不过多（8 日 ≤6）+ 当日「开盘即最高、
     # 收盘回落 ≥2.4% 但仍收平/收红」的首阴形态 + 收盘贴近 250 日新高。
     s27_near_high250_mult: float = 0.92   # 收盘 ≥ high_250w×此值（250 日新高附近，放宽版）
@@ -260,10 +260,10 @@ class P5PostmarketConfig:
     s27_open_high_mult: float = 0.995     # 开盘 ≥ 当日最高×此值（开盘即最高）
     s27_close_shadow_mult: float = 0.976  # 收盘 ≤ 当日最高×此值（回落 ≥2.4%，原帖口径）
 
-    # ---------- 策略廿八~三十一（P5-23 ~ P5-26）：机构操盘日记移植（买入档·低吸，源：《最新笔记2.0》） ----------
+    # ---------- 策略廿八~三十一（P5-20 ~ P5-23）：机构操盘日记移植（买入档·低吸，源：《最新笔记2.0》） ----------
     # 2026-11-19 用户定档：直接进买入档（不再走观察档单发路径），由既有 100 天模拟盘
     # 检验效果；表现不达标的届时按机制下线，不再单设「转正」环节。
-    # P5-23 龙回头下影承接（日记《龙回头战法》《进击K线》）：
+    # P5-20 龙回头下影承接（日记《龙回头战法》《进击K线》）：
     #   第一波有力度（近10日 ≥2 板 或 近20日区间涨幅 ≥28%）→ A 字回调缩量 →
     #   长下影 K 线（下影 ≥ 实体×2 且 下影/振幅 ≥50%）收平/收红。
     #   日记原口径「次日涨跌幅 2% 内小阴小阳验证支撑有效」由次日 P2 竞价观察承接。
@@ -272,7 +272,7 @@ class P5PostmarketConfig:
     s28_shadow_body_mult: float = 2.0     # 下影 ≥ 实体 × 倍数（日记：2 倍及以上）
     s28_shadow_amp_min: float = 0.5       # 下影 / 全日振幅 ≥ 比例（防十字星误判）
     s28_shrink_mult: float = 0.95         # 回调缩量：vol < vol_ma5_prev × 倍数
-    # P5-24 首板回踩情绪点（日记《首板涨停回踩战法》）：
+    # P5-21 首板回踩情绪点（日记《首板涨停回踩战法》）：
     #   首板（非一字）→ 次日冲高回落放量大阴 → 缩量回调不破首板低点 → 收盘回踩情绪释放点
     #   （首板区间中值）上方企稳；换手 ≥3%、流通市值 ≤300 亿。
     s29_limit_cnt5_min: float = 1.0       # 近 5 日（不含当日）涨停次数 ≥1（首板底色）
@@ -281,14 +281,14 @@ class P5PostmarketConfig:
     s29_to_min: float = 3.0               # 真实换手下限（%）（日记：换手率 3% 以上）
     s29_circ_mv_max_wan: float = 3_000_000.0  # 流通市值上限（万元）= 300 亿（日记口径）
     s29_close_vs_mid: float = 0.97        # 收盘 ≥ 近 5 日区间中值 × 系数（回踩情绪点附近）
-    # P5-25 高量柱攻防线（日记《高量柱战法》）：
+    # P5-22 高量柱攻防线（日记《高量柱战法》）：
     #   近 20 日（不含当日）最大量柱 = 高量柱（量学：高量不分阴阳），其实顶/实底为安全/风险线；
     #   今日缩量回踩至安全线附近并收回其上 ⇒ 主力支撑确认。
     #   口径说明：日线栈无「实体收盘序列的实顶」，用高量柱当日 high/low（虚顶虚底）保守近似。
     s30_shrink_vr_max: float = 1.2        # 缩量测试：量比上限
     s30_touch_eps: float = 0.02           # 盘中低点距高量柱顶 ≤ 2%（回踩带）
     s30_over_break: float = 1.05          # 收盘高于高量柱顶 5% 以上 ⇒ 已突破追高，降级不选
-    # P5-26 金叉共振回踩（日记《均线金叉共振》）：
+    # P5-23 金叉共振回踩（日记《均线金叉共振》）：
     #   5/10 日线金叉发生在近 3 日内 → 今日回踩均线带缩量止跌 → 收盘站回 ma10 上方。
     s31_touch_eps: float = 1.012          # 盘中低点距 ma5/ma10 ≤ 1.2%（回踩带）
     s31_shrink_vr_max: float = 0.9        # 回踩日缩量：量比上限
@@ -448,7 +448,7 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
     if "high" in out.columns:
         out["high_20_prev"] = g["high"].shift(1).rolling(20, min_periods=20).max()
         out["low_20_prev"] = g["low"].shift(1).rolling(20, min_periods=20).min()
-        # 【P5-24 移植】近 5 日（不含当日）区间高低点：首板回踩的支撑（首板低点近似）
+        # 【P5-21 移植】近 5 日（不含当日）区间高低点：首板回踩的支撑（首板低点近似）
         # 与「情绪释放点」（区间中值）基准。
         out["high_5_prev"] = g["high"].shift(1).rolling(5, min_periods=5).max()
         out["low_5_prev"] = g["low"].shift(1).rolling(5, min_periods=5).min()
@@ -457,7 +457,7 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         out["high_20_rel"] = _h20 / pd.to_numeric(out["close"], errors="coerce").replace(0, np.nan) - 1.0
 
     # ---------------------------------------------------------------------
-    # 【V26.88+10-5 新增】P5-16 高位旗形（HighTightFlag）所需滚动列
+    # 【V26.88+10-5 新增】P5-25 高位旗形（HighTightFlag）所需滚动列
     # 全部严格 min_periods=n（预热不足即 NaN→False），并提供 *_prev 口径避免当日自比较。
     # ---------------------------------------------------------------------
     if {"high", "low", "vol"}.issubset(out.columns):
@@ -473,11 +473,11 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         out["ma20_lag3"] = g["ma20"].shift(3)
 
     # ---------------------------------------------------------------------
-    # 【V34+ 新增】外部策略移植（现 P5-17 ~ P5-20 / P5-11）所需滚动列
-    #   ma5_prev_c / ma20_prev_c     : 双均线金叉的「前一日」基准（P5-17）
-    #   boll_mid / boll_up           : 布林带 20 日 / 2σ 上轨（P5-18，口径与源策略一致）
-    #   high_20_prev 已有            : 量价新高突破基准（P5-19）
-    #   macd_prev / macd_signal_prev : MACD 金叉的前一日基准（P5-20）
+    # 【V34+ 新增】外部策略移植（现 P5-16 ~ P5-19 / P5-11）所需滚动列
+    #   ma5_prev_c / ma20_prev_c     : 双均线金叉的「前一日」基准（P5-16）
+    #   boll_mid / boll_up           : 布林带 20 日 / 2σ 上轨（P5-17，口径与源策略一致）
+    #   high_20_prev 已有            : 量价新高突破基准（P5-18）
+    #   macd_prev / macd_signal_prev : MACD 金叉的前一日基准（P5-19）
     #   high_250w / low_250w / ma250_lag20 : 欧奈尔趋势模板（P5-11）。
     #     生产底仓窗口约 130 根，250 日滚动以 min_periods=120 近似「52 周」，
     #     窗口不足 120 根时为 NaN → fail-closed（不出信号），不拿短窗口冒充 52 周。
@@ -504,7 +504,7 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         out["boll_up"] = _bm + 2.0 * _bs
 
     # ---------------------------------------------------------------------
-    # 【V36 观察档新增】P5-21 / P5-22 所需滞后列
+    # 【V36 观察档新增】P5-26 / P5-27 所需滞后列
     #   pct_lag1                   : 昨日 pct_chg（首板判定：今日涨停 + 昨日非涨停）
     #   close_lag20                : 20 个交易日前收盘（20 日动量 = close/close_lag20 − 1）
     #   limit_cnt_8 / limit_cnt_10 : 过去 8/10 个交易日（不含当日）涨停次数
@@ -521,7 +521,7 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         out["limit_cnt_10"] = _gl["_p5_is_limit"].transform(
             lambda s: s.shift(1).rolling(10, min_periods=10).sum()
         )
-        # 【P5-24 移植】近 5 日（不含当日）涨停次数：首板回踩的首板底色判定。
+        # 【P5-21 移植】近 5 日（不含当日）涨停次数：首板回踩的首板底色判定。
         out["limit_cnt_5"] = _gl["_p5_is_limit"].transform(
             lambda s: s.shift(1).rolling(5, min_periods=5).sum()
         )
@@ -530,7 +530,7 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
         out["close_lag20"] = g["close"].shift(20)
 
     # ---------------------------------------------------------------------
-    # 【P5-25 移植】高量柱战法：近 20 日（不含当日）最大量柱当日的 high/low
+    # 【P5-22 移植】高量柱战法：近 20 日（不含当日）最大量柱当日的 high/low
     #   vol_peak20_high / vol_peak20_low : 高量柱「安全线/风险线」（虚顶虚底口径，
     #   日线栈无实体收盘序列可精确还原实顶实底，用当日 high/low 保守近似）。
     #   实现：每组用滑动窗口取「区间内 argmax(vol)」并映射到当日 high/low，
@@ -660,7 +660,7 @@ def _is_new_stock_mask_p5(df: pd.DataFrame, lookback_days: int = 60) -> pd.Serie
     【V26.88+10-1 P1-2 新增】新股白名单掩码。
 
     返回 True 表示该票属于"上市 < lookback_days 日"的新股。
-    调用方在需要历史形态的策略（如箱体 P5-12/16、均线 P5-17~19）上取反（~new_stock_mask）排除新股。
+    调用方在需要历史形态的策略（如箱体 P5-12/16、均线 P5-16~19）上取反（~new_stock_mask）排除新股。
 
     数据来源（按优先级）：
     1) df["list_date"] 列（StockBasic 落库后派生；格式 YYYYMMDD 或 YYYY-MM-DD）
@@ -932,21 +932,21 @@ _P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
         ("P5-13·★箱体回踩", "低吸"),
         ("P5-12·★箱体突破", "追涨"),
         ("P5-14·★均线发散确认", "追涨"),
-        ("P5-16·★高位旗形蓄势", "观察"),
+        ("P5-25·★高位旗形蓄势", "观察"),
         # 【V36 观察档新增】盘后确认型：单发只出信息（不独占进池），👁️ 观察路径 → 模拟盘验证
-        ("P5-21·★首板低开候补", "观察"),
-        ("P5-22·★龙头首阴低吸", "观察"),
+        ("P5-26·★首板低开候补", "观察"),
+        ("P5-27·★龙头首阴低吸", "观察"),
         # 【日记移植 2026-11｜2026-11-19 用户定档：买入档（低吸）】（龙回头/首板回踩/高量柱/金叉回踩）
-        ("P5-23·★龙回头下影承接", "低吸"),
-        ("P5-24·★首板回踩情绪点", "低吸"),
-        ("P5-25·★高量柱攻防线", "低吸"),
-        ("P5-26·★金叉共振回踩", "低吸"),
+        ("P5-20·★龙回头下影承接", "低吸"),
+        ("P5-21·★首板回踩情绪点", "低吸"),
+        ("P5-22·★高量柱攻防线", "低吸"),
+        ("P5-23·★金叉共振回踩", "低吸"),
         ("P5-15·★缩量分歧低吸", "低吸"),
         # 【V35+ 新增】外部策略移植：结构性突破/趋势确认均为追涨档，与源策略「右侧买入」语义一致
-        ("P5-17·★双均线金叉", "追涨"),
-        ("P5-18·★布林上轨突破", "追涨"),
-        ("P5-19·★量价新高突破", "追涨"),
-        ("P5-20·★MACD金叉趋势", "追涨"),
+        ("P5-16·★双均线金叉", "追涨"),
+        ("P5-17·★布林上轨突破", "追涨"),
+        ("P5-18·★量价新高突破", "追涨"),
+        ("P5-19·★MACD金叉趋势", "追涨"),
         ("P5-11·★欧奈尔趋势模板", "辅助"),
         ("P5-06·★资金确认", "核心"),
         ("P5-05·★资金质量", "核心"),
@@ -957,6 +957,9 @@ _P5_ACTION_PRIORITY: Tuple[Tuple[str, str], ...] = (
         ("P5-29·★量价齐升·资金回流", "追涨"),
         ("P5-30·★多头缩量回踩十日线", "低吸"),
         ("P5-31·★低波趋势稳步向上", "低吸"),
+        ("P5-32·★52周高点低波突破", "追涨"),
+        ("P5-33·★超跌低波红利承接", "低吸"),
+        ("P5-34·★低波缩量MA10资金承接", "低吸"),
         ("P5-09·★机构龙虎缩量回踩", "辅助"),
         ("P5-10·★超级中军点火", "辅助"),
         ("P5-07·★核心四因子共振", "辅助"),
@@ -1098,7 +1101,7 @@ def evaluate_shrink_divergence_mask_p5(
 
 
 def _p5_mask_first_board_low_open(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
-    """P5-21 首板低开候补（观察档）。源：2024《首板低开策略》(post/44901, wywy1995)。
+    """P5-26 首板低开候补（观察档）。源：2024《首板低开策略》(post/44901, wywy1995)。
 
     原帖条件：昨日首板涨停（非连板）＋60 日相对位置 ≤ 0.5 ＋ 次日低开 3–4% 买入、
     11:28/14:50 了结。盘后化改造：今日收盘识别「首板 + 位置不高 + 封板质量好」的票，
@@ -1138,7 +1141,7 @@ def _p5_mask_first_board_low_open(df: pd.DataFrame, cfg: P5PostmarketConfig) -> 
 
 
 def _p5_mask_dragon_first_yin(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
-    """P5-22 龙头首阴低吸（观察档）。源：202402《龙头首阴战法改版二》(post/36382, 游资小码哥)。
+    """P5-27 龙头首阴低吸（观察档）。源：202402《龙头首阴战法改版二》(post/36382, 游资小码哥)。
 
     原帖主分支（源文件 L241）：近有连板（count_limit ≥ 2）且涨停总数不过多（8 日 ≤ 6），
     当日出现「开盘即最高、收盘回落 ≥ 2.4%、但仍收平/收红」的首阴 K 线，且收盘贴近
@@ -1183,7 +1186,7 @@ def _p5_mask_dragon_first_yin(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.S
 
 
 def _p5_mask_long_hui_tou(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
-    """P5-23 龙回头下影承接（买入档·低吸）。源：《最新笔记2.0》龙回头战法 + 进击 K 线。
+    """P5-20 龙回头下影承接（买入档·低吸）。源：《最新笔记2.0》龙回头战法 + 进击 K 线。
 
     日记条件：第一波上涨有力度（两连板实体板以上，或大阳波段累计涨幅 30% 左右）→
     A 字回调（高低点不断下移、量能逐步萎缩）→ 转折点出现长下影 K 线
@@ -1231,7 +1234,7 @@ def _p5_mask_long_hui_tou(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Serie
 
 
 def _p5_mask_first_board_reclaim(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
-    """P5-24 首板回踩情绪点（买入档·低吸）。源：《最新笔记2.0》首板涨停回踩战法。
+    """P5-21 首板回踩情绪点（买入档·低吸）。源：《最新笔记2.0》首板涨停回踩战法。
 
     日记条件：低位首板涨停（自然板非一字）、成交未放大 → 次日冲高回落放量大阴 →
     缩量调整 3-5 天不破首板低点 → 大阳放量启动跟随（或阴线跌破情绪释放点尾盘进场）。
@@ -1274,7 +1277,7 @@ def _p5_mask_first_board_reclaim(df: pd.DataFrame, cfg: P5PostmarketConfig) -> p
 
 
 def _p5_mask_vol_peak_line(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
-    """P5-25 高量柱攻防线（买入档·低吸）。源：《最新笔记2.0》高量柱战法（王子量学/庖丁解牛）。
+    """P5-22 高量柱攻防线（买入档·低吸）。源：《最新笔记2.0》高量柱战法（王子量学/庖丁解牛）。
 
     日记核心：高量柱 = 主力（不分阴阳）；高量柱实顶为安全线、实底为风险线；
     回踩安全线不破、缩量测试（次日缩倍 = 休克测试抛压）⇒ 洗盘尾声、等待过顶确认。
@@ -1308,7 +1311,7 @@ def _p5_mask_vol_peak_line(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Seri
 
 
 def _p5_mask_gold_cross_pullback(df: pd.DataFrame, cfg: P5PostmarketConfig) -> pd.Series:
-    """P5-26 金叉共振回踩（买入档·低吸）。源：《最新笔记2.0》均线金叉共振战法。
+    """P5-23 金叉共振回踩（买入档·低吸）。源：《最新笔记2.0》均线金叉共振战法。
 
     日记要点：金叉后股价已涨一段 ⇒ 短期洗盘回踩均线；回踩完成重新止跌企稳
     再次拉升才是进场点（扬电科技案例：金叉后回踩 5 日线、阳包阴确认再启动）。
@@ -1343,7 +1346,7 @@ def _p5_mask_gold_cross_pullback(df: pd.DataFrame, cfg: P5PostmarketConfig) -> p
 
 
 def _p5_mask_shrink_ma10_pullback(df: pd.DataFrame) -> pd.Series:
-    """P5-27 ★缩量回踩十日线（2026-11-30 全球实践新增 · 模拟盘验证档）。
+    """P5-24 ★缩量回踩十日线（2026-11-30 全球实践新增 · 模拟盘验证档）。
 
     全球通用「上升趋势首次回踩 10 日线」低吸（Oneil/Minervini 口径）盘后版：
     MA5>MA10>MA20 多头排列 + 20 日线仍上行 + 当日回踩触及 MA10 + 收盘站回企稳 +
@@ -1513,8 +1516,8 @@ def strategy_masks_p5(
     )
     masks["P5-10·★超级中军点火"] = s8_core & _base_ok(df)
 
-    # ---------- 【V34+ 新增】外部策略移植（现编号 P5-17 ~ P5-20 / P5-11） ----------
-    # P5-17 双均线金叉（MA5 上穿 MA20，当日成立；量比/涨幅/winner_rate 三重确认）
+    # ---------- 【V34+ 新增】外部策略移植（现编号 P5-16 ~ P5-19 / P5-11） ----------
+    # P5-16 双均线金叉（MA5 上穿 MA20，当日成立；量比/涨幅/winner_rate 三重确认）
     if "ma5_prev_c" in df.columns and "ma20_prev_c" in df.columns:
         ma5_prev_c = pd.to_numeric(df["ma5_prev_c"], errors="coerce")
         ma20_prev_c = pd.to_numeric(df["ma20_prev_c"], errors="coerce")
@@ -1527,11 +1530,11 @@ def strategy_masks_p5(
             & (close > ma20)
         )
         s16_fly = (wr > 0) & (wr < cfg.s16_winner_min)
-        masks["P5-17·★双均线金叉"] = s16_core & (~s16_fly.fillna(False)) & _base_ok(df)
+        masks["P5-16·★双均线金叉"] = s16_core & (~s16_fly.fillna(False)) & _base_ok(df)
     else:
-        masks["P5-17·★双均线金叉"] = pd.Series(False, index=df.index)
+        masks["P5-16·★双均线金叉"] = pd.Series(False, index=df.index)
 
-    # P5-18 布林上轨突破（收盘 > 20 日 2σ 上轨；源策略无涨幅上限，这里加 pct 区间防追极端）
+    # P5-17 布林上轨突破（收盘 > 20 日 2σ 上轨；源策略无涨幅上限，这里加 pct 区间防追极端）
     if "boll_up" in df.columns:
         boll_up = pd.to_numeric(df["boll_up"], errors="coerce")
         s17_core = (
@@ -1542,11 +1545,11 @@ def strategy_masks_p5(
             & (vr >= cfg.s17_vol_ratio_min)
         )
         s17_fly = (wr > 0) & (wr < cfg.s17_winner_min)
-        masks["P5-18·★布林上轨突破"] = s17_core & (~s17_fly.fillna(False)) & _base_ok(df)
+        masks["P5-17·★布林上轨突破"] = s17_core & (~s17_fly.fillna(False)) & _base_ok(df)
     else:
-        masks["P5-18·★布林上轨突破"] = pd.Series(False, index=df.index)
+        masks["P5-17·★布林上轨突破"] = pd.Series(False, index=df.index)
 
-    # P5-19 量价新高突破（收盘站上前 20 日最高 + 量能 ≥ 前 20 日均量 ×1.2）
+    # P5-18 量价新高突破（收盘站上前 20 日最高 + 量能 ≥ 前 20 日均量 ×1.2）
     if "high_20_prev" in df.columns:
         h20_prev_s18 = pd.to_numeric(df["high_20_prev"], errors="coerce")
         v20p_s18 = v20p if isinstance(v20p, pd.Series) else pd.Series(np.nan, index=df.index)
@@ -1558,11 +1561,11 @@ def strategy_masks_p5(
             & (pct > 0)
             & (pct <= cfg.s18_pct_high)
         )
-        masks["P5-19·★量价新高突破"] = s18_core & _base_ok(df)
+        masks["P5-18·★量价新高突破"] = s18_core & _base_ok(df)
     else:
-        masks["P5-19·★量价新高突破"] = pd.Series(False, index=df.index)
+        masks["P5-18·★量价新高突破"] = pd.Series(False, index=df.index)
 
-    # P5-20 MACD 金叉趋势（DIF 上穿 DEA 当日 + 收盘站上 MA20）
+    # P5-19 MACD 金叉趋势（DIF 上穿 DEA 当日 + 收盘站上 MA20）
     if "macd_prev" in df.columns and "macd_signal_prev" in df.columns:
         macd_prev = pd.to_numeric(df["macd_prev"], errors="coerce")
         sig_prev = pd.to_numeric(df["macd_signal_prev"], errors="coerce")
@@ -1578,9 +1581,9 @@ def strategy_masks_p5(
             & (pct <= cfg.s19_pct_high)
         )
         s19_fly = (wr > 0) & (wr < cfg.s19_winner_min)
-        masks["P5-20·★MACD金叉趋势"] = s19_core & (~s19_fly.fillna(False)) & _base_ok(df)
+        masks["P5-19·★MACD金叉趋势"] = s19_core & (~s19_fly.fillna(False)) & _base_ok(df)
     else:
-        masks["P5-20·★MACD金叉趋势"] = pd.Series(False, index=df.index)
+        masks["P5-19·★MACD金叉趋势"] = pd.Series(False, index=df.index)
 
     # P5-11 欧奈尔趋势模板（价格>MA60>MA120>MA250、MA250 上升≥20 日、52周低点上方30%+、
     #                       距52周高点25%以内；RPS 条件省略——向量化引擎无横截面 RPS 列）
@@ -1766,24 +1769,24 @@ def strategy_masks_p5(
         # 【V30.10 统一 MACD 口径 2026-10-21】原 (macd < sig) → 统一为 (mh < 0)（1× 归一口径）
         s15_fly = (mh < 0) & mh.notna()
         new_stock_mask_15 = _is_new_stock_mask_p5(df, lookback_days=int(cfg.s15_min_bars))
-        masks["P5-16·★高位旗形蓄势"] = (
+        masks["P5-25·★高位旗形蓄势"] = (
             s15_core & (~s15_fly.fillna(False)) & (~new_stock_mask_15) & _base_ok(df)
         )
     else:
-        masks["P5-16·★高位旗形蓄势"] = pd.Series(False, index=df.index)
+        masks["P5-25·★高位旗形蓄势"] = pd.Series(False, index=df.index)
 
     # ---------- 【V36 观察档新增 2026-11】 ----------
     # 两条盘后观察战法：单发只出「观察」信息（p5_hits_are_actionable=False ⇒ 不自证进池），
     # pipeline 走 👁️ 观察路径 → 模拟盘买入验证。
-    masks["P5-21·★首板低开候补"] = _p5_mask_first_board_low_open(df, cfg) & _base_ok(df)
-    masks["P5-22·★龙头首阴低吸"] = _p5_mask_dragon_first_yin(df, cfg) & _base_ok(df)
+    masks["P5-26·★首板低开候补"] = _p5_mask_first_board_low_open(df, cfg) & _base_ok(df)
+    masks["P5-27·★龙头首阴低吸"] = _p5_mask_dragon_first_yin(df, cfg) & _base_ok(df)
     # 【日记移植 2026-11｜买入档·低吸】机构操盘日记 4 条战法（源：《最新笔记2.0》，2026-11-19 定档）
-    masks["P5-23·★龙回头下影承接"] = _p5_mask_long_hui_tou(df, cfg) & _base_ok(df)
-    masks["P5-24·★首板回踩情绪点"] = _p5_mask_first_board_reclaim(df, cfg) & _base_ok(df)
-    masks["P5-25·★高量柱攻防线"] = _p5_mask_vol_peak_line(df, cfg) & _base_ok(df)
-    masks["P5-26·★金叉共振回踩"] = _p5_mask_gold_cross_pullback(df, cfg) & _base_ok(df)
+    masks["P5-20·★龙回头下影承接"] = _p5_mask_long_hui_tou(df, cfg) & _base_ok(df)
+    masks["P5-21·★首板回踩情绪点"] = _p5_mask_first_board_reclaim(df, cfg) & _base_ok(df)
+    masks["P5-22·★高量柱攻防线"] = _p5_mask_vol_peak_line(df, cfg) & _base_ok(df)
+    masks["P5-23·★金叉共振回踩"] = _p5_mask_gold_cross_pullback(df, cfg) & _base_ok(df)
     # 【2026-11-30 全球实践新增 · 模拟盘验证档】缩量贴线低吸 / 新高+资金配合（买入档低吸/突破各一）
-    masks["P5-27·★缩量回踩十日线"] = _p5_mask_shrink_ma10_pullback(df) & _base_ok(df)
+    masks["P5-24·★缩量回踩十日线"] = _p5_mask_shrink_ma10_pullback(df) & _base_ok(df)
     masks["P5-28·★温和放量新高·资金配合"] = _p5_mask_volume_new_high_fund(df) & _base_ok(df)
 
     # ---------- 【2026-12-19 策略重构新增】 ----------
@@ -1817,6 +1820,37 @@ def strategy_masks_p5(
         & (wr >= cfg.n31_wr_min)
     )
     masks["P5-31·★低波趋势稳步向上"] = s31_core.fillna(False) & _base_ok(df)
+
+    # ---------- 【ERA4 2026-12-29 全局审计优化 · 3 条研究+本机实证锚定新增】 ----------
+    # P5-32 52周高点低波突破：George&Hwang(2004)+Blitz&van Vliet(2007)，
+    #   实证 5日净收益 +0.25% / PF 1.13 / 10日超额 +0.65%。
+    h250 = pd.to_numeric(df["high_250w"], errors="coerce") if "high_250w" in df.columns else pd.Series(np.nan, index=df.index)
+    dv = pd.to_numeric(df["dv_ratio"], errors="coerce") if "dv_ratio" in df.columns else pd.Series(0.0, index=df.index)
+    cyq = pd.to_numeric(df["cyq_concentration"], errors="coerce") if "cyq_concentration" in df.columns else pd.Series(0.0, index=df.index)
+    ret20 = (close / pd.to_numeric(df["close_lag20"], errors="coerce") - 1) * 100 if "close_lag20" in df.columns else pd.Series(0.0, index=df.index)
+    s32_core = (
+        (h250 > 0) & (close / h250.replace(0, np.nan) >= 0.99)
+        & (atrp <= 3.5) & (nm > 0) & (ret20 <= 15)
+        & (pct >= 0) & (pct <= 3.5)
+    )
+    masks["P5-32·★52周高点低波突破"] = s32_core.fillna(False) & _base_ok(df)
+
+    # P5-33 超跌低波红利承接：Jegadeesh(1989)短期反转 + 低波 + 股息 + 资金确认，
+    #   实证 5日超额 +0.47%（t=14.2）/ 10日超额 +0.99%，两半样本均正。
+    s33_core = (
+        (ret20 < 0) & (atrp <= 3.5) & (dv > 0.5) & (nm > 0)
+        & (pct >= -1.5) & (pct <= 2.0)
+    )
+    masks["P5-33·★超跌低波红利承接"] = s33_core.fillna(False) & _base_ok(df)
+
+    # P5-34 低波缩量MA10资金承接：贴线回踩 + 缩量 + 主力净流入，
+    #   实证 5日超额 +0.23%（t=7.1）/ 10日超额 +0.73%，两半样本均正。
+    s34_core = (
+        (ma10 > 0) & (close >= ma10 * 0.97) & (close <= ma10 * 1.03)
+        & (vr <= 1.0) & (nm > 0) & (ret20 < 6)
+        & (atrp <= 4.0) & (pct >= -1.5) & (pct <= 2.0)
+    )
+    masks["P5-34·★低波缩量MA10资金承接"] = s34_core.fillna(False) & _base_ok(df)
 
     return masks
 
@@ -1888,11 +1922,11 @@ def screen_p5_panel_for_date(
         "P5-13·★箱体回踩",
         "P5-14·★均线发散确认",
         "P5-15·★缩量分歧低吸",
-        "P5-16·★高位旗形蓄势",
-        "P5-17·★双均线金叉",
-        "P5-18·★布林上轨突破",
-        "P5-19·★量价新高突破",
-        "P5-20·★MACD金叉趋势",
+        "P5-25·★高位旗形蓄势",
+        "P5-16·★双均线金叉",
+        "P5-17·★布林上轨突破",
+        "P5-18·★量价新高突破",
+        "P5-19·★MACD金叉趋势",
         "P5-00·◆VWAP分时防伪",
     ]
     for c in ordered_strategy_cols:

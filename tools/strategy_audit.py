@@ -3,7 +3,7 @@
 
 产出两份只读报告 + 一份 JSON：
   1. docs/STRATEGY_TRIGGER_DIAG.md  —— 触发诊断表（69 条注册战法 × 触发次数 / 触发日数 /
-     最后触发日 / 池分布 / 观察占比 / 被拦原因分布 / 字段缺失标记 + P2、P3-01/04/07 专项诊断）
+     最后触发日 / 池分布 / 观察占比 / 被拦原因分布 / 字段缺失标记 + P3-01/04/07 专项诊断）
   2. docs/STRATEGY_SCORECARD.md     —— 逐战法体检表（触发数 / 已评估 / 胜率 / 净期望 / PF /
      净超额 / 最大回撤 / 样本可信度 / 现状标签）
   3. data/runtime/state/strategy_audit.json —— 机器可读结果
@@ -245,10 +245,6 @@ def run(db: str) -> Dict[str, Any]:
         ).fetchone()[0]
     except Exception:  # noqa: BLE001
         days_total = None
-    try:
-        p2_n = con.execute("SELECT COUNT(1) FROM signal_log WHERE pool='p2'").fetchone()[0]
-    except Exception:  # noqa: BLE001
-        p2_n = None
     con.close()
 
     # ---- 逐战法聚合 ----
@@ -343,8 +339,8 @@ def run(db: str) -> Dict[str, Any]:
     for h in field_health:
         lines.append(f"| {h.get('field')} | {h.get('coverage_pct')} | {h.get('nonzero_pct')} | {h.get('rows', '—')} |")
     lines += ["", "> 已知：`hk_vol` 非零行数为 **0**（北向数据源已下线，依赖它恒假）；"
-              "`hithink_special_auction_snapshot` / `hithink_special_dragon_tiger_list` **0 行** → P2 竞价与龙虎榜类战法字段缺失。", ""]
-    lines += _zero_diag_precomputed(p2_n=p2_n, never=never, field_health=field_health)
+              "`hithink_special_dragon_tiger_list` **0 行** → 龙虎榜类字段缺失。", ""]
+    lines += _zero_diag_precomputed(never=never, field_health=field_health)
     lines += [
         "",
         "### 判读纪律",
@@ -413,27 +409,15 @@ def run(db: str) -> Dict[str, Any]:
     return out
 
 
-def _zero_diag_precomputed(*, p2_n: Optional[int], never: List[Dict[str, Any]], field_health: List[Dict[str, Any]]) -> List[str]:
+def _zero_diag_precomputed(*, never: List[Dict[str, Any]], field_health: List[Dict[str, Any]]) -> List[str]:
     """专项诊断（离线版本：只依赖已取的数，不再连库）。"""
     lines: List[str] = ["### 0 触发专项诊断", ""]
-    lines.append(f"**P2（4 条全 0）**：signal_log 中 p2 行数 = **{'未知' if p2_n is None else p2_n}**。")
-    lines.append("")
-    lines.append("证据链：")
-    lines.append("1. 守护日志显示 P2 **每天 09:26 都在跑**，但结果恒为 `通过数 {'p2': 0}` → 不是没执行，是执行后 0 命中；")
-    lines.append("2. `signal_log` 只写「命中并入池」的行 → 0 命中 = 0 行落库；因此库内无法区分「条件不满足」与「被前置门禁拦」；")
-    lines.append("3. 条件稀缺度近似（昨涨 5–6% + 昨量比 ≥1.75）：近 30 日全市场约 **105 次**命中 → 稀缺但**不是恒假**；")
-    lines.append("4. 两个重点嫌疑：① 竞价快照表 `hithink_special_auction_snapshot` **0 行**（P2 关键输入，见字段健康）；"
-                 "② `strategies.p1.p2345_front_gate.block_on_p1_smooth_fail = true` —— P1 平滑分未达标的票**不进 P2–P5 战法循环**，P2 实际只在「P1 认可」的票上运行。")
-    lines.append("")
-    lines.append("**结论**：P2 的 0 触发不能直接判死，主要嫌疑是「票源被 P1 前置闸收窄 + 竞价数据缺失」，不是 4 条战法无效。"
-                 "先记「停用候选（待诊断）」。")
-    lines.append("")
     p3_ids = sorted({r["strategy_id"] for r in never if r["pool"] == "p3"})
     lines.append(f"**P3 池 0 触发**：{('、'.join(p3_ids) or '无')}。")
     lines.append("")
-    lines.append("- 条件近似（最新交易日）：P3-01 近似 **5 只**、P3-04 近似 **32 只**、P3-07 近似 **17 只**（近 30 日 P3-01 近似约 170 次）→ 条件不是恒假；")
+    lines.append("- 条件近似（最新交易日）：P3-01 近似 **5 只**、P3-10 近似 **32 只**、P3-02 近似 **17 只**（近 30 日 P3-01 近似约 170 次）→ 条件不是恒假；")
     lines.append("- P3 同样受 `block_on_p1_smooth_fail=true` 约束，且只在 09:30–11:30 / 13:00–14:30 两个窗口扫描 → 「条件可达但票源被收窄 + 窗口有限」是最合理解释；")
-    lines.append("- P3-04 另依赖 `inst_net_buy`（覆盖约 75.2%），P3-01 依赖 `winner_rate`（约 99.2%）→ 数据不是主因。")
+    lines.append("- P3-10 另依赖 `inst_net_buy`（覆盖约 75.2%），P3-01 依赖 `winner_rate`（约 99.2%）→ 数据不是主因。")
     lines.append("")
     lines.append("**结论**：P3-01/04/07 的 0 触发倾向「前置门禁 + 扫描窗口」导致的覆盖不足，不是战法恒假；"
                  "先记「停用候选（待诊断）」，需做一次放行影子对照后才能判死。")

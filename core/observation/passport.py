@@ -52,6 +52,7 @@ def make_passport(
     extra: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """构造标准数据护照；字段可为空但必须显式，用于下游判断。"""
+    fetched_at = str(fetched_at or _now())
     flags = sorted({str(x) for x in (quality_flags or []) if str(x)})
     if coverage_ratio is None and covered_count is not None and universe_count:
         coverage_ratio = float(covered_count) / max(1, int(universe_count))
@@ -81,7 +82,7 @@ def make_passport(
     p = {
         "source": str(source or ""),
         "source_time": str(source_time or "unknown"),
-        "fetched_at": str(fetched_at or _now()),
+        "fetched_at": fetched_at,
         "trade_date": str(trade_date or ""),
         "adjustment": str(adjustment or "none"),
         "coverage_ratio": None if coverage_unknown else round(cov, 6),

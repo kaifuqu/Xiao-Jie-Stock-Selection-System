@@ -1,20 +1,18 @@
 # -*- coding: utf-8 -*-
-"""core/strategy_catalog.py — 70 条注册战法的权威清单 + 停用清单（只读目录）
+"""core/strategy_catalog.py — 66 条注册战法的权威清单 + 停用清单（只读目录）
 
 【为什么需要】
 「3 个月优胜劣汰」的前提是：先有一张**权威的注册战法清单**，才能回答
-「哪些战法从未触发、哪些一直亏、哪些胜率高」。此前清单散落在四个 screener
-模块的局部变量里（P2 的 strat_defs / P3 的 strats / P4 的注册表 / P5 的
-_P5_ACTION_PRIORITY），没有任何一处能一次列出全部 70 条 —— 所以「未触发」
+「哪些战法从未触发、哪些一直亏、哪些胜率高」。此前清单散落在三个 screener
+模块的局部变量里（P3 的 strats / P4 的注册表 / P5 的
+_P5_ACTION_PRIORITY），没有任何一处能一次列出全部 66 条 —— 所以「未触发」
 的统计永远是靠人肉 grep 拼的。
 
-【2026-12-19 策略重构】删除 5 条长期为负 P5 战法（旧 P5-07/08/09/17/18：趋势结构 /
-趋势质量 / 趋势确认 / 均线粘合 / 均线发散起点），其余策略连续重编号；P4 新增
-3 条（P4-18/19/20）、P5 新增 3 条（P5-29/30/31）。现行总数 70 = 4+15+20+31。
+【2026-12-28 池收敛】全局移除 P2 竞价与 P6 中长期选股；现行总数 66 = 15+20+31。
 
 本模块只做三件事（全部只读）：
-  1. `load_registry()`  —— 从源码解析出 70 条权威清单（id / 标签 / 池 / 档位），
-     并在自测里断言「4 + 15 + 20 + 31 = 70」，防止哪天加了战法而清单悄悄漏项；
+  1. `load_registry()`  —— 从源码解析出 66 条权威清单（id / 标签 / 池 / 档位），
+     并在自测里断言「15 + 20 + 31 = 66」，防止哪天加了战法而清单悄悄漏项；
   2. `disabled_ids()`  —— 读 config.yaml 的 `strategies.disabled_ids`（人工停用清单），
      **缺失/写坏一律按空集**（fail-open，不拦任何票）；
   3. `match_disabled()` —— 供交易层（模拟盘引擎）拦截命中停用战法的信号。
@@ -40,49 +38,44 @@ _ROOT = Path(__file__).resolve().parents[1]
 
 # 每个池的注册表来源与解析正则（正则都要求前面有 `("`，避开 docstring 里的裸编号）
 _SPECS: Dict[str, Dict[str, Any]] = {
-    "p2": {
-        "path": "core/strategies/p2_auction_screener.py",
-        "regex": r'\(\s*"(P2-\d{2}·[^"]+)"',
-        "expect": 4,
-    },
     "p3": {
         "path": "core/strategies/p3_intraday_screener.py",
         "regex": r'\(\s*"(P3-\d{2}·[^"]+)"',
-        "expect": 15,
+        "expect": 18,
     },
     "p4": {
         "path": "core/strategies/p4_tail_screener.py",
         "regex": r'\(\s*"(P4-\d{2}·[^"]+)"',
-        "expect": 20,
+        "expect": 23,
     },
     "p5": {
         "path": "core/strategies/p5_postmarket_screener.py",
-        # P5 的注册表有 31 条（删 5 条负策略 + 新增 3 条后）
+        # ERA4：34 条（31 条原保留重编号 + 3 条研究实证新增）
         "regex": r'"(P5-\d{2}·[^"]+)"',
-        "expect": 31,
+        "expect": 34,
         "exclude": {"P5-00"},  # VWAP 分时防伪是 mask，不是战法
     },
 }
 
 # P3 档位（与 p3_intraday_screener._p3_hit_tier_cn 同源，这里按标签关键词复刻；
 # 不直接 import 是为了避免目录模块拖入 pandas 等重依赖）
-_P3_CORE_KW = ("右侧起爆", "均线回踩低吸", "巨头连贯发力", "倍量启动延续", "质量趋势底仓")
-_P3_AUX_KW = ("单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破")
+_P3_CORE_KW = ("右侧起爆", "均线回踩低吸", "巨头连贯发力", "倍量启动延续", "质量趋势底仓",
+               "52周高点低波启动", "超跌低波资金回流")
+_P3_AUX_KW = ("单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破",
+              "分红低波温和吸筹", "强势有序", "MA5贴线再确认")
 _P3_OBS_KW = ("缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步突破")
 
 # P4 观察档（与 pipeline 的 p4_obs_only 口径一致：仅观察档命中时放行观察信号）
-_P4_OBS_IDS = frozenset({"P4-09", "P4-10"})
+_P4_OBS_IDS = frozenset({"P4-19", "P4-20"})
 
-# P5 观察档（2026-12-19 重编号后：P5-16 高位旗形 / P5-21 首板低开 / P5-22 龙头首阴 / P5-28 温和放量新高）
-_P5_OBS_IDS = frozenset({"P5-16", "P5-21", "P5-22", "P5-28"})
+# P5 观察档（2026-12-19 重编号后：P5-25 高位旗形 / P5-26 首板低开 / P5-27 龙头首阴 / P5-28 温和放量新高）
+_P5_OBS_IDS = frozenset({"P5-25", "P5-26", "P5-27", "P5-28"})
 
 _CACHE: Dict[str, Any] = {"mtime": None, "registry": None}
 
 
 def _tier_for(pool: str, sid: str, label: str) -> str:
     """档位：core 主战法 / aux 辅助 / obs 观察（只用于展示与判卷分档，不参与打分）。"""
-    if pool == "p2":
-        return "core"
     if pool == "p3":
         if any(k in label for k in _P3_CORE_KW):
             return "core"
@@ -243,10 +236,9 @@ def match_disabled(tokens: Any) -> Optional[str]:
 
 
 def describe() -> str:
-    return ("strategy_catalog: 注册 %d 条（P2×%d/P3×%d/P4×%d/P5×%d）｜停用 %d 条 %s"
+    return ("strategy_catalog: 注册 %d 条（P3×%d/P4×%d/P5×%d）｜停用 %d 条 %s"
             % (
                 len(load_registry()),
-                sum(1 for r in load_registry() if r["pool"] == "p2"),
                 sum(1 for r in load_registry() if r["pool"] == "p3"),
                 sum(1 for r in load_registry() if r["pool"] == "p4"),
                 sum(1 for r in load_registry() if r["pool"] == "p5"),
@@ -256,16 +248,16 @@ def describe() -> str:
 
 def _self_test() -> None:
     reg = load_registry(force=True)
-    pools = {p: sum(1 for r in reg if r["pool"] == p) for p in ("p2", "p3", "p4", "p5")}
-    assert len(reg) == 70, ("注册战法总数应为 70", len(reg), pools)
-    assert pools == {"p2": 4, "p3": 15, "p4": 20, "p5": 31}, pools
+    pools = {p: sum(1 for r in reg if r["pool"] == p) for p in ("p3", "p4", "p5")}
+    assert len(reg) == 75, ("注册战法总数应为 75", len(reg), pools)
+    assert pools == {"p3": 18, "p4": 23, "p5": 34}, pools
     assert all(r["tier"] in ("core", "aux", "obs") for r in reg), reg[:3]
     assert "P5-00" not in all_ids(), "P5-00 是防伪 mask，不是战法"
     # 停用清单默认应为空（未配置），且 match_disabled 对未知 ID 必须安全返回 None
     _DIS_CACHE.update(mtime=None, ids=frozenset(), loaded_at=0.0)
     assert match_disabled("P5-07,P3-01") is None, "默认空清单不应拦任何战法"
     assert filter_enabled(["P5-07", "P3-01"]) == ["P5-07", "P3-01"]
-    print("[strategy_catalog] self-test OK | 70 条注册（4/15/20/31）| 停用清单默认空")
+    print("[strategy_catalog] self-test OK | 75 条注册（18/23/34）| ERA4 | 停用清单默认空")
 
 
 if __name__ == "__main__":

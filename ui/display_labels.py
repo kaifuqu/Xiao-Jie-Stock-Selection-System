@@ -39,7 +39,6 @@ _SCORE_DISPLAY_COLUMNS: frozenset = frozenset({
 # ---------- 档位（全站展示统一用「N档·语义」）----------
 POOL_KEY_CN: Dict[str, str] = {
     "p1": "底仓池",
-    "p2": "竞价池",
     "p3": "盘中池",
     "p4": "盘尾池",
     "p5": "盘后池",

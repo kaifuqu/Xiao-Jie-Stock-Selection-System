@@ -898,7 +898,7 @@ def _write_daemon_public_meta() -> None:
         payload = {
             "timezone": "Asia/Shanghai",
             "evening_chain": "19:45 incremental | 19:55 P1+push | 20:05 P5 | 20:30 compact",
-            "morning": "08:50 clear push cache + catchup; 09:18 merged wechat brief (preflight); 09:26 P2; 09:35 P5 validation snapshot",
+            "morning": "08:50 clear push cache + catchup; 09:18 merged wechat brief (preflight); 09:35 P5 validation snapshot",
             "files": {
                 "pipeline_state": "data/runtime/state/sniper_pipeline_state.json",
                 "daemon_log": "data/runtime/sniper.log",
@@ -1629,13 +1629,36 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
             paper_on_signals_safe(pool_key, rows)
             return
         _domain = _today_p1_domain_codes()
-        _kept, _blocked = [], []
+        _kept, _shadow_kept, _blocked = [], [], []
         _n_not_official = 0
         _n_out_domain = 0
+        try:
+            from core.observation import decision_ledger as _dl
+        except Exception:
+            _dl = None
+        _shadow_mode = "shadow"
+        try:
+            from core.paper_trading.config import load_config as _load_pt_cfg
+            _shadow_mode = str(getattr(_load_pt_cfg(), "paper_shadow_official_mode", "shadow") or "shadow").strip().lower()
+        except Exception:
+            pass
         for _r in _rows:
             _code6 = _row_code6(_r)
             _official = bool((_r or {}).get("__paper_ok__"))
-            if _official and (_domain is None or _code6 in _domain):
+            _in_domain = (_domain is None or _code6 in _domain)
+            _shadow_ok = bool(
+                (_official or (_r or {}).get("__paper_below_official__")) and _in_domain
+            )
+            _live_ok = bool(_official and _in_domain)
+            if _dl is not None:
+                _dl.emit("paper_source_shadow", pool=pool_key, code=_code6,
+                         signal_uid=_dl.signal_uid(_r.get("trade_date") or _r.get("date"), pool_key, _code6),
+                         live_pass=_live_ok, shadow_pass=_shadow_ok,
+                         source_mode=_mode, shadow_mode=_shadow_mode,
+                         score=_r.get("综合分") or _r.get("score"))
+            if _shadow_ok:
+                _shadow_kept.append(_r)
+            if _live_ok:
                 _kept.append(_r)
             else:
                 _blocked.append(_r)
@@ -1664,6 +1687,17 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
                 "[模拟盘][%s] 票源统一(%s)：拦 %d / 共 %d（非官方=%d 域外=%d）",
                 pool_key, _mode, len(_blocked), len(_rows), _n_not_official, _n_out_domain,
             )
+        if _shadow_mode != "off" and _rows:
+            logger.info(
+                "[模拟盘][%s] 影子官方集合(%s)：live放行=%d / 影子放行=%d / 共 %d",
+                pool_key, _shadow_mode, len(_kept), len(_shadow_kept), len(_rows),
+            )
+        if _shadow_mode == "shadow" and _rows:
+            try:
+                from core.validation.expected_return_shadow import shadow_score_rows
+                shadow_score_rows(pool_key, _rows)
+            except Exception as _e_er:
+                logger.debug("[期望收益影子] 跳过（不影响主链）: %s", _e_er)
         # 【2026-12-01 U14】P3 delay-not-drop：09:30–09:45 窗口内只登记缓单，09:46 由监控 tick
         # 刷新锚价后重放（缓单落盘失败 → fail-open 立即执行，绝不丢单）。
         if pool_key == "p3" and _mode != "off":
@@ -1681,13 +1715,14 @@ def _paper_on_signals_safe(pool_key: str, rows: Any) -> None:
                         return
                 elif _delay_mode == "shadow":
                     logger.info("[模拟盘][p3延迟] shadow：本批 %d 条仍按原时点执行（仅留 09:30 反事实价）", len(_kept))
-        paper_on_signals_safe(pool_key, _kept if _mode == "enforce" else _rows)
+        _final_rows = (_shadow_kept if _shadow_mode == "enforce" else _kept) if _mode == "enforce" else _rows
+        paper_on_signals_safe(pool_key, _final_rows)
     except Exception as e:  # noqa: BLE001
         logger.warning("[模拟盘][%s] 挂钩异常（已吞）: %s", pool_key, e)
 
 
 def _paper_settle_pending_safe() -> None:
-    """P5→次日待执行队列结算（09:26 无条件执行，异常全部吞掉）。"""
+    """P5→次日待执行队列结算兼容入口（09:26 定时已退役，实际结算由 paper_tick_job 每 30s 驱动）。"""
     try:
         from core.paper_trading.daemon_hooks import paper_settle_pending_safe
 
@@ -1910,31 +1945,34 @@ def _save_current_data_passport(min_rows: int = 0) -> None:
             d = str(row[0] or "") if row else ""
             if not d:
                 return
-            rows = con.execute(
-                "SELECT COUNT(DISTINCT ts_code) AS n FROM daily_data WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
+            # D2 口径修正：分母与分子同域（当日 daily_data 抓取域），
+            # 分子再要求 close>0 且 adj_factor>0（有效行情+复权因子）；保证 covered <= universe。
+            denom_row = con.execute(
+                "SELECT COUNT(DISTINCT ts_code) FROM daily_data "
+                "WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ?",
                 [d],
             ).fetchone()
-            covered = int(rows[0] or 0) if rows else 0
-            # 分母 = 当日 P1 可投资域（daily_data 收盘 circ_mv>=120 亿），与 B2 口径一致；
-            # 不把 p1_cache（全量评分后的少数入选池 ~23 只）当分母，否则覆盖率 1343/23 > 1。
-            denom = covered
-            try:
-                r2 = con.execute(
-                    "SELECT COUNT(DISTINCT ts_code) FROM daily_data "
-                    "WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ? AND circ_mv >= 1200000",
-                    [d],
-                ).fetchone()
-                if r2 and int(r2[0] or 0) > 0:
-                    denom = int(r2[0])
-            except Exception:
-                pass
+            denom = int(denom_row[0] or 0) if denom_row else 0
+            cov_row = con.execute(
+                "SELECT COUNT(DISTINCT ts_code) FROM daily_data "
+                "WHERE REPLACE(CAST(trade_date AS VARCHAR),'-','') = ? "
+                "AND close > 0 AND adj_factor > 0",
+                [d],
+            ).fetchone()
+            covered = min(int(cov_row[0] or 0) if cov_row else 0, denom)
             cov = (covered / max(1, denom)) if denom else 0.0
-            # 当前适用交易日（对次日早盘信号而言，护照日期应为当日而不是上一交易日）
+            # D2: 护照 trade_date 必须等于实际数据交易日 d，不再用墙钟日期；
+            # 否则 evaluate_passport(expected_trade_date=信号日) 必然 DATE_MISMATCH。
             today = _now_bj().strftime("%Y%m%d")
             p = make_passport(
-                source="daily_data", trade_date=today, source_time="15:00",
+                source="daily_data", trade_date=d, source_time="15:00",
+                adjustment="adj_factor",
                 coverage_ratio=cov, covered_count=covered, universe_count=denom,
-                extra={"latest_data_date": d},
+                extra={
+                    "latest_data_date": d,
+                    "generated_for_date": today,
+                    "adjustment_note": "daily_data 存原始 OHLC + adj_factor；指标层按 adj_factor 做前复权",
+                },
             )
             save_current_passport(p)
             record_passport("current", p, key=today)
@@ -2098,185 +2136,6 @@ def _norm8_date(v: Any) -> str:
     import re as _re
 
     return _re.sub(r"\D", "", str(v or ""))[:8]
-
-
-def _p6_midterm_artifact_fresh() -> bool:
-    """当日 P6 中线池产物是否已存在（as_of == 今日交易日）。"""
-    try:
-        from core.paper_trading import p6_bridge
-        from core.paper_trading.store import today_yyyymmdd as _paper_today
-
-        rep = p6_bridge.latest_artifact()
-        return bool(rep and _norm8_date(rep.get("as_of")) == _norm8_date(_paper_today()))
-    except Exception:
-        return False
-
-
-def _ensure_p6_midterm_artifact_for_today() -> bool:
-    """确保当日 P6 中线池产物存在：缺/过期则只读取数生成（不碰交易参数/不下单）。"""
-    if _p6_midterm_artifact_fresh():
-        return True
-    try:
-        from core.midterm.config import P6Config
-        from core.midterm.p6 import build_p6_candidates, write_artifact
-        from data.db_core import get_read_conn
-
-        with get_read_conn(read_only=True, max_wait_sec=10.0) as con:
-            report = build_p6_candidates(con, cfg=P6Config())
-        path = write_artifact(report)
-        logger.info("[P6中线池] 当日产物已生成 as_of=%s candidates=%s -> %s",
-                    report.get("as_of"), report.get("count"), path)
-        return True
-    except Exception as e:
-        logger.warning("[P6中线池] 当日产物生成异常（已吞）: %s", e)
-        return False
-
-
-def _p6_longterm_artifact_fresh() -> bool:
-    """当日 P6L 中长期 4 子池产物是否已存在（as_of == 今日交易日）。"""
-    try:
-        from core.paper_trading import p6_longterm_bridge
-        from core.paper_trading.store import today_yyyymmdd as _paper_today
-
-        rep = p6_longterm_bridge.latest_artifact()
-        return bool(rep and _norm8_date(rep.get("as_of")) == _norm8_date(_paper_today()))
-    except Exception:
-        return False
-
-
-def _ensure_p6_longterm_artifact_for_today() -> bool:
-    """确保当日 P6L 中长期 4 子池产物存在：缺/过期则只读取数生成（不碰交易参数/不下单）。"""
-    if _p6_longterm_artifact_fresh():
-        return True
-    try:
-        from core.p6_longterm.build import build as _p6l_build, write_artifact as _p6l_write
-
-        report = _p6l_build()
-        path = _p6l_write(report)
-        logger.info("[P6长线池] 当日产物已生成 as_of=%s total=%s -> %s",
-                    report.get("as_of"), report.get("count_total"), path)
-        return True
-    except Exception as e:
-        logger.warning("[P6长线池] 当日产物生成异常（已吞）: %s", e)
-        return False
-
-
-def _job_p6_midterm_build() -> None:
-    """20:06 P6 中线池产物生成（只读；20:10 喂入前确保当日产物存在）。"""
-    if _maintenance_mode_skip("P6中线池产物"):
-        return
-    if not _barrier_trading_day_or_skip("P6中线池产物"):
-        return
-    _ensure_p6_midterm_artifact_for_today()
-
-
-def _job_p6_longterm_build() -> None:
-    """20:12 P6 中长期 4 子池产物生成（只读；20:15 喂入前确保当日产物存在）。"""
-    if _maintenance_mode_skip("P6长线池产物"):
-        return
-    if not _barrier_trading_day_or_skip("P6长线池产物"):
-        return
-    _ensure_p6_longterm_artifact_for_today()
-
-
-_P6_PUSH_MEMO: "Dict[str, Any]" = {}
-
-
-def _p6_push_list_cfg() -> "Tuple[bool, int]":
-    """config.yaml: paper_trading.p6_push_list_enabled / p6_push_list_top_n，按日缓存。"""
-    today8 = _now_bj().strftime("%Y%m%d")
-    if _P6_PUSH_MEMO.get("day") == today8:
-        return bool(_P6_PUSH_MEMO.get("on")), int(_P6_PUSH_MEMO.get("top_n") or 15)
-    on = True
-    top_n = 15
-    try:
-        from core.config_manager import _load_yaml_raw
-
-        sec = (_load_yaml_raw() or {}).get("paper_trading") or {}
-        if isinstance(sec, dict):
-            if "p6_push_list_enabled" in sec:
-                on = bool(sec.get("p6_push_list_enabled"))
-            try:
-                top_n = int(sec.get("p6_push_list_top_n", 15) or 15)
-            except (TypeError, ValueError):
-                top_n = 15
-    except Exception as e:  # noqa: BLE001
-        logger.debug("p6推送: 读取配置失败(按默认开): %s", e)
-    _P6_PUSH_MEMO["day"] = today8
-    _P6_PUSH_MEMO["on"] = on
-    _P6_PUSH_MEMO["top_n"] = top_n
-    return on, top_n
-
-
-def _push_p6_list(pool_key: str, rows: "List[Dict[str, Any]]") -> None:
-    """P6 选中名单推企微（复用 P5 的 _push_top_scores；空名单不推；异常隔离）。"""
-    on, top_n = _p6_push_list_cfg()
-    if not on or not rows:
-        return
-    try:
-        _push_top_scores(pool_key, rows, top_n)
-    except Exception as e:  # noqa: BLE001
-        logger.debug("[P6推送] %s 失败(已吞): %s", pool_key, e)
-
-
-def _job_paper_p6_feed() -> None:
-    """20:10 P6 中线池 → 模拟盘买入（读 data/runtime/p6_midterm 最新产物；异常隔离）。
-
-    喂入前先确认「当日产物」存在（缺/过期则只读取数生成）；仍不可用则跳过本次喂入。
-    """
-    if _maintenance_mode_skip("P6中线池喂入"):
-        return
-    if not _barrier_trading_day_or_skip("P6中线池喂入"):
-        return
-    if not _ensure_p6_midterm_artifact_for_today():
-        logger.warning("[P6中线池] 当日产物不可用，跳过本次喂入")
-        return
-    try:
-        from core.paper_trading.daemon_hooks import paper_on_p6_signals_safe
-
-        paper_on_p6_signals_safe()
-    except Exception as e:
-        logger.warning("[P6中线池] 喂入异常（已吞）: %s", e)
-    # 【2026-12-24】P6 中线选中名单推企微（读当日产物；异常隔离，不影响喂入）
-    try:
-        from core.paper_trading import p6_bridge
-
-        _rep = p6_bridge.latest_artifact()
-        if _rep:
-            _rows = p6_bridge.to_signal_rows(_rep, include_waiting=True)
-            _push_p6_list("p6_midterm", _rows)
-    except Exception as e:
-        logger.debug("[P6中线池] 名单推送失败（已吞）: %s", e)
-
-
-def _job_paper_p6_longterm_feed() -> None:
-    """20:15 P6 中长期 4 子池 → 模拟盘买入（读 data/runtime/p6_longterm 最新产物；异常隔离）。
-
-    喂入前先确认「当日产物」存在（缺/过期则只读取数生成）；仍不可用则跳过本次喂入。
-    """
-    if _maintenance_mode_skip("P6长线池喂入"):
-        return
-    if not _barrier_trading_day_or_skip("P6长线池喂入"):
-        return
-    if not _ensure_p6_longterm_artifact_for_today():
-        logger.warning("[P6长线池] 当日产物不可用，跳过本次喂入")
-        return
-    try:
-        from core.paper_trading.daemon_hooks import paper_on_p6_longterm_signals_safe
-
-        paper_on_p6_longterm_signals_safe()
-    except Exception as e:
-        logger.warning("[P6长线池] 喂入异常（已吞）: %s", e)
-    # 【2026-12-24】P6 中长期选中名单推企微（读当日产物；异常隔离，不影响喂入）
-    try:
-        from core.paper_trading import p6_longterm_bridge
-
-        _rep = p6_longterm_bridge.latest_artifact()
-        if _rep:
-            _rows = p6_longterm_bridge.to_signal_rows(_rep)
-            _push_p6_list("p6_longterm", _rows)
-    except Exception as e:
-        logger.debug("[P6长线池] 名单推送失败（已吞）: %s", e)
 
 
 # ---- 历史买入补推（一次性，幂等）----
@@ -3102,100 +2961,6 @@ def _in_p4_tail_priority_window() -> bool:
     return P4_TAIL_PRIORITY_START_MIN <= m <= P4_TAIL_PRIORITY_END_MIN
 
 
-def _run_scan_push_p2() -> None:
-    """2 档竞价池：与 UI「竞价突袭」同源；守护进程固定在 09:26 触发，与 09:18 早盘合并简报错峰。"""
-    if _maintenance_mode_skip("P2竞价"):
-        return
-    if _daemon_cruise_off_skip("P2竞价"):
-        return
-    if not _barrier_trading_day_or_skip("P2竞价"):
-        return
-    # 【P0 修复 2026-11-18】P5→次日队列结算独立于 P2 扫描结果：
-    # 此前结算挂在 on_signals("p2") 里，P2 出 0 条正式行的日子队列永远不结算。
-    _paper_settle_pending_safe()
-    base = load_base_items_latest()
-    if not base:
-        logger.warning("P2：底仓为空，跳过扫描")
-        return
-    res: Any = None
-    try:
-        # V26.88+9-22 优化3：HiThink 大盘指数实时锚注入
-        try:
-            from core.strategies._hithink_market_context import hithink_index_snapshot as _get_ht_index
-            _ht_ctx = _get_ht_index()
-        except Exception:
-            _ht_ctx = {}
-        _ht_strength = float(_ht_ctx.get("market_strength", 1.0) or 1.0)
-        _ht_label   = str(_ht_ctx.get("market_label", "正常") or "正常")
-        _ht_intp    = str(_ht_ctx.get("best_interpretation", "") or "")
-        logger.info("[P2] HiThink 大盘锚: strength=%.1f (%s) | %s", _ht_strength, _ht_label, _ht_intp)
-        for _item in base:
-            _rt = _item.setdefault("rt", {})
-            _rt["_hithink_index_strength"] = _ht_strength
-            _rt["_hithink_market_label"]   = _ht_label
-            _rt["_hithink_market_intp"]    = _ht_intp
-
-        # V26.88+9-22 优化4：一次性加载 HiThink 涨停池信号，注入每只股票的 rt["_pre_limit_up"]
-        try:
-            from core.p1_precompute import batch_precompute_limit_up_signals
-            _lu_map = batch_precompute_limit_up_signals(base)
-            _lu_hit = 0
-            for _item in base:
-                _code = str(_item.get("code", "") or "").strip()
-                if _code and _code in _lu_map:
-                    _rt2 = _item.setdefault("rt", {})
-                    _rt2["_pre_limit_up"] = _lu_map[_code]
-                    _lu_hit += 1
-            logger.info("[P2] HiThink 涨停池注入: %d/%d 只命中", _lu_hit, len(base))
-        except Exception as _e_lu:
-            logger.debug("[P2] HiThink 涨停池加载失败（已降级忽略）: %s", _e_lu)
-
-        from core.scan_engine import run_scan_engine
-        regime = _resolve_regime_name()
-        res = run_scan_engine(["p2"], base, regime=regime, progress_callback=None)
-        rows = res.get("p2") or []
-        # 【模拟盘·V36】P2 竞价行 → 当日模拟买入；并在此结算昨日 P5 待执行队列
-        _paper_on_signals_safe("p2", rows)
-        # V29 可观测：把「P2 今日命中/观察数」写入心跳，回答「09:25 有几条命中」
-        try:
-            from data.daemon_observability import write_heartbeat
-
-            write_heartbeat(
-                {
-                    "last_pool_result": {
-                        "pool": "p2",
-                        "regime": regime,
-                        "hits": len(rows) if isinstance(rows, list) else 0,
-                        "observed": len(
-                            (res.get("observation") or {}).get("p2") or []
-                        ),
-                        "scanned": len(base or []),
-                    }
-                }
-            )
-        except Exception:
-            pass
-        _push_top_scores("p2", rows if isinstance(rows, list) else [], 3, res if isinstance(res, dict) else None)
-    except Exception as e:
-        logger.exception("P2 扫描异常: %s", e)
-        _notify_daemon_alert(
-            "P2 竞价扫描异常",
-            str(e)[:900],
-            category="scan_p2",
-            dedup_key=f"daemon_p2_scan_{_now_bj().strftime('%Y%m%d')}",
-        )
-    finally:
-        _gc_after_scan(base=base, res=res)
-
-
-def _job_p2_tick() -> None:
-    """09:26 竞价扫描：子线程内最多等锁 10 分钟（早盘链或快照占锁时可排队）。"""
-    if not _daemon_is_trading_day_safe():
-        logger.info("非交易日，跳过: P2竞价")
-        return
-    _spawn("P2", _run_scan_push_p2, wait_for_lock_sec=600.0)
-
-
 def _in_p3_patrol_window() -> bool:
     """
     P3 允许跑扫描的盘中时段（与策略一致）：早盘 09:30–11:30、午盘 13:00–14:30。
@@ -3387,7 +3152,7 @@ def _run_scan_push_p5() -> Tuple[bool, int]:
         regime = _resolve_regime_name()
         res = run_scan_engine(["p5"], base, regime=regime, progress_callback=None)
         rows = res.get("p5") or []
-        # 【模拟盘·V36】P5 盘后行 → 待执行队列（次日按 P2 集合竞价价近似成交）
+        # 【模拟盘·V36】P5 盘后行 → 待执行队列（次日 09:35 验证后按实时价成交）
         _paper_on_signals_safe("p5", rows)
         filtered_rows = []
         if isinstance(rows, list):
@@ -3582,7 +3347,7 @@ def _ensure_stock_basic_table_ready() -> bool:
     detail = str(last_err)[:900] if last_err is not None else "unknown"
     _notify_daemon_alert(
         "行业维表刷新失败（stock_basic）",
-        "自动重试后仍未写入 stock_basic；P1 推送简称、P2~P5 板块/行业相关能力可能降级。"
+        "自动重试后仍未写入 stock_basic；P1 推送简称、P3~P5 板块/行业相关能力可能降级。"
         f"最后错误：{detail}",
         category="data_sync",
         dedup_key=f"daemon_stock_basic_missing_{_now_bj().strftime('%Y%m%d')}",
@@ -3739,7 +3504,7 @@ def _sync_daily_incremental_core() -> bool:
                 logger.error("最新交易日救场失败（已对当日重拉多轮），本轮同步判失败")
                 return False
             _refresh_weekly_data_after_daily_sync()
-            # 非阻断兜底：补齐行业维表，避免后续 P2~P5 因 stock_basic 缺失长期降级。
+            # 非阻断兜底：补齐行业维表，避免后续 P3~P5 因 stock_basic 缺失长期降级。
             _ensure_stock_basic_table_ready()
             return True
         except data_fetcher.DataFetchCriticalError as e:
@@ -4575,6 +4340,10 @@ def _rebuild_p1_cache_job(*, require_trading_day_barrier: bool = True) -> bool:
     return ok_out
 
 
+class _TaskSkipped(Exception):
+    """任务主动跳过（非交易日/维护模式/巡航关闭），不计入任务矩阵 last_ok_bj。"""
+
+
 def _spawn(
     name: str,
     fn: Callable[[], None],
@@ -4598,6 +4367,7 @@ def _spawn(
     def _runner() -> None:
         acquired = False
         task_ok = False
+        task_skipped = False
         task_note = ""
         try:
             if wait_for_lock_sec is None:
@@ -4624,6 +4394,10 @@ def _spawn(
             acquired = True
             fn()
             task_ok = True
+        except _TaskSkipped as e:
+            task_skipped = True
+            task_note = str(e)[:180] or "skipped"
+            logger.info("[%s] 任务跳过（不计入 last_ok_bj）: %s", name, task_note)
         except Exception as e:
             task_note = f"{type(e).__name__}: {str(e)[:180]}"
             logger.exception("[%s] 任务异常(已记录): %s", name, e)
@@ -4634,9 +4408,12 @@ def _spawn(
         finally:
             # V29：任务执行结果写入可观测矩阵（仅观测，不改变任何业务行为）
             try:
-                from data.daemon_observability import mark_task_result
+                from data.daemon_observability import mark_task_result, mark_task_skip
 
-                mark_task_result(name, task_ok, task_note or "ok")
+                if task_skipped:
+                    mark_task_skip(name, task_note)
+                else:
+                    mark_task_result(name, task_ok, task_note or "ok")
             except Exception:
                 pass
             if acquired:
@@ -4983,14 +4760,14 @@ def _run_intraday_snapshot_body(slot_id: str, label: str) -> None:
     说明：此为「分时多时点 VR/量能锚点」快照（slot_id 如 935…1440）。
     """
     if _maintenance_mode_skip(f"分时快照 capture_intraday_snapshots {label}"):
-        return
+        raise _TaskSkipped("maintenance_mode")
     if _daemon_cruise_off_skip(f"分时快照{label}"):
-        return
+        raise _TaskSkipped("cruise_off")
     if not _barrier_trading_day_or_skip(f"分时快照{label}"):
-        return
+        raise _TaskSkipped("non_trading_day")
     if _now_bj().weekday() >= 5:
         logger.info("分时快照跳过(周末): %s", label)
-        return
+        raise _TaskSkipped("weekend")
     try:
         msg = capture_intraday_snapshots(slot_id=slot_id, force=True)
         logger.info("【分时快照】%s slot_id=%s — %s", label, slot_id, msg)
@@ -5960,7 +5737,7 @@ def _job_pool_leaderboard_push_morning() -> None:
 def _job_reconcile_push() -> None:
     """次日早盘后推一条「推送 vs 成交 偏差摘要」到企微，并落每日对账产物（只读库、不碰交易）。
 
-    触发点：09:40（P6L 09:26、P5 09:35 结算之后），按日去重；异常全吞，不影响主链路。
+    触发点：09:40（P5 09:35 验证/结算之后），按日去重；异常全吞，不影响主链路。
     """
     if _maintenance_mode_skip("对账偏差摘要"):
         return
@@ -5978,9 +5755,9 @@ def _job_reconcile_push() -> None:
         @_store.write_transaction
         def _tx(con: Any) -> Any:
             dates = _rec.recent_signal_dates(con, n=3)
-            return dates, _rec.compute(con, dates)
+            return dates, _rec.compute(con, dates), _rec.detail_rows(con, dates)
 
-        dates, items = _tx()
+        dates, items, details = _tx()
         body = _rec.to_markdown(items, title=f"推送 vs 成交偏差摘要 {today}")
         try:
             import json
@@ -5989,8 +5766,9 @@ def _job_reconcile_push() -> None:
             _dir = os.path.join("data", "runtime", "reconcile")
             os.makedirs(_dir, exist_ok=True)
             with open(os.path.join(_dir, f"{today}.json"), "w", encoding="utf-8") as _f:
-                json.dump({"date": today, "signal_dates": dates, "items": items},
+                json.dump({"date": today, "signal_dates": dates, "items": items, "details": details},
                           _f, ensure_ascii=False, indent=2, default=str)
+            _rec.write_detail_csv(details, os.path.join(_dir, f"{today}_detail.csv"))
         except Exception as _e_art:  # noqa: BLE001
             logger.debug("[对账摘要] 落产物失败(已吞): %s", _e_art)
         en, url = _notification_url_and_enabled()
@@ -6010,8 +5788,6 @@ def _job_reconcile_push() -> None:
 def register_schedules() -> None:
     # 北京时间任务分发器（与系统本地时区解耦）：每秒 tick，内部按北京时间 HH:MM 触发。
     schedule.every(1).seconds.do(_tick_bj_daily_scheduler)
-    # P2：竞价日各 1 次（09:26，与 09:18 早盘合并简报错峰）；与 UI 按钮「2档·竞价突袭」同源引擎
-    _register_bj_daily("09:26", _job_p2_tick, "P2竞价")
     # P3 / P4：每秒仅跑时钟对齐函数（O(1)）；真正扫描各自每 150 秒一拍
     schedule.every(1).seconds.do(_job_p3_tick_clock_aligned)
     schedule.every(1).seconds.do(_job_p4_tick_clock_aligned)
@@ -6061,10 +5837,6 @@ def register_schedules() -> None:
     _register_bj_daily("08:40", _job_paper_init, "模拟盘初始化")
     _register_bj_daily("08:41", _job_paper_monitor_watchdog, "模拟盘监控线程看护")
     _register_bj_daily("15:05", _job_paper_daily_settle, "模拟盘收盘结算", catchup_minutes=90)
-    _register_bj_daily("20:06", _job_p6_midterm_build, "P6中线池产物", catchup_minutes=120)
-    _register_bj_daily("20:10", _job_paper_p6_feed, "P6中线池喂入", catchup_minutes=120)
-    _register_bj_daily("20:12", _job_p6_longterm_build, "P6长线池产物", catchup_minutes=120)
-    _register_bj_daily("20:15", _job_paper_p6_longterm_feed, "P6长线池喂入", catchup_minutes=120)
     # 【B/C/D 2026-12-16】15:10 盘后复盘（人话复盘+可选AI点评）；15:12 每日一句话（止血+数据健康）。
     # 二者都是只读研究输出，幂等按日期去重（catchup 重跑不重复轰炸），异常全吞不影响主链路。
     _register_bj_daily("15:10", _job_paper_daily_review, "模拟盘盘后复盘", catchup_minutes=120)
@@ -6094,7 +5866,7 @@ def register_schedules() -> None:
     # 09:05：早盘版盘后榜，开盘前可据此调整当日关注方向。
     _register_bj_daily("18:45", _job_pool_leaderboard_push, "战法效果榜推送", catchup_minutes=120)
     _register_bj_daily("09:05", _job_pool_leaderboard_push_morning, "战法榜早盘推送", catchup_minutes=60)
-    # 【2026-12-24】09:40 推送「推送 vs 成交 偏差摘要」到企微，并落每日对账产物（P6L 09:26 / P5 09:35 结算之后）。
+    # 【2026-12-24】09:40 推送「推送 vs 成交 偏差摘要」到企微，并落每日对账产物（P5 09:35 验证/结算之后）。
     _register_bj_daily("09:40", _job_reconcile_push, "对账偏差摘要", catchup_minutes=120)
 
 
@@ -6275,7 +6047,7 @@ def main() -> None:
     _maybe_open_heartbeat_on_startup()
     _cleanup_runtime_caches()
     logger.info(
-        "已注册：08:50清企微防刷+早盘补位 | 09:18早盘合并简报企微(独立线程,预检) | 09:26 P2竞价 | "
+        "已注册：08:50清企微防刷+早盘补位 | 09:18早盘合并简报企微(独立线程,预检) | "
         "分时快照六槽(14:39=slot1440 错峰) | 每30min WAL checkpoint | "
         "P3×%ss降频(14:31起停派让路P4) | 每周心跳 09:20(每周1条) | 20:30每日安全压缩 | "
         "P4×%ss降频(14:31起停派让路P3) | P4每拍等锁%ss | 重仓核心窗 %02d:%02d~%02d:%02d | "

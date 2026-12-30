@@ -861,7 +861,7 @@ def _self_test() -> None:
         {"trade_date": "20260102", "open": 10.0, "high": 10.2, "low": 9.9, "close": 10.1},
         {"trade_date": "20260103", "open": 10.0, "high": 10.1, "low": 9.6, "close": 9.65},  # 触止损
     ]
-    tr2 = simulate_one({"ts_code": "600001", "strategy_ids": ["P3-02"], "signal_date": "20260101"}, base2, cfg)
+    tr2 = simulate_one({"ts_code": "600001", "strategy_ids": ["P3-06"], "signal_date": "20260101"}, base2, cfg)
     assert tr2.exit_reason == "STOP_LOSS", tr2.exit_reason
     assert abs(tr2.exit_price - 9.70) < 0.001, tr2.exit_price
     assert tr2.net_pnl_pct < -2.0, tr2.net_pnl_pct
@@ -878,7 +878,7 @@ def _self_test() -> None:
     assert tr3.net_pnl_pct < -4.0, tr3.net_pnl_pct   # 比 -3% 更惨，诚实
 
     # 数据不足（信号太新）→ pending
-    tr4 = simulate_one({"ts_code": "600003", "strategy_ids": ["P3-04"], "signal_date": "20260102"},
+    tr4 = simulate_one({"ts_code": "600003", "strategy_ids": ["P3-10"], "signal_date": "20260102"},
                        base2[:2], cfg)
     assert tr4.status == "pending", tr4.status
 
@@ -888,7 +888,7 @@ def _self_test() -> None:
     for k in range(12):
         base5.append({"trade_date": "202601%02d" % (3 + k), "open": 10.0, "high": 10.2,
                       "low": 9.95, "close": 10.05})
-    tr5 = simulate_one({"ts_code": "600004", "strategy_ids": ["P3-05"], "signal_date": "20260101"}, base5, cfg)
+    tr5 = simulate_one({"ts_code": "600004", "strategy_ids": ["P3-04"], "signal_date": "20260101"}, base5, cfg)
     assert tr5.exit_reason == "TIMEOUT", tr5.exit_reason
     assert tr5.holding_days == 10, tr5.holding_days
 
@@ -900,13 +900,13 @@ def _self_test() -> None:
         {"trade_date": "20260102", "open": 10.0, "high": 10.6, "low": 9.95, "close": 10.5},  # 买入日
         {"trade_date": "20260103", "open": 10.45, "high": 10.5, "low": 10.15, "close": 10.2},  # 当日跌幅离场
     ]
-    tr6 = simulate_one({"ts_code": "600005", "strategy_ids": ["P3-06"], "signal_date": "20260101"}, base6, cfg)
+    tr6 = simulate_one({"ts_code": "600005", "strategy_ids": ["P3-11"], "signal_date": "20260101"}, base6, cfg)
     assert tr6.exit_reason == "DAY_DROP", tr6.exit_reason
     assert abs(tr6.exit_price - 10.19) < 0.011, ("当日跌幅线应取 10.5×0.97", tr6.exit_price)
     assert tr6.net_pnl_pct > 0, ("当日跌幅离场不应被算成亏损", tr6.net_pnl_pct)
     # 关闭该规则（0）后，同一根 K 线不应再因「当日跌幅」离场（数据太新 → pending）
     tr6b = simulate_one(
-        {"ts_code": "600005", "strategy_ids": ["P3-06"], "signal_date": "20260101"},
+        {"ts_code": "600005", "strategy_ids": ["P3-11"], "signal_date": "20260101"},
         base6,
         StopRuleConfig(take_profit_pct=8.0, stop_loss_pct=-3.0, day_drop_exit_pct=0.0,
                        max_hold_days=10, slippage_pct=0.0),
@@ -922,13 +922,13 @@ def _self_test() -> None:
         {"trade_date": "20260102", "open": 10.0, "high": 10.05, "low": 9.55, "close": 9.6},  # 买入日
         {"trade_date": "20260103", "open": 9.9, "high": 10.3, "low": 9.85, "close": 10.25},   # 当日涨幅离场
     ]
-    tr7 = simulate_one({"ts_code": "600006", "strategy_ids": ["P3-07"], "signal_date": "20260101"}, base7, cfg)
+    tr7 = simulate_one({"ts_code": "600006", "strategy_ids": ["P3-02"], "signal_date": "20260101"}, base7, cfg)
     assert tr7.exit_reason == "DAY_RISE", tr7.exit_reason
     assert abs(tr7.exit_price - 10.18) < 0.011, ("当日涨幅线应取 9.6×1.06", tr7.exit_price)
     assert tr7.net_pnl_pct > 0, ("当日涨幅离场应为盈利离场", tr7.net_pnl_pct)
     # 关闭该规则（0）后，同一根 K 线不应再因「当日涨幅」离场（数据太新 → pending）
     tr7b = simulate_one(
-        {"ts_code": "600006", "strategy_ids": ["P3-07"], "signal_date": "20260101"},
+        {"ts_code": "600006", "strategy_ids": ["P3-02"], "signal_date": "20260101"},
         base7,
         StopRuleConfig(take_profit_pct=8.0, stop_loss_pct=-3.0, day_drop_exit_pct=-3.0,
                        day_rise_exit_pct=0.0, max_hold_days=10, slippage_pct=0.0),

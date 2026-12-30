@@ -96,7 +96,7 @@ _DEEPSEEK_MODEL_DESC = {
 _DEEPSEEK_SYSTEM_PROMPT = (
     "你是一位顶级交易大师，请从上帝视角分析以下股票信息，判断是否值得买入。"
     "【模型版本】你正在使用 {{MODEL_DESC}}"
-    "【输入结构说明】你会收到：池子类型(p2=竞价/p3=盘中/p4=尾盘/p5=盘后)、池子语义与核心问题、战法知识库、股票结构化数据（含综合分/涨幅/量比/主力净流入率/主线分等）。"
+    "【输入结构说明】你会收到：池子类型(p3=盘中/p4=尾盘/p5=盘后)、池子语义与核心问题、战法知识库、股票结构化数据（含综合分/涨幅/量比/主力净流入率/主线分等）。"
     "【分析要求】1. 只返回一句话，50个字以内；2. 口吻像交易大师；3. 明确表达买入、观望或放弃；4. 不要解释过程。"
     "【判断权重】趋势>量能>资金>位置>信号质量>财报。宁可错过，不可乱买。涨幅>7%且量比>5需警惕；主力净流入为负需谨慎；主线分为负表示不在主线上。"
 )
@@ -108,33 +108,17 @@ def _build_system_prompt(model_name: str) -> str:
     return _DEEPSEEK_SYSTEM_PROMPT.replace("{{MODEL_DESC}}", desc)
 
 _DEEPSEEK_POOL_FOCUS = {
-    "p2": "P2竞价池：重点看竞价/开盘强度、实时涨幅、实时量比、实时换手、主力净流入、是否站上VWAP与入池理由。",
     "p3": "P3盘中池：重点看盘中承接、趋势延续、实时量比、主力净流入、VWAP、MA20、MACD柱、支撑压力。",
     "p4": "P4尾盘池：重点看尾盘是否站稳VWAP、收盘承接、实时量比、主力净流入、压力位、市场情绪与次日溢价。",
     "p5": "P5盘后池：重点看盘后复盘、次日预案、财报摘要/风险、营收净利趋势、行业概念主线、战法与入池理由。",
 }
 
 # [V26.88+10-9 优化] 分池字段白名单 —— 业务语义对齐:
-# P2 竞价池 (9:15-9:25 早盘) → 重实时/竞价量价, 砍长周期
 # P3 盘中池 (10:00-14:00 持股决策) → 重 VWAP/趋势/资金持续性
 # P4 尾盘池 (14:30+ 次日溢价) → 重尾盘承接/情绪/T1胜率
 # P5 盘后池 (盘后 复盘+次日预案) → 重战法知识+财报+主线
-# 解决: (1) P5 兜底池 2294 字符超 max_tokens=600 截断
-#       (2) pct_chg/volume_ratio 实时静态双写模型读不出差异
-#       (3) 所有池子字段一刀切, 浪费 token
-# 通用字段: market_pulse / market_state / peer_memory 4 池共享, 不在白名单
+# 通用字段: market_pulse / market_state / peer_memory 3 池共享, 不在白名单
 _DEEPSEEK_POOL_FIELDS = {
-    # P2 早盘竞价: 实时优先, 砍长周期, 不带财报(来不及看)
-    "p2": {
-        "core": {"code", "name", "price", "tactic", "entry_reason", "score",
-                 "pct_chg", "volume_ratio", "realtime_above_vwap", "price_vs_vwap_pct",
-                 "net_main_amount", "realtime_main_inflow_rate", "k_shape",
-                 "mainline_score", "sector_strength", "t1_win_rate_pct", "t1_avg_ret_pct"},
-        "allow": {"ma5", "ma20", "vwap", "macd_dif", "macd_bar", "t1_memory_boost",
-                  "market_emotion", "top_industry", "top_concept"},
-        "financial": False,  # [V26.88+10-9 订正] P2 竞价来不及读财报, 改 False
-        "tactic_ctx": True,
-    },
     # P3 盘中: 趋势要素 + 板块强度, 主力净流入持续性
     "p3": {
         "core": {"code", "name", "price", "tactic", "entry_reason", "score",
@@ -170,13 +154,6 @@ _DEEPSEEK_POOL_FIELDS = {
 }
 
 _DEEPSEEK_POOL_SEMANTICS = {
-    "p2": {
-        "name": "竞价突袭",
-        "time_window": "集合竞价至开盘初段",
-        "core_question": "竞价强度是否真实、开盘是否有第一波参与价值",
-        "buy_bias": "只认可温和高开、放量但不过度透支、资金主动且开盘能站稳VWAP的票",
-        "avoid": "高开过猛、量比虚胖、开盘跌破VWAP、昨日已高潮、财报硬伤",
-    },
     "p3": {
         "name": "盘中防守",
         "time_window": "盘中承接与趋势延续阶段",
@@ -1063,7 +1040,7 @@ def _normalize_p3_str_fields(stock_dict: Dict[str, Any]) -> Dict[str, Any]:
                 sd[key] = int(float(v.strip()))
             except (TypeError, ValueError):
                 pass
-    # 战法: "P3-01 右侧起爆 | P3-05 平台确认 | 金·短共振" -> 取第一个作为主战法
+    # 战法: "P3-01 右侧起爆 | P3-04 平台确认 | 金·短共振" -> 取第一个作为主战法
     # (P3 链路里 战法 字段是 3 个战法 | 拼接, deepseek 关键词匹配需要单个战法)
     for key in ("战法", "tactic", "strategy"):
         v = sd.get(key)
@@ -1131,7 +1108,7 @@ def _build_deepseek_stock_payload(pool_key: str, stock_dict: Dict[str, Any]) -> 
 
     # [V26.88+10-9 优化项 3] 第三步半: 市场情绪量价 + 顶流股票记忆
     # 所有池子都受益, 但字段体量小 (~150 字符)
-    if pk in {"p2", "p3", "p4", "p5"}:
+    if pk in {"p3", "p4", "p5"}:
         sent = _load_hithink_sentiment_snapshot()
         if sent:
             up_n = sent.get("limit_up_count", 0)
@@ -1202,7 +1179,7 @@ def _build_deepseek_stock_payload(pool_key: str, stock_dict: Dict[str, Any]) -> 
         # 在 financial 内部也按池裁剪
         fin = clean.get("financial")
         if isinstance(fin, dict):
-            # P2/P3 财报字段全保留, P4/P5 已 financial=False 不会到这里
+            # P3 财报字段全保留, P4/P5 已 financial=False 不会到这里
             pass  # 财报细分裁剪可后续按需扩展
 
     payload = {
@@ -1435,7 +1412,7 @@ def _try_strong_provider(
 
 
 def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str:
-    """仅对 P2/P3/P4/P5 生成 DeepSeek 建议；失败时返回兜底文案。"""
+    """仅对 P3/P4/P5 生成 DeepSeek 建议；失败时返回兜底文案。"""
     # 【V30.9 2026-10-18】QA / 演练旁路：XJ_NO_DEEPSEEK=1 时完全不调 DeepSeek。
     # 事故背景：2026-10-18 上线前点检真实调用 DeepSeek 13 次（07:22 三条 + 09:32 十条），
     # 累计计费耗时 66 秒，并往 fact_ai_analysis_log 写了 13 条 trade_date=2026-10-18 的脏行。
@@ -1450,7 +1427,7 @@ def _maybe_get_deepseek_advice(pool_key: str, stock_dict: Dict[str, Any]) -> str
         logger.debug("读取 XJ_NO_DEEPSEEK 失败，继续按生产链路调用: %s", e)
 
     pk = str(pool_key or "").strip().lower()
-    if pk not in {"p2", "p3", "p4", "p5"}:
+    if pk not in {"p3", "p4", "p5"}:
         return ""
     try:
         from core.config_manager import get_deepseek_analysis_config

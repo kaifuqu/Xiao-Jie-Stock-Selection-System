@@ -15,11 +15,11 @@ from tools.research_forward_paper import _is_forward_eligible, _refresh_ok
 
 def test_config_strategy_id_scan_whitelists_vwap_mask(tmp_path):
     p = tmp_path / "config.yaml"
-    p.write_text("strategies:\n  p5:\n    score: 1.0\n    ok: P5-00\n    bad: P5-34\n", encoding="utf-8")
+    p.write_text("strategies:\n  p5:\n    score: 1.0\n    ok: P5-00\n    bad: P5-99\n", encoding="utf-8")
     out = scan_config(p)
     assert out["ok"] is False
-    assert [x["value"] for x in out["findings"]] == ["P5-34"]
-    p.write_text("strategies:\n  p5:\n    ok: P5-00\n    ok2: P5-31\n", encoding="utf-8")
+    assert [x["value"] for x in out["findings"]] == ["P5-99"]
+    p.write_text("strategies:\n  p5:\n    ok: P5-00\n    ok2: P5-34\n", encoding="utf-8")
     assert scan_config(p)["ok"] is True
 
 
@@ -37,7 +37,7 @@ def test_sleeve_four_buckets_and_p5_00_strip():
     assert classify_sleeve("P5-29,P5-00", "p5") == "new"
     assert classify_sleeve("P5-29,P5-01", "p5") == "mixed"
     assert classify_sleeve("P5-01", "p5") == "legacy"
-    assert classify_sleeve("P6L-01", "p6_longterm") == "long"
+    assert classify_sleeve("P6L-01", "p6_longterm") == "legacy"
     assert all(x not in NEW_SIX for x in ("P5-01", "P5-02"))
     assert "paper_sleeve_attribution" in ALL_TABLES
 
@@ -77,7 +77,7 @@ def test_latest_freeze_doc_and_hash_are_consistent():
     from tools import upgrade_guard as ug
 
     freeze = ug.latest_freeze_doc()
-    assert Path(freeze).name == "UPGRADE_FREEZE_20261221.md"
+    assert Path(freeze).name == "UPGRADE_FREEZE_20261228.md"
     config = Path(ug.CONFIG_PATH)
     if config.exists():
         assert ug.parse_frozen_hash(freeze) == ug.sha256_file(str(config))
@@ -97,17 +97,10 @@ def test_entry_window_constraints_and_snapshots():
     assert classify_pool_entry_time("14:56", "p4")["allowed"] is True
     assert classify_pool_entry_time("14:57", "p4")["allowed"] is False
 
-    # P2 不在本次调整范围，保持旧全局窗口（09:26 只入队，11:00 起可买）
-    assert classify_pool_entry_time("09:26", "p2")["allowed"] is False
-    assert classify_pool_entry_time("11:00", "p2")["phase"] == "regular_1100_1430"
-    assert classify_pool_entry_time("14:30", "p2")["phase"] == "priority_1430_1457"
     assert classify_pool_entry_time("09:26", "p5")["allowed"] is False
     assert classify_pool_entry_time("09:35", "p5")["phase"] == "p5_validation_0935_1029"
     assert classify_pool_entry_time("10:29", "p5")["allowed"] is True
     assert classify_pool_entry_time("10:30", "p5")["allowed"] is False
-    assert classify_pool_entry_time("09:26", "p6_midterm")["phase"] == "open_0926_1029"
-    assert classify_pool_entry_time("10:29", "p6_longterm")["allowed"] is True
-    assert classify_pool_entry_time("10:30", "p6_longterm")["allowed"] is False
 
     assert _entry_path({"entry_phase": "priority_1430_1457", "buy_time": "09:26:00"}) == "priority_1430_1457"
     assert _entry_path({"entry_phase": "p5_validation_0935_1029", "buy_time": "09:36:00"}) == "p5_validation_0935_1029"

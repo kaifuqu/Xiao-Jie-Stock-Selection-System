@@ -8,10 +8,10 @@ P4 尾盘筛选器（core.strategies.p4_tail_screener）纯函数与契约测试
   3. 通过 fixture 构造一根"能通过全局否决的健康尾盘 K 线"，再按需单点破坏，
      这样否决分支的测试不会因为无关条件不满足而误绿。
 
-注意：evaluate_p4_tail_screener 内部 P4-12 会尝试读 sw_sector_daily 行业日线。
+注意：evaluate_p4_tail_screener 内部 P4-10 会尝试读 sw_sector_daily 行业日线。
 在无 DB / 无行业数据的测试环境里该函数 fail-closed 返回 None，属于预期行为——
 我们只断言它与行业数据可用性无关的契约（输出键、否决传播、winner 地板），
-不对 P4-12 的命中与否做断言（那属于集成测试范畴）。
+不对 P4-10 的命中与否做断言（那属于集成测试范畴）。
 """
 import math
 
@@ -123,7 +123,7 @@ def test_safe_float_custom_default():
 
 # ---------------------------------------------------------------------------
 # 2. _high_20_prev / _low_20_prev —— 2026-10-15 修过的"含当日"BUG 的守门测试
-#    （原 BUG：high_20 含当日 → close > high_20 恒假 → P4-02/P4-05 永不命中）
+#    （原 BUG：high_20 含当日 → close > high_20 恒假 → P4-02/P4-03 永不命中）
 # ---------------------------------------------------------------------------
 
 def test_high_20_prev_excludes_current_bar():
@@ -161,7 +161,7 @@ def test_low_20_prev_empty_df():
 
 
 # ---------------------------------------------------------------------------
-# 3. 涨停计数 —— P4-07「连板缩量整理」的核心输入
+# 3. 涨停计数 —— P4-13「连板缩量整理」的核心输入
 # ---------------------------------------------------------------------------
 
 def _bars_from_pcts(pcts, base=10.0):
@@ -358,7 +358,7 @@ def test_evaluate_runs_all_registered_strategies_when_not_vetoed():
     out = m.evaluate_p4_tail_screener(healthy_df(), healthy_rt(), m.P4TailScreenerConfig())
     assert out["veto_pass"] is True
     checks = out["strategy_checks"]
-    # 注册表覆盖 P4-01..P4-08 + P4-11 + P4-12（正选/买入档）+ P4-09/P4-10（观察档）
+    # 注册表覆盖 P4-01..P4-09 + P4-14 + P4-10（正选/买入档）+ P4-19/P4-20（观察档）
     expected_prefixes = [f"P4-{i:02d}" for i in range(1, 13)]
     for pref in expected_prefixes:
         assert any(k.startswith(pref) for k in checks), f"注册表缺少 {pref}"

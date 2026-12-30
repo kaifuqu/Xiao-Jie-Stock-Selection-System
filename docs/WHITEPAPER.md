@@ -1,5 +1,7 @@
 # 小杰AI选股系统 Pro · 技术白皮书
 
+> **2026-12-28 池收敛声明（现行口径）**：**P2 竞价 / P6 中线 / P6L 长线已全局退役**；现行活跃池为 **P1 底仓票源 / P3 盘中 / P4 盘尾 / P5 盘后**，原子战法 **66 条**（P3 15 / P4 20 / P5 31），`rule_version: v2026-12-28B`。下文 P2/P6 描述仅作历史 ADR / 审计留痕，非当前运行路径。
+
 > **文档版本**：V33.1-WP5（2026-12-21 更新：**分池买入时间窗 v2026-12-21B**——P3 10:30–14:29 / P4 14:30–14:56 / P5 次日 09:35 验证后–10:29 / P6 回踩触发后次日 09:26–10:29；全部实际买入、卖出成交推送企微；另含 P6 中线池 → 模拟盘、P6L 4 子池与专属 MA60 出场、密钥治理与 regime 接线）
 > **对应系统版本**：V33.0（`CHANGELOG.md` 基线，出场阶梯 v3 + Cohort C 切换；版本号未变的增量见 §10.4c）
 > **运行口径**：`config.yaml`（唯一事实源）+ `data/quant_data.duckdb`（唯一数据源）
@@ -2107,6 +2109,18 @@ xiaojie/
 
 **纪律**：agent 仍只读 / advisory / 不进下单；所有新增均为只读/影子、不自动 enforce；alpha 类事件特征必须先预注册并过多重检验折扣。`pytest tests` 355 passed。
 
+### ADR-29 · ERA4 实时观测看板与双轨数据护照（2026-12-30）
+
+**动机**：旧 8787 看板以展示为主（7 板块），热股榜与自我进化等卡片长期无决策价值；「数据护照 · 市场宽度」停在上一交易日且市场宽度读空表 `hithink_special_limit_break_pool` / 停更涨停池，封板率假 100%；盘中想看「今天市场到底怎么样」与「这笔仓位退路在哪」却看不到实时宽度、R 倍数、风险热度、费用滑点。
+
+**决策**：
+1. **双轨分离（铁律）**：门禁护照仍由 daemon 基于收盘 `daily_data` 写入 `data/runtime/state/data_passport_current.json`，是模拟盘能否开仓的唯一权威；新增 `live_panel/rt_breadth.py` 产出**实时观测护照** `rt_passport`（`allow_buy: null`），腾讯全市场行情盘中每 120 秒刷新，仅用于看盘观察，**永不替代收盘门禁**。
+2. **看板按决策价值重排四层**：① 决策层（仓位风险/退出计划/成本质量/双轨护照/实时宽度）→ ② 市场与执行层 → ③ 研究与复盘层 → ④ 诊断层；删热股、自我进化、DB 健康主卡；分频刷新（10s/60s/300s）+ 折叠记忆 + 空卡隐藏。
+3. **市场宽度同源自算**：盘中用实时行情涨停价/跌停价判涨跌停/炸板，收盘回落 `daily_data` 按板块比例自算；连板梯队与昨涨停溢价由近 30 日历史涨停回溯，废止空表依赖。
+4. **板块热度双尾 + 中期强弱**：同时给最强 TOP6 / 最弱 BOTTOM6，并补近 5 / 21 交易日行业市值加权日收益累乘；热股榜移除。
+
+**边界**：全部改动仅限 `live_panel/` 只读观测与 `config.yaml` token 恢复；未改任何评分/阈值/买卖规则/风控参数，Freeze v3（10 交易日基线）红线不动。详见开发指南 §14.补.12 / §16.6 与白皮书 §15.7。
+
 ## 十三、已知限制与诚实条款
 
 **这一节的主旨：告诉你不该指望它什么。**
@@ -3064,8 +3078,8 @@ breakeven_px = round(entry × (1+0.5%))  # 含费成本
 | agent 预算闸与考卷 | `core/agent/governance.py` + `python tools/agent_golden_quiz.py [--apply]`（台账/状态/quiz） |
 | 接 vibe 本机模型 | `config.yaml → agent_llm` 或环境变量 `AGENT_LLM_BASE_URL/MODEL/API_KEY`（OpenAI-compatible） |
 | T4 基线判卷重放 | `python tools/replay_t4_baseline.py` → `docs/REPLAY_T4_BASELINE.md`（预注册冻结于 `data/runtime/agent/t4_prereg.json`） |
-| 全能源看板（模拟仓+市场+新闻+agent） | `live_panel/start_panel.bat` → `http://127.0.0.1:8787`（VSS 快照，daemon 无感；7 板块：状态/指数/模拟仓/热度/新闻/成交/agent+判卷） |
-| 看板资金流板块 | **数据源缺失披露**：`raw_daily_quotes.net_main_amount` 等字段全表为空，页面如实标注，不编造 |
+| 全能源看板（ERA4 四层决策布局 + 双轨护照 + 实时宽度） | `C:\Python312\python.exe live_panel/server.py` 或 `live_panel/start_panel.bat` → `http://127.0.0.1:8787`（VSS 快照，daemon 无感；决策层/市场与执行层/研究与复盘层/诊断层；`/api/risk` `/api/cost` `/api/attribution` + 原 9 接口；`rt_breadth.py` 盘中全市场实时采样） |
+| 看板资金流板块 | **诚实披露**：旧 `raw_daily_quotes.net_main_amount` 全表为空（不可用）；ERA4 分桶归因卡的「板块主力净流入」改用 `daily_data.net_main_amount` 收盘口径现算并标注 as_of，盘中实时资金流缺失不编造 |
 
 ### 附录 D · 判断「系统是否在正常工作」的三分钟检查
 
@@ -3198,7 +3212,36 @@ python tools\config_snapshot.py --list
 
 ---
 
-*文档版本 V33.0-WP2（2026-12-20 补：策略重构/全量编号/模拟盘与旧统计清零/每日P2–P6持仓推送）｜ 对应系统 V33.0*
+### 15.7 ERA4 实时观测看板与双轨数据护照（2026-12-30）
+
+ERA4 把 8787 看板从「展示板」升级为「决策板」，同时把「实时看得见」与「交易准不准入」彻底分开。
+
+**1. 四层决策布局**
+
+| 层 | 卡片 | 关键字段/口径 |
+| --- | --- | --- |
+| ① 决策层 | 仓位风险 / 退出计划 R 倍数 / 成本滑点交易质量 / 双轨数据护照 / 实时市场宽度 | `cash_pct`、`risk_heat_pct`、前3票/前3行业集中度；R = 浮盈 ÷ 入场在险金额；佣金/印花税/过户费与费用占已实现比、平均绝对滑点、胜率/PF/期望/最大连亏/MFE 捕获率；实时涨停/跌停/炸板/封板率/连板/昨涨停溢价 |
+| ② 市场与执行层 | 最强 TOP6 + 最弱 BOTTOM6 板块（含近1周/近1月）/ 新闻 TOP5 / 四桶归因 + 板块资金流 / 成交 / 被拦原因分布 / 隔夜名单 | 5/21 日行业市值加权日收益累乘；`paper_sleeve_attribution`；`daily_data.net_main_amount` 收盘口径 + 5/21 日相对强度排名 + TOP3 板块领涨股 |
+| ③ 研究与复盘层 | 持仓体检 / 战法体检（折叠） | 只读判卷与闸门对照 |
+| ④ 诊断层 | DB / Agent（折叠，展开才加载） | 单写者观测、agent advisory 摘要；移出主决策视线 |
+
+**2. 双轨数据护照（安全边界）**
+
+- **门禁护照（权威）**：`data/runtime/state/data_passport_current.json`，daemon `_save_current_data_passport()` 以收盘 `daily_data` 生成；`evaluate_passport(expected_trade_date=today)` 三态 `buy / watch_only / data_insufficient`，日期不匹配即 fail-closed，禁止新开仓；交易日 08:50 / 19:45 晚间同步成功后 / 20:22 更新。
+- **实时观测护照**：`live_panel/cache/rt_breadth.json → rt_passport`，腾讯行情全市场 5932 只盘中每 120 秒刷新，`allow_buy = null`、`observation_ok` 仅描述观测质量；顶栏徽标显示「实时 HH:MM:SS · 覆盖 % · 门禁状态」，二者绝不混用。
+- **2026-12-30 实例**：早盘 token 缺失导致门禁护照停在 12-29（`coverage=1.0, quality=ok`），盘中实时观测正常（`14:53:44`，覆盖 99.98%）；门禁仍显示「待当日落库 · 买入闸门未放行」，P3 候选 1 只被 `DATA_PASSPORT` 拦截、成交 0。这是正确的 fail-closed 行为，不是看板故障。
+
+**3. 市场宽度同源自算**
+
+- 盘中：`rt_breadth.py` 读腾讯行情 f[47] 涨停价 / f[48] 跌停价 / f[30] 报价时间，按 09:20–15:05 每 120 秒刷新；连板梯队由 `daily_data` 近 30 日历史涨停 + 当日实时涨停逐股回溯；昨涨停今溢价取上一交易日涨停股当日实时平均涨幅。
+- 非交易时段：`queries.breadth_snapshot()` 回落 `daily_data` 按 `pre_close × (1 ± 涨跌停比例)` 自算（主板 10% / 双创 20% / 北交所 30% / ST 5%）。
+- **废止**：空表 `hithink_special_limit_break_pool` 与停更 `hithink_special_limit_up_pool`（旧口径假 100% 封板率、连板恒 0、涨停数 197 与实时 49 打架）。
+
+**4. 只读聚合与分频刷新**
+
+`server.py` 新增 `GET /api/risk` `/api/cost` `/api/attribution`；前端按卡分频（10s / 60s / 300s）+ 折叠状态 `localStorage` 记忆 + 空卡隐藏 + 768px 以下表格横向滚动；启动须用 `C:\Python312\python.exe`（`_pyenv/venv` 无 fastapi）。全部只读，异常降级，不写主库、不改交易规则。
+
+*文档版本 V33.1-WP6（2026-12-30：新增 ADR-29 与 §15.7 ERA4 实时观测看板/双轨护照；2026-12-21：V33.1-WP5 分池买入时间窗）｜ 对应系统 V33.0*
 *本文档不含任何密钥明文，所有凭据位置均标注为「已配置」*
 *本文档为技术说明，**不构成投资建议***
 

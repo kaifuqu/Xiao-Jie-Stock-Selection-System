@@ -21,14 +21,12 @@ for m in [
     "core.pool_signal_adapter_v28",
     "core.notification.gateway",
     "core.scan.intraday_snapshots",
-    "core.strategies.strat_p2_auction",
     "core.strategies.strat_p3_intraday",
     "core.strategies.strat_p4_tail",
     "core.strategies.strat_p5_postmarket",
     "core.pool_manager.pool_builder",
     "core.pool_manager.single_stock",
     "core.pool_manager.thresholds",
-    "core.strategies.p2_auction_screener",
     "core.strategies.p3_intraday_screener",
     "core.strategies.p4_tail_screener",
     "core.strategies.p5_postmarket_screener",
@@ -77,7 +75,6 @@ print(describe())
 chk("p5 阈值 = 70（与 config.yaml 一致）", resolve_push_min_score("p5") == 70.0)
 chk("p3 阈值 = 50", resolve_push_min_score("p3") == 50.0)
 chk("p4 阈值 = 55", resolve_push_min_score("p4") == 55.0)
-chk("p2 阈值 = 50", resolve_push_min_score("p2") == 50.0)
 chk("未知池有兜底", resolve_push_min_score("p9") == 50.0)
 
 print("\n=== 7) MACD 统一判定 ===")

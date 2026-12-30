@@ -264,3 +264,9 @@ D:\xiaojie\_pyenv\venv\Scripts\python.exe core\paper_trading\daemon_hooks.py
 - daemon 20:22 写 `market_context.json` / `market_snapshot.json`，20:28 刷新策略卡片；15:10 复盘读取并展示上一交易日环境快照。
 - `data_sources.py` 仅暴露配置/健康状态，不输出密钥；`ui/pages/5_数据源健康.py` 提供只读查看页面。
 
+## 13. 双轨数据护照与实时观测隔离（2026-12-30）
+
+- **门禁不变**：模拟盘开仓仍以 `data/runtime/state/data_passport_current.json`（daemon `_save_current_data_passport()` 按收盘 `daily_data` 生成）为唯一权威；`evaluate_passport(expected_trade_date=today)` 日期不匹配即 `data_insufficient`，`_on_signals_tx()` 的 `DATA_PASSPORT` 硬闸拒绝新开仓。
+- **新增实时观测轨**：`live_panel/rt_breadth.py` 盘中每 120 秒全市场采样 5932 只腾讯行情，输出 `live_panel/cache/rt_breadth.json` 的 `rt_passport`（`allow_buy: null`、`observation_ok`）与实时宽度（涨停/跌停/炸板/封板率/连板/昨涨停溢价）；看板顶栏与「数据护照 · 市场宽度」卡双轨并列显示。
+- **隔离铁律**：实时观测不写主库、不写门禁护照、不改任何模拟盘买卖判定；盘中 P3/P4 出信号但若当日日线未落库，仍会被 `DATA_PASSPORT` 拦截（2026-12-30 午后实测成交 0 即此保护生效）。19:45 晚间增量成功后 `_save_current_data_passport()` 自动把门禁护照更新到当日，后续买入才放行。
+

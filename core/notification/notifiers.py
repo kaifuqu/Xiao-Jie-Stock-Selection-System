@@ -6,7 +6,7 @@ core/notification/notifiers.py
 【职责】
 - notify_wechat_system_alert：系统/运维告警（默认走 secondary webhook）
 - clear_wechat_push_cache_global：清空主网关防刷字典
-- notify_scan_results_top3_p2p4：P2/P3/P4/P5 主池+观察池 Top3/10 推送
+- notify_scan_results_top3_p2p4：P3/P4/P5 主池+观察池 Top3/10 推送
 - notify_scan_results_top3_p2p3p4：旧名兼容
 - P1 高分池推送系列：
   - _safe_float_p1 / _format_net_main_amount_display
@@ -92,7 +92,7 @@ def notify_scan_results_top3_p2p4(
     res_dict: Dict[str, Any],
     ui_push_enabled: bool,
 ) -> None:
-    """在扫描成功后由 UI / 异步桥调用：P2/P3/P4/P5 主池 + 观察池均推送"""
+    """在扫描成功后由 UI / 异步桥调用：P3/P4/P5 主池 + 观察池均推送"""
     try:
         from core.config_manager import get_notification_config
     except Exception as e:
@@ -125,7 +125,7 @@ def notify_scan_results_top3_p2p4(
         x = _finite_float_or_none(row.get("综合分", 0.0))
         return x if x is not None else 0.0
 
-    for pk in ("p2", "p3", "p4", "p5"):
+    for pk in ("p3", "p4", "p5"):
         if pk not in targets:
             continue
         top_n = 10 if pk == "p5" else 3

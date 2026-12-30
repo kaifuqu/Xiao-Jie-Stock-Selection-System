@@ -55,7 +55,7 @@ def compute_pool_relay_score(
             SELECT pool, MAX(push_time) AS last_push
             FROM signal_log
             WHERE ts_code = ?
-              AND pool IN ('p2','p3','p4','p5')
+              AND pool IN ('p3','p4','p5')
               AND log_date >= CAST(? AS DATE)
               AND log_date <= CAST(? AS DATE)
             GROUP BY pool

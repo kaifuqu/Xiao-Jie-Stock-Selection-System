@@ -35,7 +35,7 @@ core/push_threshold.py
 
 【config.yaml 键位】
   push_min_score:            # 顶层：全局默认（可选）
-    p2: <阈值>
+    p3: <阈值>
   novice_guard:
     push_min_score:         # 推送 + 落库共用（主用）
       p2: <阈值>
@@ -59,7 +59,6 @@ CONFIG_PATH = os.path.join(ROOT, "config.yaml")
 # 内置默认值（与历史生产行为完全一致，作为最终兜底）
 DEFAULT_PUSH_MIN_SCORE: Dict[str, float] = {
     "p1_high_pool": 60.0,
-    "p2": 50.0,
     "p3": 50.0,
     "p4": 55.0,
     "p5": 70.0,
@@ -68,7 +67,7 @@ DEFAULT_PUSH_MIN_SCORE: Dict[str, float] = {
 # 落库阈值的后缀键（用于「多积累统计样本」的场景）
 LOG_SUFFIX = "_log"
 
-_POOLS = ("p1_high_pool", "p2", "p3", "p4", "p5")
+_POOLS = ("p1_high_pool", "p3", "p4", "p5")
 
 _cfg_cache: Dict[str, Any] = {}
 _cfg_cache_mtime: Optional[float] = None

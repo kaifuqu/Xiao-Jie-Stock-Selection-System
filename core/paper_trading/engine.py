@@ -84,10 +84,6 @@ EXIT_DAY_RISE = "DAY_RISE"
 #                     （14:55 前破线容忍，给日内拉回机会；收盘前收不回均线才卖）。
 EXIT_MA20_BREAK = "MA20_BREAK"
 EXIT_MA10_LATE_BREAK = "MA10_LATE_BREAK"
-# 【2026-12-18 P6L 专属】P6 中长期 4 子池（strategy_ids 含 P6L-0x）的专属出场：
-#   按 strategy_id 生效，只影响 P6L 仓位 → 现价跌破 MA60（截至昨日收盘）即 100% 清仓；
-#   其它池（P2–P5、旧 P6 中线）完全不受影响（仍走 ATR 阶梯 / legacy 规则）。
-EXIT_P6L_MA60_BREAK = "P6L_MA60_BREAK"
 # 【P0-3 修复 2026-11-04】到期强平：持有交易日数达到 max_hold_days 仍未被止损/止盈触发时，
 # 按当时价格强制平仓。此前模拟盘完全没有超期逻辑 —— 只要没碰到 ±3%/8% 就无限期持有，
 # 与回测「T+10 收盘强平」口径不一致，导致两套结果永远对不上。
@@ -746,10 +742,7 @@ def _make_buy_order(
         "rule_version": str(getattr(cfg, "rule_version", "") or ""),
         # 【2026-11-27】建仓侧的出场口径与环境键（二维归因的取数来源；
         # sector/regime 由 _on_signals_tx 在建仓前写入 sig，此处只做透传）
-        "exit_mode": (
-            "p6l" if _is_p6l_position(sig)
-            else ("atr" if getattr(cfg, "use_atr_exit", False) else "legacy")
-        ),
+        "exit_mode": ("atr" if getattr(cfg, "use_atr_exit", False) else "legacy"),
         "sector": str(sig.get("sector") or ""),
         "regime_primary": str(sig.get("regime_primary") or ""),
         "regime_sentiment": str(sig.get("regime_sentiment") or ""),
@@ -1489,6 +1482,47 @@ def _load_atr_bars(con: Any, codes: List[str], asof_ymd: str, *, need_bars: int 
     return out
 
 
+def _emit_atr_stop_shadow(code: str, exec_price: float, atr_abs: float,
+                          struct_pct: float, cfg: PaperTradingConfig,
+                          trade_date: str = "", source: str = "") -> None:
+    """q5a: ATR 止损宽度 1.2→1.8 影子 A/B；只对照并记录，不写入任何 live 出场字段。"""
+    try:
+        mode = str(getattr(cfg, "atr_k_stop_shadow_mode", "shadow") or "shadow").strip().lower()
+        if mode == "off" or exec_price <= 0 or atr_abs <= 0:
+            return
+        from core.paper_trading import exit_rules_v3 as _x3
+        k_shadow = float(getattr(cfg, "atr_k_stop_shadow", 1.8) or 1.8)
+        live_plan = _x3.plan_entry(
+            entry_price=exec_price, shares=1, atr_abs=atr_abs,
+            structural_dist_pct=struct_pct, k_atr=float(cfg.atr_k_stop),
+            stop_cap_ratio=float(cfg.stop_cap_ratio),
+            stop_cap_atr_mult=float(getattr(cfg, "stop_cap_atr_mult", 0.0)),
+            leg1_r=float(cfg.leg1_r), leg2_r=float(cfg.leg2_r),
+            breakeven_fee_pct=float(cfg.breakeven_fee_ratio),
+        )
+        shadow_plan = _x3.plan_entry(
+            entry_price=exec_price, shares=1, atr_abs=atr_abs,
+            structural_dist_pct=struct_pct, k_atr=k_shadow,
+            stop_cap_ratio=float(cfg.stop_cap_ratio),
+            stop_cap_atr_mult=float(getattr(cfg, "stop_cap_atr_mult", 0.0)),
+            leg1_r=float(cfg.leg1_r), leg2_r=float(cfg.leg2_r),
+            breakeven_fee_pct=float(cfg.breakeven_fee_ratio),
+        )
+        if live_plan is None or shadow_plan is None:
+            return
+        from core.observation import decision_ledger as _dl
+        _dl.emit("atr_stop_shadow", code=str(code)[:6],
+                 signal_uid=_dl.signal_uid(trade_date, source or "atr", code),
+                 source=source or "atr", live_k=float(cfg.atr_k_stop), shadow_k=k_shadow,
+                 live_stop_pct=round(float(live_plan.width_pct), 4),
+                 shadow_stop_pct=round(float(shadow_plan.width_pct), 4),
+                 live_stop_px=round(float(live_plan.stop_px), 4),
+                 shadow_stop_px=round(float(shadow_plan.stop_px), 4),
+                 shadow_only=True)
+    except Exception:
+        pass
+
+
 def _build_exit_plan(
     sig: Dict[str, Any],
     code: str,
@@ -1534,6 +1568,8 @@ def _build_exit_plan(
     )
     if plan is None:
         return None
+    _emit_atr_stop_shadow(code, exec_price, atr_abs, struct_pct, cfg,
+                          trade_date=str(sig.get("trade_date") or ""), source="build_exit_plan")
     if plan.width_pct < float(cfg.min_stop_width_ratio):
         return None
     return {
@@ -1645,6 +1681,7 @@ def _atr_sizing_shares(
     )
     if plan is None:
         return 0, None
+    _emit_atr_stop_shadow(code, exec_price, atr_abs, struct_pct, cfg, source="atr_sizing_shares")
     return int(n), {
         "exit_mode": "atr",
         "stop_width_pct": plan.width_pct,
@@ -2346,11 +2383,8 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             # ---- 【2026-11-27】出场阶梯 v3 状态（分批必须持久化，否则重启会重复卖同一腿）----
             # exit_mode 必须如实反映数据来源：atr_fallback 的仓位走的是旧固定止损，
             # 若混记成 atr，归因会把「宽度与波动无关」的样本当成新规则的效果。
-            "exit_mode": (
-                "p6l" if _is_p6l_position({"strategy_ids": sig.get("strategy_ids") or []})
-                else ("atr_fallback" if _atr_fallback
-                      else str((exit_plan or {}).get("exit_mode") or "legacy"))
-            ),
+            "exit_mode": ("atr_fallback" if _atr_fallback
+                          else str((exit_plan or {}).get("exit_mode") or "legacy")),
             "stop_width_pct": (exit_plan or {}).get("stop_width_pct"),
             "atr_abs": (exit_plan or {}).get("atr_abs"),
             "atr_pct": (exit_plan or {}).get("atr_pct"),
@@ -2425,9 +2459,9 @@ def _on_signals_tx(con: Any, pool_key: str, sigs: List[Dict[str, Any]], cfg: Pap
             "skip_funnel": _funnel}
 
 
-# ==================== 【V36·P2+P5 接入】P5 待执行队列 ====================
+# ==================== 【V36·P5 待执行队列】 ====================
 # P5 在 20:05 盘后出信号，按当晚收盘价「当日成交」存在前视偏差；
-# 因此 P5 行只入队，等次日 P2 集合竞价行到达时按竞价价（≈开盘价）近似成交。
+# 因此 P5 行只入队，次日 09:35 验证后按实时价成交。
 
 _PENDING_MAX_CALENDAR_DAYS = 5
 
@@ -2603,6 +2637,14 @@ def _queue_pending_generic(pool_key: str, sigs: List[Dict[str, Any]], cfg: Paper
                 "status": "PENDING",
                 "created_ts": created,
             })
+            try:
+                from core.observation import decision_ledger as _dl
+                _dl.emit("paper_queue", pool=pk, code=str(sig["code"])[:6],
+                         signal_uid=_dl.signal_uid(signal_date, pk, sig["code"]),
+                         pending_id=pid, score=float(sig.get("score") or 0.0),
+                         is_obs=is_obs)
+            except Exception:
+                pass
             queued += 1
         return queued
 
@@ -2618,9 +2660,9 @@ def _queue_pending_generic(pool_key: str, sigs: List[Dict[str, Any]], cfg: Paper
 
 
 def _execute_pending_p5(price_map: Dict[str, float], cfg: PaperTradingConfig) -> Dict[str, Any]:
-    """次日 P2 竞价行到达时结算 P5 待执行队列。
+    """次日结算 P5 待执行队列（按实时价成交，不依赖任何已退役池）。
 
-    price_map: 当日 P2 快照的 {代码: 集合竞价参考价}（≈开盘价，防前视）。
+    price_map: {代码: 可成交参考价}（≥09:35 验证后的实时价，防前视）。
     覆盖不到的代码留在队列里等下一次；超过 N 个自然日未成交的作废（EXPIRED）。
     """
     from datetime import datetime as _dt
@@ -2730,12 +2772,10 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                              now_bj: Any = None) -> Dict[str, Any]:
     """执行当前窗口允许的待执行队列（按池判定，不再共用 11:00/14:30 规则）。
 
-    · p2：维持上一版规则（当日 11:00 前只入队；11:00–14:30 常规；14:30–14:57 优先）；
     · p3：仅当日 10:30–14:29；
     · p4：仅当日 14:30–14:56（14:57 起停止新开仓）；
     · p5：次日 09:35 早盘二次验证后至 10:29；验证不可用则 09:45 起兜底买入；
-    · p6_midterm/p6_longterm：次日 09:26–10:29 首批可成交（通常 09:26 开盘即成交）；
-    · 盘中池 P2/P3/P4 仍受追高上限约束；P5/P6 收盘后信号按次日开盘执行，不因隔夜跳空丢弃。
+    · 盘中池 P3/P4 仍受追高上限约束；P5 收盘后信号按次日开盘执行，不因隔夜跳空丢弃。
     """
     c = cfg or load_config()
     if not getattr(c, "entry_window_enabled", True):
@@ -2853,10 +2893,24 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
             pre = _f(q.get("pre_close"), 0.0)
             if pre > 0:
                 pre_map[code] = pre
+            hi = _f(q.get("high"), 0.0)
+            lo = _f(q.get("low"), 0.0)
             amt = _f(q.get("amount"), 0.0)
             vol = _f(q.get("volume"), 0.0)
             if amt > 0 and vol > 0:
-                vwap_map[code] = amt / vol  # amount(元)/volume(股) = 元/股
+                raw_vwap = amt / vol  # amount(元)/volume(股) = 元/股
+                # D4: 三源单位夹逼 —— VWAP 必须落在当日 [low*0.99, high*1.01] 内，
+                # 否则视为单位错位/脏快照，拒绝该 VWAP 而不喂给 enforce 回踩闸。
+                if hi > 0 and lo > 0 and (lo * 0.99 <= raw_vwap <= hi * 1.01):
+                    vwap_map[code] = raw_vwap
+                else:
+                    _obs_append("vwap_anomaly.jsonl", {
+                        "ts": _now_bj().isoformat() if hasattr(_now_bj(), "isoformat") else str(_now_bj()),
+                        "code": code, "amount": amt, "volume": vol, "vwap_raw": raw_vwap,
+                        "low": lo, "high": hi, "price": px, "action": "DROP_VWAP_REF",
+                    })
+                    _log.warning("[模拟盘][待执行][VWAP异常] %s raw=%.4f 不在[%.3f,%.3f]，跳过VWAP参照",
+                                code, raw_vwap, lo, hi)
 
         # 入场时机参数
         pullback_confirm = bool(getattr(c, "entry_pullback_confirm", True))
@@ -2877,7 +2931,7 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
         dropped_price: List[Dict[str, Any]] = []
         for it in items:
             code = str(it["code"])
-            # 【2026-12-24 修复 P6L 未决】队列里 code 可能带 .SH/.SZ 后缀（p6_longterm 存全码），
+            # 【2026-12-24 修复历史未决】队列里 code 可能带 .SH/.SZ 后缀（历史全码兼容），
             # 而行情快照/pm 的 key 是 6 位裸码。查价一律裸码兜底，避免 pm.get 取空 → px<=0 → 永久 PENDING。
             code6 = code.split(".")[0][:6]
             px = float(pm.get(code) or pm.get(code6) or 0.0)
@@ -2904,6 +2958,9 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                 if ma5 > 0:
                     r2 = ma5 * (1.0 + ma5_tol / 100.0)
                     ref = r2 if ref is None else min(ref, r2)
+            live_pullback_blocked = bool(
+                pullback_confirm and ref is not None and px > ref + 1e-9 and pullback_mode == "enforce"
+            )
             if pullback_confirm and ref is not None and px > ref + 1e-9:
                 if pullback_mode == "enforce":
                     it["_drop_reason"] = "ENTRY_NO_PULLBACK>VWAP_MA5"
@@ -2911,6 +2968,36 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                     continue
                 _log.info("[模拟盘][待执行][回踩·shadow] %s 现价%.3f > ref%.3f(vwap=%.3f ma5=%.3f) 放行",
                           code, px, ref, vwap, float(ma5_map.get(code) or 0.0))
+
+            # E3/P1-1 战法意图分闸：逆势/深回踩豁免策略的 VWAP 参照放宽 +0.5%，
+            # 其余保持原口径。默认 shadow 只落证据不改 live；enforce 时作为单变量 A/B 生效。
+            intent_mode = str(getattr(c, "entry_pullback_intent_gate_mode", "shadow") or "shadow").strip().lower()
+            if intent_mode != "off" and ref is not None:
+                try:
+                    from core import strategy_intent as _si
+
+                    names = [x for x in str(it.get("strategy_names") or "").split(",") if x]
+                    ids = [x for x in str(it.get("strategy_ids") or "").split(",") if x]
+                    prim = names[0] if names else (ids[0] if ids else "")
+                    dom = _si.domain_of(prim) if prim else _si.DOMAIN_TREND
+                    relief = sorted(_si.relief_for_hits(names or ids))
+                    relaxed = (dom == _si.DOMAIN_COUNTER_TREND
+                               or "R_NEAR_MA20" in relief or "R_DEEP_SEA" in relief or "R_DRAWDOWN" in relief)
+                    ref_intent = (px * 1.005) if relaxed else ref
+                    intent_blocked = bool(pullback_confirm and px > ref_intent + 1e-9)
+                    _obs_append("entry_intent_gate_shadow.jsonl", {
+                        "ts": str(_now_bj()), "code": code, "pool": p,
+                        "strategy": prim, "domain": dom, "relief": relief, "relaxed": relaxed,
+                        "px": px, "vwap": vwap, "ref_live": ref, "ref_intent": ref_intent,
+                        "live_blocked": live_pullback_blocked, "intent_blocked": intent_blocked,
+                        "mode": intent_mode,
+                    })
+                    if intent_mode == "enforce" and intent_blocked and not live_pullback_blocked:
+                        it["_drop_reason"] = "ENTRY_INTENT_VWAP_BLOCK"
+                        dropped_price.append(it)
+                        continue
+                except Exception as e:  # noqa: BLE001
+                    _log.debug("[模拟盘][意图分闸] 评估异常（忽略，保持原口径）: %s", e)
             ready.append({**it, "exec_price_hint": px})
 
         if not ready:
@@ -2921,11 +3008,24 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                                                 drop_reason=str(it.get("_drop_reason") or f"ENTRY_PRICE_CHASE>{max_chase:g}%"))
             if dropped_price:
                 _mark_price_drop()
+            _drop_reasons: Dict[str, int] = {}
+            for it in dropped_price:
+                _dr = str(it.get("_drop_reason") or f"ENTRY_PRICE_CHASE>{max_chase:g}%")
+                _drop_reasons[_dr] = int(_drop_reasons.get(_dr, 0) or 0) + 1
+                try:
+                    from core.observation import decision_ledger as _dl
+                    _dl.emit("entry_gate", pool=str(it.get("pool_key") or ""),
+                             code=str(it.get("code") or "")[:6],
+                             signal_uid=_dl.signal_uid(it.get("signal_date"), it.get("pool_key"), it.get("code")),
+                             status="DROPPED", drop_reason=_dr)
+                except Exception:
+                    pass
             return {"executed": 0,
                     "dropped": len(dropped_price) + validation_dropped,
                     "expired": int(prep.get("expired") or 0),
                     "validation_dropped": validation_dropped,
-                    "window_dropped": 0, "reason": "PRICE_CHASE"}
+                    "window_dropped": 0, "reason": "ENTRY_PRICE_GATE",
+                    "drop_reasons": _drop_reasons}
 
         # group by pool; call engine once per pool to keep batch gates/score-band intact
         grouped: Dict[str, List[Dict[str, Any]]] = {}
@@ -2982,11 +3082,25 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
                                                     executed_trade_date=trade_date,
                                                     executed_price=price_by_code.get(code))
                         ex += 1
+                        try:
+                            from core.observation import decision_ledger as _dl
+                            _dl.emit("fill", pool=str(it.get("pool_key") or ""), code=code[:6],
+                                     signal_uid=_dl.signal_uid(it.get("signal_date"), it.get("pool_key"), code),
+                                     status="EXECUTED", exec_price=price_by_code.get(code))
+                        except Exception:
+                            pass
                     else:
                         skip = store.find_order_by_code(con, code, trade_date, side="SKIP")
                         reason = str((skip or {}).get("skip_reason") or "ENTRY_NOT_BOUGHT")
                         store.update_pending_signal(con, pid, status="DROPPED", drop_reason=reason)
                         dr += 1
+                        try:
+                            from core.observation import decision_ledger as _dl
+                            _dl.emit("entry_gate", pool=str(it.get("pool_key") or ""), code=code[:6],
+                                     signal_uid=_dl.signal_uid(it.get("signal_date"), it.get("pool_key"), code),
+                                     status="DROPPED", drop_reason=reason)
+                        except Exception:
+                            pass
                 return {"executed": ex, "dropped": dr}
 
             marked = _mark()
@@ -2998,17 +3112,26 @@ def _execute_pending_generic(*, cfg: Optional[PaperTradingConfig] = None,
             @store.write_transaction
             def _mark_price_drop2(con: Any) -> None:
                 for it in dropped_price:
-                    store.update_pending_signal(con, str(it["pending_id"]), status="DROPPED",
-                                                drop_reason=f"ENTRY_PRICE_CHASE>{max_chase:g}%")
+                    store.update_pending_signal(
+                        con, str(it["pending_id"]), status="DROPPED",
+                        drop_reason=str(it.get("_drop_reason") or f"ENTRY_PRICE_CHASE>{max_chase:g}%"),
+                    )
             _mark_price_drop2()
             total_drop += len(dropped_price)
         total_drop += validation_dropped
-        _log.info("[模拟盘][待执行] executed=%d dropped=%d expired=%d validation_drop=%d pools=%s",
-                  total_exec, total_drop, int(prep.get("expired") or 0), validation_dropped, notes)
+        _drop_reasons: Dict[str, int] = {}
+        for it in dropped_price:
+            _dr = str(it.get("_drop_reason") or f"ENTRY_PRICE_CHASE>{max_chase:g}%")
+            _drop_reasons[_dr] = int(_drop_reasons.get(_dr, 0) or 0) + 1
+        _log.info(
+            "[模拟盘][待执行] executed=%d dropped=%d expired=%d validation_drop=%d pools=%s drop_reasons=%s",
+            total_exec, total_drop, int(prep.get("expired") or 0), validation_dropped, notes, _drop_reasons,
+        )
         return {"executed": total_exec, "dropped": total_drop,
                 "expired": int(prep.get("expired") or 0),
                 "validation_dropped": validation_dropped,
-                "window_dropped": 0, "pools": notes}
+                "window_dropped": 0, "pools": notes,
+                "drop_reasons": _drop_reasons}
 
 
 def _pending_codes() -> List[str]:
@@ -3026,13 +3149,9 @@ def _pending_codes() -> List[str]:
 
 
 def settle_pending_signals(price_map: Optional[Dict[str, float]] = None) -> Dict[str, Any]:
-    """对外 API：独立结算 P5 待执行队列（不受当日 P2 是否有正式信号影响）。
+    """对外 API：独立结算 P5 待执行队列（由 paper_tick_job 每 30 秒推进，不依赖任何已退役池）。
 
-    【P0 修复 2026-11-18】此前结算只挂在 on_signals("p2") 内部，而守护挂钩层
-    在 P2 正式行为空时直接返回 —— P2 零信号的日子队列永远不结算（实测
-    2026-11-18 09:26 昨日 11 只 P5 队列滞留未成交）。现提供独立入口，由
-    09:26 挂钩点无条件调用；price_map 缺省时用实时行情补齐（≈集合竞价价）。
-    永不抛出。
+    price_map 缺省时用实时行情补齐；永不抛出。
     """
     try:
         c = load_config()
@@ -3130,7 +3249,7 @@ def notify_historical_buys(trade_date: Optional[str] = None, cfg: Optional[Paper
             name = str(o.get("name") or code)
             px = _f(o.get("exec_price"), 0.0)
             sh = int(_f(o.get("shares"), 0.0))
-            # strategy_ids 存的是原子编号（P3-08），strategy_names 存中文标签
+            # strategy_ids 存的是原子编号（P3-09），strategy_names 存中文标签
             ids_txt = str(o.get("strategy_ids") or "").strip()
             st = stop_take.get(code) or {}
             buys.append({
@@ -3207,9 +3326,7 @@ def _notify_paper_buys_safe(pool_key: str, buys: List[Dict[str, Any]], cfg: Pape
             lines.append(f"- 买入价：¥{px:.2f}")
             lines.append(f"- 买入股数：{sh} 股")
             lines.append(f"- 买入金额：¥{amt:,.2f}")
-            if any(str(x).upper().startswith("P6L-") for x in (b.get("strategies") or [])):
-                lines.append("- 出场规则：P6L 专属 MA60 破位清仓（不走固定止损/止盈）")
-            elif stop > 0 and take > 0:
+            if stop > 0 and take > 0:
                 lines.append(f"- 止损 ¥{stop:.2f} / 止盈 ¥{take:.2f}")
             strat = b.get("strategies") or []
             _strat_txt = ""
@@ -3245,12 +3362,10 @@ _EXIT_REASON_CN: Dict[str, str] = {
     EXIT_TIMEOUT: "持有时长到期",
     EXIT_BREAKER: "熔断全清",
     EXIT_EXPERIMENT_END: "实验期结束",
-    EXIT_P6L_MA60_BREAK: "P6L 破 MA60（专属出场）",
     "STOP": "止损",
     "LEGACY_TP": "止盈",
     "MA20": "跌破 MA20",
     "MA10": "尾盘跌破 MA10",
-    "MA60_P6L": "P6L 破 MA60（专属出场）",
 }
 
 
@@ -3355,9 +3470,8 @@ def _notify_paper_sells_from_out(out: Dict[str, Any], cfg: PaperTradingConfig) -
 def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = None, allow_new: bool = True) -> Dict[str, Any]:
     """消费扫描结果：过滤 → 排序 → 买入/排队。永不抛出。
 
-    pool_key: 'p2' / 'p3' / 'p4' / 'p5'
-      · p2/p3/p4（分时可用池）：正式行 → 当日按行内现价模拟买入；
-        p2 额外承担「昨日 P5 待执行队列」的结算（用今日集合竞价价 ≈ 开盘价）
+    pool_key: 'p3' / 'p4' / 'p5' / 'panel'
+      · p3/p4（分时可用池）：正式行 → 当日按行内现价模拟买入；
       · p5（盘后池）：正式行 → 入「待执行队列」，次日结算，
         避免盘后按收盘价成交的前视偏差
     rows: run_scan_engine 返回的正式行 list
@@ -3365,7 +3479,7 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
     c = cfg or load_config()
     pk = str(pool_key or "").strip().lower()
     try:
-        if pk not in ("p2", "p3", "p4", "p5", "panel", "p6_midterm", "p6_longterm"):
+        if pk not in ("p3", "p4", "p5", "panel"):
             return {"pool": pk, "bought": 0, "skipped": 0, "reason": "INVALID_POOL"}
         if not c.enabled or not allow_new:
             return {"pool": pk, "bought": 0, "skipped": 0, "reason": SKIP_DISABLED}
@@ -3376,8 +3490,7 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
                 sig["pool"] = pk
                 sigs.append(sig)
         # 2026-12-21B 用户口径：分池买入时点。
-        # P2 保留既有窗口；P3 10:30–14:29；P4 14:30–14:56；
-        # P5 次日 09:35 验证后–10:29；P6 次日 09:26–10:29；窗口外只入队、不丢信号。
+        # P3 10:30–14:29；P4 14:30–14:56；P5 次日 09:35 验证后–10:29；窗口外只入队、不丢信号。
         if bool(getattr(c, "entry_window_enabled", True)):
             from core.paper_trading import entry_window as _entry_window
             now = store.now_bj()
@@ -3387,7 +3500,7 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
                     out = _queue_pending_p5(sigs, c)
                     _log.info("[模拟盘][p5] 买入窗口外入队=%d（%s）", int(out.get("pending") or 0), phase.get("reason"))
                     return out
-                if pk in ("p2", "p3", "p4", "p6_midterm", "p6_longterm", "panel"):
+                if pk in ("p3", "p4", "panel"):
                     return _queue_pending_generic(pk, sigs, c, reason=str(phase.get("reason")))
             else:
                 # 到窗口后先执行积压队列（同一批信号里，先处理更早的信号，再处理新信号）
@@ -3404,28 +3517,9 @@ def on_signals(pool_key: str, rows: Any, *, cfg: Optional[PaperTradingConfig] = 
                 int(out.get("blocked_h1") or 0),
             )
             return out
-        pre: Optional[Dict[str, Any]] = None
-        if pk == "p2" and not bool(getattr(c, "entry_window_enabled", True)):
-            # 兼容旧口径：关闭买入时间窗时，P2 仍按旧逻辑结算昨日 P5 队列。
-            price_map: Dict[str, float] = {}
-            for sig in sigs:
-                try:
-                    price_map[sig["code"]] = float(sig["price"])
-                except (KeyError, TypeError, ValueError):
-                    continue
-            try:
-                pre = _execute_pending_p5(price_map, c)
-            except Exception as e:  # noqa: BLE001
-                _log.warning("[模拟盘][p5→次日] 待执行队列结算异常（已吞）: %s", e, exc_info=True)
-                pre = None
         if not sigs:
-            out = {"pool": pk, "bought": 0, "skipped": 0, "reason": "NO_SIGNAL"}
-            if pre is not None:
-                out["pending_p5"] = pre
-            return out
+            return {"pool": pk, "bought": 0, "skipped": 0, "reason": "NO_SIGNAL"}
         out = _on_signals_tx(pk, sigs, c, allow_new=True)
-        if pre is not None:
-            out["pending_p5"] = pre
         _log.info(
             "[模拟盘][%s] 候选=%d 买入=%d 跳过=%d 现金=%.2f",
             pk, len(sigs), int(out.get("bought") or 0), int(out.get("skipped") or 0), _f(out.get("cash"), 0.0),
@@ -3856,7 +3950,6 @@ _LEGACY_LEG_MAP = {
     EXIT_DAY_RISE: "DAY_RISE",
     EXIT_MA20_BREAK: "MA20",
     EXIT_MA10_LATE_BREAK: "MA10",
-    EXIT_P6L_MA60_BREAK: "MA60_P6L",
     EXIT_TIMEOUT: "TIMEOUT",
     EXIT_EXPERIMENT_END: "TIMEOUT",
 }
@@ -3873,25 +3966,6 @@ def _strategy_ids_of(obj: Any) -> List[str]:
     if isinstance(raw, (list, tuple, set)):
         return [str(x).strip().upper() for x in raw if str(x).strip()]
     return [x.strip().upper() for x in str(raw or "").split(",") if x.strip()]
-
-
-def _is_p6l_position(pos: Any) -> bool:
-    """【2026-12-18 P6L 专属】按 strategy_ids 判定是否 P6L 中长期仓位（P6L-0x）。
-
-    只看 strategy_ids（不看 pool，也不看 exit_mode）——这样历史 P6L 仓位（exit_mode=atr/legacy）
-    同样能被专属规则识别；且其它池（P2–P5、旧 P6 中线 P6-01/02/03）永不命中。
-    """
-    return any(sid.startswith("P6L-") for sid in _strategy_ids_of(pos))
-
-
-def _p6l_ma60_break(price: Any, ma60: Any) -> bool:
-    """P6L 专属出场条件：现价 < MA60（截至昨日收盘）→ 破位清仓。缺数据不误杀。"""
-    try:
-        p = float(price)
-        m = float(ma60)
-    except (TypeError, ValueError):
-        return False
-    return bool(p > 0.0 and m > 0.0 and p < m)
 
 
 def _intraday_breaker_probe(
@@ -4029,13 +4103,6 @@ def _on_tick_tx(
         _pos_codes = [str(p.get("code") or "") for p in positions if p.get("code")]
         ma20_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma_break_exit_period", 20) or 20))
         ma10_map = _load_ma_map(con, _pos_codes, today, int(getattr(cfg, "ma10_late_exit_period", 10) or 10))
-    # 【2026-12-18 P6L 专属】只给 P6L 中长期仓位加载 MA60（按 strategy_ids 识别，不碰其它池）
-    _p6l_ma60_enabled = bool(getattr(cfg, "p6l_ma60_exit_enabled", True))
-    ma60_map: Dict[str, float] = {}
-    if _p6l_ma60_enabled:
-        _p6l_codes = [str(p.get("code") or "") for p in positions if p.get("code") and _is_p6l_position(p)]
-        if _p6l_codes:
-            ma60_map = _load_ma_map(con, _p6l_codes, today, int(getattr(cfg, "p6l_ma60_period", 60) or 60))
     late_minute = int(getattr(cfg, "ma_late_check_minute", 895) or 895)
     ma20_late_minute = int(getattr(cfg, "ma20_late_check_minute", 890) or 890)
     # 【2026-11-19 审计补丁A·MA可观测性】均线覆盖数进返回值；覆盖 <80% 持仓数就 WARN。
@@ -4119,8 +4186,7 @@ def _on_tick_tx(
         # 半路换成 ATR 阶梯等于「用一个仓位没被优化过的止损宽度去管它」——
         # 那会把两种口径的样本混在一起，配对差分直接作废。新老仓位各走各的，直到平仓。
         _pos_exit_mode = str(pos.get("exit_mode") or "legacy").strip().lower()
-        _is_p6l = _is_p6l_position(pos)
-        if _pos_exit_mode == "atr" and not _breaker_force and not _is_p6l:  # U3b：熔断全清强制走 legacy 全额卖出路径
+        if _pos_exit_mode == "atr" and not _breaker_force:  # U3b：熔断全清强制走 legacy 全额卖出路径
             _decision = _atr_exit_decision(
                 pos=pos, price=price, day_high=day_high, day_low=day_low,
                 today=today, now_minute=now_minute, late_minute=late_minute,
@@ -4223,21 +4289,8 @@ def _on_tick_tx(
         hit_timeout = _should_force_timeout(
             str(pos.get("buy_date") or ""), today, getattr(cfg, "max_hold_days", 0)
         )
-        # 【2026-12-18 P6L 专属】按 strategy_id 生效、只影响 P6L 仓位：
-        # 只认 MA60 破位出场；止盈/固定止损/当日涨跌/MA20/MA10/到期对 P6L 一律不适用。
-        # 非 P6L 仓位 hit_p6l_ma60 恒 False，行为与原来完全一致。
-        hit_p6l_ma60 = False
-        if _is_p6l and _p6l_ma60_enabled and not _breaker_force:
-            hit_p6l_ma60 = _p6l_ma60_break(price, _f(ma60_map.get(code), 0.0))
-            hit_stop = False
-            hit_take = False
-            hit_day_drop = False
-            hit_day_rise = False
-            hit_ma20 = False
-            hit_ma10_late = False
-            hit_timeout = False
         if not (hit_stop or hit_take or hit_timeout or hit_day_drop or hit_day_rise
-                or hit_ma20 or hit_ma10_late or hit_p6l_ma60 or _breaker_force):
+                or hit_ma20 or hit_ma10_late or _breaker_force):
             held += 1
             store.update_position_quote(
                 con, code, last_price=price, price_ts=order_ts,
@@ -4270,8 +4323,6 @@ def _on_tick_tx(
             reason, fill_px = EXIT_MA20_BREAK, price
         elif hit_ma10_late:
             reason, fill_px = EXIT_MA10_LATE_BREAK, price
-        elif hit_p6l_ma60:
-            reason, fill_px = EXIT_P6L_MA60_BREAK, price
         else:
             reason, fill_px = EXIT_TIMEOUT, price
         exec_price = apply_slippage(float(fill_px or price), "SELL", cfg.slippage_pct)
@@ -4306,8 +4357,6 @@ def _on_tick_tx(
             note += f" ma20={ma20:.3f}"
         if ma10 > 0.0:
             note += f" ma10={ma10:.3f}"
-        if hit_p6l_ma60:
-            note += f" ma60={_f(ma60_map.get(code), 0.0):.3f}"
         if mfe_pct is not None and mae_pct is not None:
             note += f" mfe={mfe_pct:.2f}% mae={mae_pct:.2f}%"
         if both_touched:
@@ -4353,7 +4402,7 @@ def _on_tick_tx(
                 # 【2026-11-27】legacy 口径也要落腿标签：归因表按 exit_leg 分桶，
                 # legacy 组若全为 NULL，就永远无法与 atr 组同表比较。
                 "exit_leg": _legacy_leg_label(reason),
-                "exit_mode": ("p6l" if _is_p6l else "legacy"),
+                "exit_mode": "legacy",
                 "sector": str(pos.get("sector") or ""),
                 "regime_primary": str(pos.get("regime_primary") or ""),
                 "regime_sentiment": str(pos.get("regime_sentiment") or ""),
@@ -4374,7 +4423,7 @@ def _on_tick_tx(
             "holding_days": _holding_days(str(pos.get("buy_date") or ""), today),
             "strategies": [x for x in str(pos.get("strategy_ids") or "").split(",") if x],
             "cash_after": float(cash),
-            "exit_mode": "p6l" if _is_p6l else "legacy",
+            "exit_mode": "legacy",
         })
         sold += 1
         if both_touched:

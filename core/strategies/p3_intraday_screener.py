@@ -3,14 +3,14 @@
 小杰AI选股系统 Pro V26.88 — P3 盘中选股池「物理胸甲」硬阈值筛选模块
 ================================================================================
 对齐 data_fetcher.ALL_55_COLS；全局一票否决 + 13 个客观战法（9 条正选 + 4 条观察档）。
-【V35 战法编号重整 2026-11】原子战法重排为 P3-01~P3-11 连续编号，旧→新对照（供历史 signal_log 复盘）：
-  旧01→P3-01 右侧起爆    旧02→P3-02 均线回踩低吸    旧03→P3-03 单峰跃迁
-  旧04→P3-04 巨头连贯发力 旧05→P3-05 平台/二次确认   旧07→P3-06 资金逆势托底
-  旧08→P3-07 倍量启动延续 旧09→P3-08 质量趋势底仓（重新启用）  旧10→P3-09 缩量分歧低吸
-  旧15→P3-10 均线粘合突破（B1 辅助子策略）   旧18→P3-11 RSI超跌反转（观察档）
+【V35 战法编号重整 2026-11】原子战法重排为 P3-01~P3-13 连续编号，旧→新对照（供历史 signal_log 复盘）：
+  旧01→P3-01 右侧起爆    旧02→P3-06 均线回踩低吸    旧03→P3-03 单峰跃迁
+  旧04→P3-10 巨头连贯发力 旧05→P3-04 平台/二次确认   旧07→P3-11 资金逆势托底
+  旧08→P3-02 倍量启动延续 旧09→P3-09 质量趋势底仓（重新启用）  旧10→P3-08 缩量分歧低吸
+  旧15→P3-05 均线粘合突破（B1 辅助子策略）   旧18→P3-13 RSI超跌反转（观察档）
   已从代码层彻底删除的旧编号：06 水上金叉 / 11 缩量加速 / 12·13·14 早盘三战法（依赖不存在的
   rt['intraday_5min']）/ 16·17 B4 两战法（与 05·08 重复且存在计算错误）。
-【V36 观察档新增 2026-11】P3-12 单阳不破 / P3-13 碎步突破（均为 obs 观察档）：
+【V36 观察档新增 2026-11】P3-14 单阳不破 / P3-15 碎步突破（均为 obs 观察档）：
   源自 D:\量化 策略档案（聚宽 post/35521《龙头战法之单阳不破》、post/45425
   《分享一种K线小碎步后突破的分钟级打法》），按本系统「≥120亿底仓 + 120根日线 +
   盘中快照」数据底座做了大票化/日线等价改造；单发命中只产生观察信号
@@ -209,7 +209,7 @@ class P3IntradayScreenerConfig:
     # ---------- 策略十八：RSI 超跌反转（源自 ai_quant_trade RSI 均值回归示例）----------
     # 定位：连续下跌后 RSI 进入超卖区，当日缩量企稳、盘中已脱离最低点 → 观察档低吸候选。
     # 只登记「观察档」（obs），不能单独否决/放行黄金门禁，命中后仍需 core/aux 共振才进池。
-    # 编号为 P3-11（V35 连续编号重整，不再保留历史空洞）。
+    # 编号为 P3-13（V35 连续编号重整，不再保留历史空洞）。
     s18_rsi_window: int = 14
     s18_rsi_oversold: float = 30.0
     s18_pct_low: float = -1.5   # 与全局 pct_hard_floor 对齐（盘中已跌超 1.5% 不入池）
@@ -330,7 +330,7 @@ def _high_20_prev(df: pd.DataFrame, y: pd.Series) -> float:
           换成不含当日的 20 日高点后命中 12578 次（5.76%）。
           盘中实测（末行为当日实时行）：high_20 = 1400.0 = 当日 high，
           `close(1400) > high_20(1400)` 仍为 False，同为死条件。
-    影响：P3-08 单峰跃迁、P3-05 平台二次确认 两条战法突破判定恒假。
+    影响：P3-09 单峰跃迁、P3-04 平台二次确认 两条战法突破判定恒假。
     先例：P5 已于 p5_postmarket_screener.py:349 用 high_20_prev 修过同一 BUG，
           P3/P4 此前均未同步（本次已在 P4 同步修复）。
     改法：优先用 high_20_prev 列（若上游已产出），否则用 high 排除末行后取 20 日最大值。
@@ -1625,7 +1625,7 @@ def _strategy_quality_trend_base(
     pct: float,
     now_px: float,
 ) -> Tuple[bool, str]:
-    """策略八：质量趋势底仓（V35 重新启用；历史编号为旧 P3-09）。
+    """策略八：质量趋势底仓（V35 重新启用；历史编号为旧 P3-08）。
 
     定位：低估值（PE≤20）+ 低换手（<4%）的价值底仓型标的，在右侧温和上行中
     （涨幅 1.5~2.5%）确认筹码健康后入场。条件（全部满足才命中）：
@@ -1754,7 +1754,7 @@ def _strategy_danyang_nopob(
     pct: float,
     now_px: float,
 ) -> Tuple[bool, str]:
-    """策略十二：单阳不破（观察档，P3-12）。
+    """策略十二：单阳不破（观察档，P3-14）。
 
     来源：D:\\量化 档案《龙头战法之单阳不破》（聚宽 post/35521，游资小码哥）。
     原帖为小市值连板语境（含 10-80 亿流通市值过滤），本系统底仓 ≥120 亿，故做「大票化」改造：
@@ -1852,7 +1852,7 @@ def _strategy_creep_breakout(
     pct: float,
     now_px: float,
 ) -> Tuple[bool, str]:
-    """策略十三：碎步突破（观察档，P3-13）。
+    """策略十三：碎步突破（观察档，P3-15）。
 
     来源：D:\\量化 档案《分享一种K线小碎步后突破的分钟级打法》（聚宽 post/45425，画家）。
     原帖为 15 分钟 K 线打法（60 根 15m 高点附近小碎步爬升、盘中放量突破即买）。
@@ -1919,7 +1919,7 @@ def _strategy_creep_breakout(
 
 
 def _strategy_strong_orderly(df, rt, y, prev, cfg, pct, now_px) -> Tuple[bool, str]:
-    """P3-14 ★强势有序（2026-11-30 全球实践新增·模拟盘验证档）。
+    """P3-12 ★强势有序（2026-11-30 全球实践新增·模拟盘验证档）。
 
     全球通用口径的「强而不热」：美股 Minervini/IBD 的 RVOL 1.5~3 + VWAP 上方 + 日线动能多头，
     映射到 A 股分时即「放量有序上攻、不过热、回踩不破昨收」——过滤脉冲拉升和过热高开。
@@ -1945,10 +1945,10 @@ def _strategy_strong_orderly(df, rt, y, prev, cfg, pct, now_px) -> Tuple[bool, s
 
 
 def _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
-    """P3-15 ★MA5贴线再确认（2026-11-30 全球实践新增·模拟盘验证档）。
+    """P3-07 ★MA5贴线再确认（2026-11-30 全球实践新增·模拟盘验证档）。
 
     全球通用口径「趋势内回踩均线支撑再确认」的分时版：多头排列 + 现价贴 MA5（±2%）+
-    温和放量秒回 + 日线动能正。与 P3-02（MA20 回踩低吸）形成短/长均线双层低吸。
+    温和放量秒回 + 日线动能正。与 P3-06（MA20 回踩低吸）形成短/长均线双层低吸。
     """
     try:
         ma5 = _field_rt_or_bar(rt, y, "ma5")
@@ -1970,15 +1970,112 @@ def _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
         return False, f"异常:{ex}"
 
 
+def _era4_common_ok(rt, y, f, cfg) -> bool:
+    """ERA4 三池共用基础安全闸：流动性/ST/涨跌停/基础数值完整。"""
+    try:
+        if f.get("circ_mv", 0.0) < 1200000.0:
+            return False
+        nm = str((rt.get("name") or y.get("name") or "")).upper()
+        if "ST" in nm or "退" in nm:
+            return False
+        if f.get("close", 0.0) <= 0 or f.get("atr_pct", 0.0) > 9.0:
+            return False
+        if f.get("net_main_amount") is None:
+            return False
+        return True
+    except Exception:
+        return False
+
+
+def _strategy_52w_lowvol_ignite(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
+    """P3-16 ★52周高点低波启动（ERA4·George&Hwang 2004 + Blitz&van Vliet 2007）。
+
+    实证：近 250 日高点 -1% 内 + 低 ATR(<=3.5%) + 主力净流入 >0，
+    5 日净收益 +0.25% / PF 1.13 / 10 日超额 +0.65%（显著优于同期基准 -0.61%）。
+    """
+    try:
+        from core.strategies.era4_factors import era4_factors
+        f = era4_factors(df, y, rt)
+        if not _era4_common_ok(rt, y, f, cfg):
+            return False, "ERA4基础安全闸未过"
+        if not (-1.0 <= f["dist52w"] <= 0.5):
+            return False, f"距52周高点 {f['dist52w']:.1f}% 不在 -1~0.5%"
+        if f["atr_pct"] > 3.5:
+            return False, f"ATR% {f['atr_pct']:.1f} > 3.5（高波动不参与）"
+        if not (0.0 <= pct <= 3.5):
+            return False, f"涨幅 {pct:.2f}% 不在 0~3.5%（启动初期不追高）"
+        if f["net_main_amount"] <= 0:
+            return False, "主力净流入 ≤ 0"
+        if f["ret20"] > 15.0:
+            return False, f"20日涨幅 {f['ret20']:.1f}% > 15%（防动量崩溃）"
+        return True, f"52周高点低波启动: 距高{f['dist52w']:.1f}% ATR{f['atr_pct']:.1f}% 主力净流入"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_reversal_lowvol_inflow(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
+    """P3-17 ★超跌低波资金回流（ERA4·Jegadeesh 1989 + AQR 低波动 + 资金确认）。
+
+    实证：ret20 < 0 + ATR% <=3.5 + 主力净流入 >0，
+    5 日超额 +0.48%（t=14.5）、10 日超额 +1.10%，两半样本均稳健。
+    """
+    try:
+        from core.strategies.era4_factors import era4_factors
+        f = era4_factors(df, y, rt)
+        if not _era4_common_ok(rt, y, f, cfg):
+            return False, "ERA4基础安全闸未过"
+        if f["ret20"] >= 0.0:
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 0（非超跌回踩）"
+        if f["atr_pct"] > 3.5:
+            return False, f"ATR% {f['atr_pct']:.1f} > 3.5"
+        if f["net_main_amount"] <= 0:
+            return False, "主力净流入 ≤ 0"
+        if not (-1.5 <= pct <= 3.0):
+            return False, f"涨幅 {pct:.2f}% 不在 -1.5~3%"
+        if f["ma20"] > 0 and now_px < f["ma20"] * 0.92:
+            return False, "深度破位（低于MA20 8%以上）"
+        return True, f"超跌低波资金回流: 20日{f['ret20']:.1f}% ATR{f['atr_pct']:.1f}% 主力净流入"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
+def _strategy_dividend_lowvol_dip(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
+    """P3-18 ★分红低波温和吸筹（ERA4·股息率 + 低波动 + 短期反转 + 资金流）。
+
+    实证：ret20 < 0 + dv_ratio > 0.5 + 主力净流入 >0，
+    5 日超额 +0.47%（t=14.2）、10 日超额 +0.99%，两半样本均为正。
+    """
+    try:
+        from core.strategies.era4_factors import era4_factors
+        f = era4_factors(df, y, rt)
+        if not _era4_common_ok(rt, y, f, cfg):
+            return False, "ERA4基础安全闸未过"
+        if f["dv_ratio"] <= 0.5:
+            return False, f"股息率 {f['dv_ratio']:.2f}% ≤ 0.5%"
+        if f["atr_pct"] > 4.0:
+            return False, f"ATR% {f['atr_pct']:.1f} > 4.0"
+        if f["ret20"] >= 5.0:
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 5%（非低吸域）"
+        if f["net_main_amount"] <= 0:
+            return False, "主力净流入 ≤ 0"
+        if not (-1.5 <= pct <= 2.5):
+            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2.5%"
+        return True, f"分红低波温和吸筹: 股息{f['dv_ratio']:.2f}% ATR{f['atr_pct']:.1f}% 20日{f['ret20']:.1f}%"
+    except Exception as ex:  # noqa: BLE001
+        return False, f"异常:{ex}"
+
+
 def _p3_hit_tier_cn(hit: str) -> str:
     """P3 命中分档（与 strat_p3_intraday._p3_strategy_tier 保持一致）。
     core=主战法 / aux=辅助 / obs=观察项。
     【V35】质量趋势底仓（重新启用）计入 core 主战法档。
     """
     s = str(hit or "")
-    if any(k in s for k in ["右侧起爆", "均线回踩低吸", "巨头连贯发力", "倍量启动延续", "质量趋势底仓"]):
+    if any(k in s for k in ["右侧起爆", "均线回踩低吸", "巨头连贯发力", "倍量启动延续", "质量趋势底仓",
+                            "52周高点低波启动", "超跌低波资金回流"]):
         return "core"
-    if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破"]):
+    if any(k in s for k in ["单峰跃迁", "平台/二次确认", "资金逆势托底", "均线粘合突破",
+                            "分红低波温和吸筹", "强势有序", "MA5贴线再确认"]):
         return "aux"
     if any(k in s for k in ["缩量分歧低吸", "RSI超跌反转", "单阳不破", "碎步突破"]):
         return "obs"
@@ -2038,28 +2135,32 @@ def evaluate_p3_intraday_screener(
         return out
     proj = projected_vol_hand_today(rt, y)
 
-    # 【V35 编号重整】P3 注册表重排为 P3-01~P3-11 连续编号（旧号→新号对照见模块头 docstring）。
+    # 【V35 编号重整】P3 注册表重排为 P3-01~P3-13 连续编号（旧号→新号对照见模块头 docstring）。
     #   原 V29 删除的 06 水上金叉 / 11 缩量加速 / 12·13·14 早盘三战法 / 16·17 B4 两战法的
-    #   实现与配置已从代码层彻底删除；质量趋势底仓（旧09）按用户要求重新启用为 P3-08。
+    #   实现与配置已从代码层彻底删除；质量趋势底仓（旧09）按用户要求重新启用为 P3-09。
     strats: List[Tuple[str, Any]] = [
         ("P3-01·★右侧起爆", lambda: _strategy_right_side_ignite(df, rt, y, prev, cfg, pct, now_px, proj)),
-        ("P3-02·★均线回踩低吸", lambda: _strategy_ma20_pullback(df, rt, y, cfg, pct, now_px, low_px, proj)),
+        ("P3-06·★均线回踩低吸", lambda: _strategy_ma20_pullback(df, rt, y, cfg, pct, now_px, low_px, proj)),
         ("P3-03·★单峰跃迁", lambda: _strategy_single_peak_break(df, rt, y, cfg, pct, now_px)),
-        ("P3-04·★巨头连贯发力", lambda: _strategy_giant_continuous(df, rt, y, prev, cfg, pct, now_px)),
-        ("P3-05·★平台/二次确认", lambda: _strategy_platform_reattack(df, rt, y, cfg, pct, now_px)),
-        ("P3-06·★资金逆势托底", lambda: _strategy_counter_trend_bid(df, rt, y, cfg, pct, now_px, low_px)),
-        ("P3-07·★倍量启动延续", lambda: _strategy_volume_breakout_follow(df, rt, y, prev, cfg, pct, now_px)),
-        ("P3-08·★质量趋势底仓", lambda: _strategy_quality_trend_base(df, rt, y, cfg, pct, now_px)),
-        ("P3-09·★缩量分歧低吸", lambda: _strategy_shrink_divergence_dip(df, rt, cfg)),
+        ("P3-10·★巨头连贯发力", lambda: _strategy_giant_continuous(df, rt, y, prev, cfg, pct, now_px)),
+        ("P3-04·★平台/二次确认", lambda: _strategy_platform_reattack(df, rt, y, cfg, pct, now_px)),
+        ("P3-11·★资金逆势托底", lambda: _strategy_counter_trend_bid(df, rt, y, cfg, pct, now_px, low_px)),
+        ("P3-02·★倍量启动延续", lambda: _strategy_volume_breakout_follow(df, rt, y, prev, cfg, pct, now_px)),
+        ("P3-09·★质量趋势底仓", lambda: _strategy_quality_trend_base(df, rt, y, cfg, pct, now_px)),
+        ("P3-08·★缩量分歧低吸", lambda: _strategy_shrink_divergence_dip(df, rt, cfg)),
         # 【V34+ 新增】源自 ai_quant_trade RSI 均值回归示例 → 观察档低吸，不单独放行金门禁
-        ("P3-11·★RSI超跌反转", lambda: _strategy_rsi_reversal(df, rt, y, cfg, pct, now_px, low_px)),
+        ("P3-13·★RSI超跌反转", lambda: _strategy_rsi_reversal(df, rt, y, cfg, pct, now_px, low_px)),
         # 【V36 观察档新增】D:\量化 档案两条大票化/日线等价改造战法（单发不放行黄金门禁）
-        ("P3-12·★单阳不破", lambda: _strategy_danyang_nopob(df, rt, y, cfg, pct, now_px)),
-        ("P3-13·★碎步突破", lambda: _strategy_creep_breakout(df, rt, y, cfg, pct, now_px)),
+        ("P3-14·★单阳不破", lambda: _strategy_danyang_nopob(df, rt, y, cfg, pct, now_px)),
+        ("P3-15·★碎步突破", lambda: _strategy_creep_breakout(df, rt, y, cfg, pct, now_px)),
         # 【2026-11-30 全球实践新增 · 模拟盘验证档】两条全球通用口径改造战法（默认归 aux/obs 档，
         # 单发不独占金门禁，只作为共振确认与样本积累；验证达标后再谈升档）
-        ("P3-14·★强势有序", lambda: _strategy_strong_orderly(df, rt, y, prev, cfg, pct, now_px)),
-        ("P3-15·★MA5贴线再确认", lambda: _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px)),
+        ("P3-12·★强势有序", lambda: _strategy_strong_orderly(df, rt, y, prev, cfg, pct, now_px)),
+        ("P3-07·★MA5贴线再确认", lambda: _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px)),
+        # 【ERA4 2026-12-29 全局审计优化】3 条经本机日线实证 + 公开研究锚定的低波/反转/红利策略
+        ("P3-16·★52周高点低波启动", lambda: _strategy_52w_lowvol_ignite(df, rt, y, cfg, pct, now_px)),
+        ("P3-17·★超跌低波资金回流", lambda: _strategy_reversal_lowvol_inflow(df, rt, y, cfg, pct, now_px)),
+        ("P3-18·★分红低波温和吸筹", lambda: _strategy_dividend_lowvol_dip(df, rt, y, cfg, pct, now_px)),
     ]
 
     # === V27 B1 辅助子策略（B4 两战法已随 V29 精简彻底删除） ===
@@ -2083,10 +2184,10 @@ def evaluate_p3_intraday_screener(
         if passed:
             hits.append(name)
 
-    # 【V35】P3-10 均线粘合突破（B1 辅助子策略，已改为用 rt 现价）
-    checks["P3-10·★均线粘合突破"] = msg_b1
+    # 【V35】P3-05 均线粘合突破（B1 辅助子策略，已改为用 rt 现价）
+    checks["P3-05·★均线粘合突破"] = msg_b1
     if ok_b1:
-        hits.append("P3-10·★均线粘合突破")
+        hits.append("P3-05·★均线粘合突破")
 
     out["strategies"] = hits
     out["strategy_checks"] = checks

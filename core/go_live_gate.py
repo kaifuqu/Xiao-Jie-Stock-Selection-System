@@ -444,7 +444,7 @@ def _self_test() -> None:
                                     "profit_factor": 0.26}, "poll_lag_slippage_pct": 0.5},
         "rows": [
             {"strategy_id": "P5-07", "n": 40, "avg_pnl_pct": -4.2, "win_rate": 10.0, "profit_factor": 0.2},
-            {"strategy_id": "P5-17", "n": 30, "avg_pnl_pct": -1.5, "win_rate": 16.0, "profit_factor": 0.5},
+            {"strategy_id": "P5-16", "n": 30, "avg_pnl_pct": -1.5, "win_rate": 16.0, "profit_factor": 0.5},
         ],
     }
     v = evaluate(None, report=fake_report, independent_days=15)

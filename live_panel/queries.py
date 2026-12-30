@@ -91,6 +91,15 @@ def _one(con, sql: str, params=None, default=None):
     return r[0][0] if r and r[0] else default
 
 
+def _dict_rows(con, sql: str, params=None):
+    try:
+        cur = con.execute(sql, params or [])
+        cols = [d[0] for d in cur.description] if cur.description else []
+        return [dict(zip(cols, r)) for r in cur.fetchall()]
+    except Exception:
+        return []
+
+
 # ---------------------------------------------------------------------------
 # P0 状态条
 # ---------------------------------------------------------------------------
@@ -247,7 +256,8 @@ def overview() -> dict:
                    p.shares, p.stop_loss_price, p.take_profit_price, p.last_price,
                    p.unrealized_pnl, p.unrealized_pnl_pct, p.leg1_done, p.leg2_done,
                    p.unrealized_pnl_pct is not null and p.unrealized_pnl_pct >= 0,
-                   s.name
+                   s.name, p.stop_width_pct, p.atr_pct, p.leg1_price, p.leg2_price,
+                   p.breakeven_price, p.max_price_since_buy, p.rule_version
             from paper_position p
             left join dim_security s on s.symbol = p.code
             order by p.unrealized_pnl_pct desc nulls last
@@ -275,6 +285,11 @@ def overview() -> dict:
                 "stop_dist_pct": (round((r[9] / r[7] - 1) * 100, 2)
                                   if (r[9] and r[7]) else None),
                 "leg1_done": r[12], "leg2_done": r[13],
+                "stop_width_pct": (round(r[16] * 100, 2) if r[16] is not None and r[16] <= 1
+                                   else (_r2(r[16]) if r[16] is not None else None)),
+                "atr_pct": _r2(r[17]), "leg1_price": _r2(r[18]), "leg2_price": _r2(r[19]),
+                "breakeven_price": _r2(r[20]), "peak_price": _r2(r[21]),
+                "rule_version": r[22],
                 "hold_days": hold_days,
                 "latest_open": latest_open,
             })
@@ -660,11 +675,89 @@ def market() -> dict:
 
 
 # ---------------------------------------------------------------------------
-# 市场热度：板块（当日行业加权涨幅，现算）/ 热股（成交额口径）/ 资金流（缺失披露）
+# 市场热度：板块（当日行业加权涨幅 + 近 1 周 / 近 1 月累计涨幅，现算）
+# 展示口径：最强板块（best）与最弱板块（worst）同时给出，不再展示热股榜。
 # ---------------------------------------------------------------------------
+PERIOD_WEEK_DAYS = 5
+PERIOD_MONTH_DAYS = 21
+SECTOR_EXTREME_K = 6
+
+
+def _sector_period_returns(con) -> dict:
+    """行业近 5 / 21 个交易日「市值加权日涨跌幅」的累计值（收盘口径，%）。
+
+    口径说明：先按每个交易日对行业内个股做 circ_mv 市值加权，再对加权日收益做乘法累乘，
+    因此与当日「行业加权涨幅」同源、可相加阅读；不含分红与成分调整，
+    仅用于横向比较板块强弱，不作为指数官方收益。
+    """
+    try:
+        rows = _rows(con, """
+            WITH dates AS (
+                SELECT DISTINCT trade_date FROM daily_data ORDER BY trade_date DESC LIMIT ?
+            ),
+            pd_day AS (
+                SELECT d.trade_date, s.industry,
+                       sum(d.pct_chg * d.circ_mv) / nullif(sum(d.circ_mv), 0) AS pw
+                FROM daily_data d
+                JOIN dim_security s ON s.ts_code = d.ts_code
+                WHERE d.trade_date IN (SELECT trade_date FROM dates)
+                  AND d.pct_chg IS NOT NULL
+                  AND s.industry IS NOT NULL
+                  AND s.industry <> ''
+                  AND d.circ_mv > 0
+                GROUP BY 1, 2
+            ),
+            rn AS (
+                SELECT industry, pw,
+                       row_number() OVER (PARTITION BY industry ORDER BY trade_date DESC) AS rk
+                FROM pd_day
+            )
+            SELECT industry,
+                   round((exp(sum(CASE WHEN rk <= ? THEN ln(1 + pw / 100.0) END)) - 1) * 100, 2) AS pct_5d,
+                   round((exp(sum(ln(1 + pw / 100.0))) - 1) * 100, 2) AS pct_21d,
+                   count(*) AS days
+            FROM rn
+            GROUP BY 1
+            HAVING count(*) >= ?
+        """, [PERIOD_MONTH_DAYS, PERIOD_WEEK_DAYS, PERIOD_WEEK_DAYS])
+        return {
+            str(r[0]): {"pct_5d": r[1], "pct_21d": r[2], "days": int(r[3] or 0)}
+            for r in rows if r and r[0]
+        }
+    except Exception:  # noqa: BLE001
+        return {}
+
+
+def _decorate_sectors(sectors, periods: dict) -> list:
+    """把 5 日 / 21 日累计涨跌并入板块行（缺数据留 None，不编造）。"""
+    out = []
+    for s in sectors or []:
+        p = periods.get(str((s or {}).get("name") or "")) or {}
+        row = dict(s)
+        row["pct_5d"] = p.get("pct_5d")
+        row["pct_21d"] = p.get("pct_21d")
+        row["period_days"] = p.get("days")
+        out.append(row)
+    return out
+
+
+def _split_sector_extremes(sectors, k: int = SECTOR_EXTREME_K) -> tuple:
+    """按当日加权涨幅排序，返回（最强 k 条降序，最弱 k 条升序）。"""
+    ranked = sorted(
+        [s for s in (sectors or []) if s.get("pct_w") is not None],
+        key=lambda s: float(s.get("pct_w") or 0.0), reverse=True,
+    )
+    if len(ranked) <= k:
+        return ranked, []
+    return ranked[:k], ranked[-k:][::-1]
+
+
 def heat() -> dict:
-    out = {"ok": True, "as_of": None, "sectors": [], "hot_stocks": [], "source": "daily",
+    out = {"ok": True, "as_of": None, "sectors": [], "sectors_best": [], "sectors_worst": [],
+           "source": "daily",
            "quote_ts": None, "age_min": None, "universe_n": None, "limit_up_total": None,
+           "period_as_of": None,
+           "period_window": {"week": PERIOD_WEEK_DAYS, "month": PERIOD_MONTH_DAYS},
            "capital_flow": {"available": False,
                             "reason": "raw_daily_quotes.net_main_amount 等资金流字段全表为空"
                                       "（数据中心未灌该字段），页面不编造数字；成交额分位仅作替代观察"},
@@ -680,18 +773,40 @@ def heat() -> dict:
     cached = (_heat_rt.read() if _heat_rt else None) or {}
     today = _bj_now().strftime("%Y-%m-%d")
     if cached.get("ok") and cached.get("as_of") == today and (cached.get("sectors") or []):
+        con = _connect()
+        periods: dict = {}
+        period_as_of = None
+        try:
+            if con is not None:
+                periods = _sector_period_returns(con)
+                period_as_of = _one(con, "select max(trade_date) from daily_data")
+        except Exception:  # noqa: BLE001
+            periods = {}
+        finally:
+            if con is not None:
+                con.close()
+        sectors = _decorate_sectors(cached.get("sectors") or [], periods)
+        best, worst = _split_sector_extremes(sectors)
+        rt_bd = breadth_snapshot()
         out.update({
-            "sectors": cached.get("sectors") or [],
-            "hot_stocks": cached.get("hot_stocks") or [],
+            "sectors": sectors,
+            "sectors_best": best,
+            "sectors_worst": worst,
             "as_of": cached.get("as_of"),
+            "period_as_of": str(period_as_of) if period_as_of else None,
             "source": "intraday",
             "quote_ts": cached.get("quote_ts"),
             "universe_n": cached.get("universe_n"),
-            "limit_up_total": cached.get("limit_up_total"),
+            "limit_up_total": (rt_bd.get("limit_up")
+                               if rt_bd.get("realtime")
+                               else cached.get("limit_up_total")),
             "age_min": round((_bj_now().timestamp() - float(cached.get("ts") or 0)) / 60.0, 1),
         })
         out["disclosures"].append(
             "盘中热度：各行业成交额前列个股按昨日成交额加权，每 10 分钟刷新一次（抽样口径，非全市场）")
+        out["disclosures"].append(
+            f"近 1 周 / 1 月涨跌幅：行业市值加权日收益累乘（收盘口径，截至 {out['period_as_of'] or '—'}），"
+            "盘中当日未计入")
         return out
 
     # ---- 日线兜底：上一交易日全市场口径 ----
@@ -720,23 +835,14 @@ def heat() -> dict:
             """, [latest]):
                 out["sectors"].append({"name": r[0], "n": r[1], "pct_w": r[2],
                                        "amount_yi": r[3], "pct_avg": r[4]})
-            # 热股：当日成交额前 10（附涨幅），名称走证券主数据
-            for r in _rows(con, """
-                select d.ts_code, d.close, d.pct_chg, round(d.amount / 1e5, 1) amount_yi,
-                       s.name, s.symbol
-                from daily_data d
-                left join dim_security s on s.ts_code = d.ts_code
-                where d.trade_date = ? and d.pct_chg is not null
-                order by d.amount desc limit 10
-            """, [latest]):
-                out["hot_stocks"].append({
-                    "code": r[5] or r[0].split(".")[0],
-                    "name": _clean_name(None, r[5] or "", r[4]),
-                    "close": r[1], "pct": r[2], "amount_yi": r[3],
-                })
+            periods = _sector_period_returns(con)
+            out["period_as_of"] = str(latest)
+            out["sectors"] = _decorate_sectors(out["sectors"], periods)
+            out["sectors_best"], out["sectors_worst"] = _split_sector_extremes(out["sectors"])
             out["disclosures"].append(
                 f"板块为 {out['as_of']} 当日行业市值加权涨幅（现算）；sw_sector_daily 表截至 2026-11-20（陈旧），未采用")
-            out["disclosures"].append("热股榜为成交额前 10 口径；hithink 热股榜 snapshot_time/heat_score 全空（脏数据），未采用")
+            out["disclosures"].append(
+                f"近 1 周 / 1 月涨跌幅：行业市值加权日收益累乘（收盘口径，截至 {out['period_as_of'] or '—'}）")
     finally:
         con.close()
     return out
@@ -823,15 +929,23 @@ def news_feed(limit: int = 40) -> dict:
                 if not cat:
                     continue  # 个股研报/公告/公告日历类：用户明确不需要，丢弃
                 seen_title.add(norm)
+                imp = _fnum(r[6])
+                if _STRONG_MACRO_RE.search(title):
+                    imp += 20.0
+                if cat == "宏观/政策":
+                    imp += 8.0
                 out["events"].append({
                     "news_id": r[0], "code": r[1], "ts_code": r[2], "title": title,
                     "published_at": str(r[4]), "impact": r[5], "score": r[6],
+                    "importance": round(imp, 1),
                     "reasons": r[7], "url": r[8], "category": cat,
                 })
                 if len(out["events"]) >= limit:
                     break
         finally:
             c.close()
+        out["events"].sort(key=lambda e: str(e.get("published_at") or ""), reverse=True)
+        out["events"].sort(key=lambda e: -(e.get("importance") or 0))
     except Exception as exc:
         out["ok"] = False
         out["error"] = f"news 查询失败（可能 A1 正在写库）: {exc}"
@@ -969,6 +1083,481 @@ def evolve_view() -> dict:
     except Exception:
         out["decision_log"] = None
     return out
+
+
+# ===========================================================================
+# ERA4 看板聚合层（O2 服务端聚合）：风险 / 成本 / 退出计划 / 交易质量 / 护照 /
+# 分桶归因 / 市场宽度 / 板块资金流。全部只读，异常一律降级，不阻塞主链路。
+# ===========================================================================
+def _fnum(v, default=0.0):
+    try:
+        if v is None:
+            return default
+        x = float(v)
+        return default if (x != x or x in (float("inf"), float("-inf"))) else x
+    except (TypeError, ValueError):
+        return default
+
+
+def _r2(v, nd=2):
+    return round(v, nd) if v is not None else None
+
+
+def _biz_days_between(d1: str, d2: str, con=None) -> int:
+    """两个 YYYYMMDD 之间的开市日数（无日历则退化为自然日差）。"""
+    a = str(d1 or "").replace("-", "")[:8]
+    b = str(d2 or "").replace("-", "")[:8]
+    if not (len(a) == 8 and a.isdigit() and len(b) == 8 and b.isdigit()):
+        return 0
+    if con is not None:
+        try:
+            n = _one(con, """
+                select count(*) from dim_trade_calendar
+                where is_open and trade_date > ? and trade_date <= ?
+            """, [a, b], None)
+            if n is not None:
+                return int(n)
+        except Exception:
+            pass
+    try:
+        return max(0, (datetime.strptime(b, "%Y%m%d") - datetime.strptime(a, "%Y%m%d")).days)
+    except ValueError:
+        return 0
+
+
+def _rt_breadth():
+    """包内/同级导入实时宽度模块；失败返回 None（降级收盘口径）。"""
+    try:
+        from . import rt_breadth as _mod  # noqa: WPS433
+    except Exception:
+        try:
+            import rt_breadth as _mod  # noqa: WPS433
+        except Exception:
+            _mod = None
+    return _mod
+
+
+def passport_snapshot(con=None) -> dict:
+    """A5 数据护照/新鲜度：门禁护照（daemon 收盘口径）+ 实时观测护照（盘中行情）。"""
+    pp = _load_json(os.path.join(RT, "state", "data_passport_current.json")) or {}
+    today = _bj_now().strftime("%Y%m%d")
+    td = str(pp.get("trade_date") or "").replace("-", "")[:8]
+    own = con is None
+    if own:
+        con = _connect()
+    try:
+        lag = _biz_days_between(td, today, con) if td else None
+    finally:
+        if own and con is not None:
+            con.close()
+    permission = None
+    reasons = []
+    try:
+        from core.observation.passport import evaluate_passport
+        ev = evaluate_passport(pp, expected_trade_date=today)
+        permission = ev.get("permission")
+        reasons = list(ev.get("reasons") or [])
+    except Exception:
+        if not td or lag is None or lag > 1:
+            permission = "data_insufficient"
+            reasons = ["数据日期滞后或缺失"]
+        else:
+            permission = "buy"
+    # evaluate_passport 把 DATE_MISMATCH 归到 incomplete，导致覆盖率 100% 也报
+    # "coverage=1.0000<0.9500"；面板层纠正这句误导性文案，不改门禁判定。
+    cov = pp.get("coverage_ratio")
+    reasons = [
+        r for r in reasons
+        if not (r.startswith("DATA_INSUFFICIENT:coverage=") and cov is not None
+                and _fnum(cov) >= 0.95)
+    ]
+    stale = (permission != "buy") or (lag is None or lag > 1) or (pp.get("quality_status") not in (None, "ok"))
+    if permission != "buy" and (lag is None or lag == 0):
+        lag = max(1, (datetime.strptime(today, "%Y%m%d") - datetime.strptime(td, "%Y%m%d")).days) if td else None
+    gate_pending = (permission != "buy" and (lag or 99) <= 1
+                    and pp.get("quality_status") in (None, "ok")
+                    and any(r.startswith("PASSPORT_DATE_MISMATCH") for r in reasons))
+    if gate_pending:
+        reasons.append("今日日线待落库（19:45 晚间增量），买入闸门暂未放行")
+    rt = (_rt_breadth().get() if _rt_breadth() else None) or {}
+    rt_pp = rt.get("rt_passport") or {}
+    rt_live = bool(rt_pp.get("observation_ok") and rt.get("source") == "realtime")
+    out = {
+        "ok": True,
+        "trade_date": _dash(td) if td else None,
+        "today": _dash(today),
+        "lag_biz_days": lag,
+        "coverage_ratio": cov,
+        "covered_count": pp.get("covered_count"),
+        "universe_count": pp.get("universe_count"),
+        "quality_status": pp.get("quality_status"),
+        "quality_flags": pp.get("quality_flags") or [],
+        "fetched_at": pp.get("fetched_at"),
+        "permission": permission,
+        "allow_buy": permission == "buy",
+        "stale": bool(stale),
+        "gate_pending": bool(gate_pending),
+        "reasons": reasons,
+        "realtime": rt_pp if rt_live else None,
+        "realtime_ok": rt_live,
+    }
+    return out
+
+
+def risk_snapshot() -> dict:
+    """A1 仓位与风险使用率 + A3 退出计划可视化。"""
+    con = _connect()
+    if con is None:
+        return {"ok": False, "error": "缓存库不可用"}
+    try:
+        acct = _dict_rows(con, "select * from paper_account limit 1")
+        a = acct[0] if acct else {}
+        cash = _fnum(a.get("cash"))
+        init_cap = _fnum(a.get("initial_capital"))
+        eq = _dict_rows(con, "select * from paper_equity_daily order by trade_date desc limit 1")
+        e = eq[0] if eq else {}
+        pos = _dict_rows(con, """
+            select p.*, s.industry
+            from paper_position p
+            left join dim_security s on s.symbol = p.code
+            order by p.unrealized_pnl_pct desc nulls last
+        """)
+        mv = 0.0
+        positions = []
+        ind_map: dict = {}
+        for p in pos:
+            px = _fnum(p.get("last_price")) or _fnum(p.get("buy_price_exec"))
+            shares = _fnum(p.get("shares"))
+            val = px * shares
+            mv += val
+            bp = _fnum(p.get("buy_price_exec"))
+            sl = _fnum(p.get("stop_loss_price"))
+            sw = _fnum(p.get("stop_width_pct"))
+            mfe = _fnum(p.get("max_price_since_buy"))
+            entry_risk = (bp - sl) * shares if sl > 0 and bp > sl else (bp * sw / 100.0 * shares if sw > 0 else 0.0)
+            cur_r = ((px - bp) / entry_risk) if entry_risk > 0 else None
+            dist_stop = ((px / sl - 1.0) * 100.0) if (px > 0 and sl > 0) else None
+            ind = str(p.get("sector") or p.get("industry") or "未分类")
+            ind_map[ind] = ind_map.get(ind, 0.0) + val
+            positions.append({
+                "code": p.get("code"), "name": p.get("name"),
+                "pool": p.get("pool"), "shares": int(shares),
+                "last_price": px, "buy_price": bp, "market_value": round(val, 2),
+                "industry": ind,
+                "pnl_pct": round(_fnum(p.get("unrealized_pnl_pct")) * 100.0, 2) if p.get("unrealized_pnl_pct") is not None else None,
+                "r_multiple": round(cur_r, 2) if cur_r is not None else None,
+                "entry_risk": round(entry_risk, 2),
+                "stop_dist_pct": round(dist_stop, 2) if dist_stop is not None else None,
+                "stop_width_pct": round(sw * 100.0, 2) if sw and sw <= 1 else (round(sw, 2) if sw else None),
+                "atr_pct": _r2(p.get("atr_pct")),
+                "leg1_price": _r2(p.get("leg1_price")), "leg2_price": _r2(p.get("leg2_price")),
+                "leg1_done": bool(p.get("leg1_done")), "leg2_done": bool(p.get("leg2_done")),
+                "breakeven_price": _r2(p.get("breakeven_price")),
+                "stop_loss_price": _r2(sl), "take_profit_price": _r2(p.get("take_profit_price")),
+                "peak_price": _r2(mfe),
+                "buy_date": _dash(p.get("buy_date")),
+                "rule_version": p.get("rule_version"),
+                "strategy_ids": p.get("strategy_ids"),
+            })
+        total = cash + mv
+        weight = (mv / total * 100.0) if total > 0 else 0.0
+        cash_pct = _fnum(e.get("cash_pct"), (cash / total * 100.0) if total > 0 else 100.0)
+        heat_pct = _fnum(e.get("risk_heat_pct"))
+        ind_rows = sorted(
+            [{"industry": k, "market_value": round(v, 2),
+              "pct_of_asset": round(v / total * 100.0, 2) if total > 0 else 0.0}
+             for k, v in ind_map.items()],
+            key=lambda x: x["market_value"], reverse=True,
+        )
+        max_w = max((x["pct_of_asset"] for x in positions), default=0.0)
+        top3 = sum(x["pct_of_asset"] for x in sorted(positions, key=lambda z: z["market_value"], reverse=True)[:3])
+        return {
+            "ok": True,
+            "as_of": _dash(e.get("trade_date")) if e.get("trade_date") else None,
+            "cash": round(cash, 2), "market_value": round(mv, 2), "total_asset": round(total, 2),
+            "initial_capital": round(init_cap, 2),
+            "cash_pct": round(cash_pct, 2), "position_pct": round(weight, 2),
+            "risk_heat_pct": round(heat_pct, 2),
+            "position_count": len(positions),
+            "max_single_pct": round(max_w, 2), "top3_pct": round(top3, 2),
+            "industry_top3_pct": round(sum(x["pct_of_asset"] for x in ind_rows[:3]), 2),
+            "industry_count": len(ind_rows),
+            "industries": ind_rows[:8],
+            "near_stop_count": sum(1 for x in positions if x["stop_dist_pct"] is not None and x["stop_dist_pct"] <= 1.0),
+            "losing_count": sum(1 for x in positions if x["pnl_pct"] is not None and x["pnl_pct"] < 0),
+            "exit_plan": positions,
+            "passport": passport_snapshot(con),
+        }
+    finally:
+        con.close()
+
+
+def cost_snapshot() -> dict:
+    """A2 成本与滑点 + A4 交易质量（胜率/PF/期望/MFE-MAE 捕获率）。"""
+    con = _connect()
+    if con is None:
+        return {"ok": False, "error": "缓存库不可用"}
+    try:
+        acct = _rows(con, "select initial_capital from paper_account limit 1")
+        init_cap = _fnum(acct[0][0]) if acct else 1000000.0
+        fills = _rows(con, """
+            select side, count(*) n, coalesce(sum(gross_amount),0) gross,
+                   coalesce(sum(commission),0) comm, coalesce(sum(stamp_tax),0) stamp,
+                   coalesce(sum(transfer_fee),0) trans, coalesce(sum(total_fee),0) fee,
+                   coalesce(sum(pnl),0) pnl
+            from paper_order where side in ('BUY','SELL') group by side
+        """)
+        d = {r[0]: {"n": int(r[1] or 0), "gross": _fnum(r[2]), "comm": _fnum(r[3]),
+                    "stamp": _fnum(r[4]), "trans": _fnum(r[5]), "fee": _fnum(r[6]), "pnl": _fnum(r[7])}
+             for r in fills}
+        b, s = d.get("BUY", {}), d.get("SELL", {})
+        total_fee = b.get("fee", 0.0) + s.get("fee", 0.0)
+        realized = s.get("pnl", 0.0)
+        gross = b.get("gross", 0.0) + s.get("gross", 0.0)
+        sells = _rows(con, """
+            select pnl, pnl_pct, holding_days, r_multiple, mfe_pct, mae_pct, mfe_capture_ratio
+            from paper_order where side='SELL' and pnl is not null
+        """)
+        pnls = [_fnum(r[0]) for r in sells]
+        wins = [x for x in pnls if x > 0]
+        losses = [x for x in pnls if x <= 0]
+        pf = (sum(wins) / abs(sum(losses))) if losses and sum(losses) != 0 else (None if not wins else 999.0)
+        consec = 0
+        max_consec = 0
+        for x in pnls:
+            if x <= 0:
+                consec += 1
+                max_consec = max(max_consec, consec)
+            else:
+                consec = 0
+        def _avg(values):
+            return sum(values) / len(values) if values else None
+        slip = _load_json(os.path.join(RT, "state", "slippage_ledger.json")) or {}
+        srows = list((slip.get("rows") or {}).values())
+        slips = [abs(_fnum(r.get("slip_pct"))) for r in srows if r.get("slip_pct") is not None]
+        return {
+            "ok": True,
+            "as_of": _dash(_one(con, "select max(trade_date) from paper_order")),
+            "fee": {
+                "total": round(total_fee, 2),
+                "commission": round(b.get("comm", 0) + s.get("comm", 0), 2),
+                "stamp_tax": round(s.get("stamp", 0), 2),
+                "transfer_fee": round(b.get("trans", 0) + s.get("trans", 0), 2),
+                "buy_fee": round(b.get("fee", 0), 2),
+                "sell_fee": round(s.get("fee", 0), 2),
+                "buy_n": b.get("n", 0), "sell_n": s.get("n", 0),
+                "realized_pnl": round(realized, 2),
+                "fee_to_pnl_pct": round(total_fee / abs(realized) * 100, 2) if realized else None,
+                "turnover_x": round(gross / init_cap, 2) if init_cap > 0 else None,
+            },
+            "slippage": {
+                "n": len(slips),
+                "avg_abs_pct": round(_avg(slips), 4) if slips else None,
+                "updated_at": slip.get("updated_at"),
+            },
+            "quality": {
+                "n": len(pnls),
+                "sample_ok": len(pnls) >= 20,
+                "win_rate_pct": round(len(wins) / len(pnls) * 100, 1) if pnls else None,
+                "profit_factor": round(pf, 2) if pf is not None else None,
+                "avg_pnl": round(_avg(pnls), 2) if pnls else None,
+                "avg_pnl_pct": round(_avg([_fnum(r[1]) * 100 for r in sells]), 2) if sells else None,
+                "avg_r": round(_avg([_fnum(r[3]) for r in sells if r[3] is not None]), 2) if any(r[3] is not None for r in sells) else None,
+                "avg_hold_days": round(_avg([_fnum(r[2]) for r in sells if r[2] is not None]), 1) if sells else None,
+                "max_consec_losses": max_consec,
+                "avg_mfe_pct": round(_avg([_fnum(r[4]) for r in sells if r[4] is not None]), 2) if any(r[4] is not None for r in sells) else None,
+                "avg_mae_pct": round(_avg([_fnum(r[5]) for r in sells if r[5] is not None]), 2) if any(r[5] is not None for r in sells) else None,
+                "avg_mfe_capture_pct": round(_avg([_fnum(r[6]) * 100 for r in sells if r[6] is not None]), 1) if any(r[6] is not None for r in sells) else None,
+            },
+        }
+    finally:
+        con.close()
+
+
+def _limit_ratio(ts_code: str, name: str = "") -> float:
+    """按板块/ST 判涨跌停幅度（北交所 30% / 双创 20% / ST 5% / 主板 10%）。"""
+    s = str(ts_code or "")
+    code = s.split(".")[0]
+    if code.startswith(("8", "4", "920")):
+        return 0.30
+    if code.startswith(("30", "688")):
+        return 0.20
+    if "ST" in str(name or "").upper():
+        return 0.05
+    return 0.10
+
+
+def breadth_snapshot() -> dict:
+    """A9 市场宽度：盘中优先实时全市场行情；非交易时段回落 daily_data 自算。
+
+    实时依赖 live_panel/rt_breadth.py（腾讯行情，覆盖 5932 只，每 120 秒刷新）；
+    收盘口径基于 daily_data 涨跌停价自算，不依赖 hithink 破板/连板空表。
+    """
+    mod = _rt_breadth()
+    if mod is not None:
+        rt = mod.get() or {}
+        if rt.get("ok") and rt.get("source") == "realtime" and rt.get("as_of") == _bj_now().strftime("%Y-%m-%d"):
+            crop = ("ok", "as_of", "source", "quote_ts", "age_sec", "coverage", "universe_n",
+                    "covered_n", "limit_up", "limit_down", "broken_board", "seal_rate_pct",
+                    "max_ladder", "ladder_dist", "yesterday_limit_up_premium_pct", "avg_pct")
+            return {k: rt.get(k) for k in crop} | {"realtime": True}
+    con = _connect()
+    if con is None:
+        return {"ok": False, "error": "缓存库不可用"}
+    try:
+        dates = [str(r[0]) for r in _rows(con, """
+            select distinct trade_date from daily_data order by trade_date desc limit 30
+        """)]
+        if not dates:
+            return {"ok": False, "error": "daily_data 无数据"}
+        latest = dates[0]
+        names = {str(r[0]).split(".")[0]: str(r[1] or "") for r in _rows(con, "select ts_code, name from dim_security")}
+        rows = _rows(con, """
+            select ts_code, trade_date, pre_close, high, close, pct_chg
+            from daily_data where trade_date >= ? order by trade_date asc
+        """, [dates[-1]])
+        by_date: dict = {}
+        for ts, td, pre, hi, cl, pct in rows:
+            td = str(td)
+            pre, hi, cl = _fnum(pre), _fnum(hi), _fnum(cl)
+            if pre <= 0 or cl <= 0:
+                continue
+            code = str(ts).split(".")[0]
+            lim = _limit_ratio(ts, names.get(code, ""))
+            up_px = round(pre * (1.0 + lim), 2)
+            dn_px = round(pre * (1.0 - lim), 2)
+            is_lu = cl >= up_px - 0.005
+            is_ld = cl <= dn_px + 0.005
+            is_brk = (hi >= up_px - 0.005) and not is_lu
+            by_date.setdefault(td, []).append({
+                "code": code, "pct": _fnum(pct), "lu": is_lu, "ld": is_ld, "brk": is_brk,
+            })
+
+        cur = by_date.get(latest, [])
+        lu = sum(1 for x in cur if x["lu"])
+        ld = sum(1 for x in cur if x["ld"])
+        brk = sum(1 for x in cur if x["brk"])
+
+        # 连板梯队：逐股从最新交易日往前数连续涨停天数
+        streak: dict = {}
+        for td in dates:
+            for x in by_date.get(td, []):
+                if x["lu"]:
+                    streak[x["code"]] = streak.get(x["code"], 0) + 1
+                else:
+                    streak[x["code"]] = 0
+        ladder = {}
+        for n in streak.values():
+            if n >= 2:
+                ladder[n] = ladder.get(n, 0) + 1
+        max_ladder = max(ladder.keys(), default=0)
+
+        # 昨日涨停今日溢价
+        premium = None
+        if len(dates) >= 2:
+            prev_lu = {x["code"] for x in by_date.get(dates[1], []) if x["lu"]}
+            today_pcts = [x["pct"] for x in cur if x["code"] in prev_lu]
+            if today_pcts:
+                premium = round(sum(today_pcts) / len(today_pcts), 2)
+
+        return {
+            "ok": True,
+            "as_of": _dash(latest),
+            "source": "daily_data",
+            "limit_up": lu, "limit_down": ld, "broken_board": brk,
+            "seal_rate_pct": round(lu / (lu + brk) * 100, 1) if (lu + brk) > 0 else None,
+            "max_ladder": max_ladder,
+            "ladder_dist": {str(k): v for k, v in sorted(ladder.items(), reverse=True)},
+            "yesterday_limit_up_premium_pct": premium,
+            "realtime": False,
+        }
+    finally:
+        con.close()
+
+
+def attribution_snapshot() -> dict:
+    """A7 四桶分桶归因 + A10 板块资金流与 5日/21日相对强度。"""
+    con = _connect()
+    if con is None:
+        return {"ok": False, "error": "缓存库不可用"}
+    try:
+        # ---- A7 四桶归因 ----
+        sleeves = []
+        try:
+            rows = _rows(con, """
+                select sleeve, sum(n_trades) n, sum(realized_pnl) realized,
+                       max(unrealized_pnl) unreal, max(gross_exposure) exposure,
+                       avg(avg_hold_days) hold
+                from paper_sleeve_attribution
+                where trade_date >= (select max(trade_date) - 30 from paper_sleeve_attribution)
+                group by 1 order by exposure desc nulls last
+            """)
+            sleeves = [{"sleeve": r[0], "n_trades": int(r[1] or 0),
+                        "realized_pnl": round(_fnum(r[2]), 2),
+                        "unrealized_pnl": round(_fnum(r[3]), 2),
+                        "gross_exposure": round(_fnum(r[4]), 2),
+                        "avg_hold_days": round(_fnum(r[5]), 1)} for r in rows]
+        except Exception:
+            pass
+        # ---- A10 板块资金流 + 5日/21日相对强度 ----
+        latest = _one(con, "select max(trade_date) from daily_data")
+        periods = _sector_period_returns(con)
+        sectors = []
+        if latest:
+            try:
+                rows = _rows(con, """
+                    select s.industry,
+                           count(*) n,
+                           round(sum(d.pct_chg * d.circ_mv) / nullif(sum(d.circ_mv),0), 2) pct_w,
+                           round(sum(d.net_main_amount)/1e8, 2) main_yi,
+                           round(sum(d.amount)/1e5, 1) amount_yi
+                    from daily_data d join dim_security s on s.ts_code=d.ts_code
+                    where d.trade_date=? and s.industry is not null and s.industry<>''
+                    group by 1 having count(*)>=3 order by main_yi desc limit 40
+                """, [latest])
+                for r in rows:
+                    p = periods.get(str(r[0])) or {}
+                    sectors.append({
+                        "name": r[0], "n": int(r[1] or 0), "pct_w": r[2],
+                        "main_yi": r[3], "amount_yi": r[4],
+                        "pct_5d": p.get("pct_5d"), "pct_21d": p.get("pct_21d"),
+                    })
+            except Exception:
+                pass
+        # 板块内领涨股（资金净流入 TOP3 板块）
+        leaders = {}
+        for sec in sectors[:3]:
+            try:
+                rows = _rows(con, """
+                    select d.ts_code, s.name, d.pct_chg, round(d.net_main_amount/1e8,2)
+                    from daily_data d join dim_security s on s.ts_code=d.ts_code
+                    where d.trade_date=? and s.industry=? and d.pct_chg is not null
+                    order by d.pct_chg desc limit 3
+                """, [latest, sec["name"]])
+                leaders[sec["name"]] = [
+                    {"code": str(r[0]).split(".")[0], "name": r[1], "pct": r[2], "main_yi": r[3]}
+                    for r in rows
+                ]
+            except Exception:
+                pass
+        ranked_5d = sorted([s for s in sectors if s.get("pct_5d") is not None], key=lambda x: x["pct_5d"], reverse=True)
+        ranked_21d = sorted([s for s in sectors if s.get("pct_21d") is not None], key=lambda x: x["pct_21d"], reverse=True)
+        pos5 = {s["name"]: i + 1 for i, s in enumerate(ranked_5d)}
+        pos21 = {s["name"]: i + 1 for i, s in enumerate(ranked_21d)}
+        for s in sectors:
+            s["rank_5d"] = pos5.get(s["name"])
+            s["rank_21d"] = pos21.get(s["name"])
+        return {
+            "ok": True,
+            "as_of": _dash(latest),
+            "sleeves": sleeves,
+            "sector_flow": sectors[:12],
+            "sector_leaders": leaders,
+            "rel_strength_top5d": ranked_5d[:6],
+            "rel_strength_top21d": ranked_21d[:6],
+        }
+    finally:
+        con.close()
 
 
 def _file_sizes(p: str):

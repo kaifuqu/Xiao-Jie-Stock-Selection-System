@@ -83,10 +83,10 @@ def test_data_source_health_never_leaks_secret(tmp_path, monkeypatch):
 
 
 def test_strategy_cards_no_misleading_allow_label():
-    cards = build_strategy_cards(disabled_ids={"P2-01"}, stats={"P3-01": {"red_card": "RED"}})
-    assert len(cards) == 70
+    cards = build_strategy_cards(disabled_ids={"P3-06"}, stats={"P3-01": {"red_card": "RED"}})
+    assert len(cards) == 75
     by = {c["strategy_id"]: c for c in cards}
-    assert by["P2-01"]["disabled"] and not by["P2-01"]["paper_buy_allowed"]
+    assert by["P3-06"]["disabled"] and not by["P3-06"]["paper_buy_allowed"]
     assert by["P3-01"]["red_card"] and not by["P3-01"]["paper_buy_allowed"]
     md = render_cards_markdown(cards, stats_as_of="2026-12-21 09:00:00")
     assert ("无样本·观察中" in md or "未拦截·观察中" in md)

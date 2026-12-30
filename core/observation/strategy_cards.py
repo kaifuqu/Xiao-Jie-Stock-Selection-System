@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""70 条策略卡片目录：规则、类别、统计、红牌、覆盖和模拟盘许可。"""
+"""66 条策略卡片目录：规则、类别、统计、红牌、覆盖和模拟盘许可。"""
 from __future__ import annotations
 
 import json
@@ -7,11 +7,10 @@ from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
 ROOT = Path(__file__).resolve().parents[2]
-CATEGORY_BY_POOL = {"p2": "竞价", "p3": "盘中", "p4": "尾盘", "p5": "盘后"}
-HOLDING_BY_POOL = {"p2": "1-3 个交易日", "p3": "2-5 个交易日", "p4": "3-7 个交易日",
+CATEGORY_BY_POOL = {"p3": "盘中", "p4": "尾盘", "p5": "盘后"}
+HOLDING_BY_POOL = {"p3": "2-5 个交易日", "p4": "3-7 个交易日",
                    "p5": "5-10 个交易日"}
 DEFAULT_RULES = {
-    "p2": "竞价量价/抢筹/情绪确认（详见 p2_auction_screener.py）",
     "p3": "盘中趋势/资金/题材/结构确认（详见 p3_intraday_screener.py）",
     "p4": "尾盘结构/资金/量价确认（详见 p4_tail_screener.py）",
     "p5": "盘后形态/量价/财务与主题规则（详见 p5_postmarket_screener.py）",

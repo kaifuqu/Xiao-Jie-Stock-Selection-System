@@ -531,7 +531,7 @@ class P3Intraday:
         【V26.88 新增】增加移动止损提示逻辑，盈利后自动上调止损位。
         """
         # 激进策略（右侧起爆、倍量启动）
-        if any("P3-01" in h or "P3-07" in h for h in core_hits):
+        if any("P3-01" in h or "P3-02" in h for h in core_hits):
             return {
                 "aggressive": "回踩开盘价-2%严格止损",
                 "moderate": "回踩VWAP-1.5%止损",
@@ -540,7 +540,7 @@ class P3Intraday:
                 "trailing_stop": "浮盈>5%时止损上调至成本价；浮盈>8%时止损上调至今日最低价*0.97",
             }
         # 稳健策略（均线回踩低吸、缩量分歧低吸）
-        if any("P3-02" in h or "P3-09" in h for h in core_hits):
+        if any("P3-06" in h or "P3-08" in h for h in core_hits):
             return {
                 "aggressive": "回踩MA20-1%止损",
                 "moderate": "回踩VWAP-0.8%止损",
@@ -557,7 +557,7 @@ class P3Intraday:
                 # 【V26.88 新增】移动止损提示
                 "trailing_stop": "浮盈>5%时止损上调至成本价；浮盈>8%时止损上调至今日最低价*0.97",
             }
-        # 连板股策略（V36 审计：原条件混有跨池旧编号 "P4-07"（P3 命中名不含该 ID，纯死串），已删除，保留关键词判断）
+        # 连板股策略（V36 审计：原条件混有跨池旧编号 "P4-13"（P3 命中名不含该 ID，纯死串），已删除，保留关键词判断）
         if any("连板" in h for h in core_hits):
             return {
                 "aggressive": "回踩MA5-1%止损",
@@ -925,7 +925,7 @@ class P3Intraday:
 
             # 【V26.80 统一 A 股特色评分】P3 盘中场景：涨停板状态 + 炸板修复 + 次新/ST
             try:
-                from core.p2_p5_a_share_enhance import unified_a_share_score
+                from core.p34_a_share_enhance import unified_a_share_score
 
                 _a_share = unified_a_share_score(df, rt)
                 if _a_share.get("is_p2_p5_veto"):
@@ -967,7 +967,7 @@ class P3Intraday:
 
             # 【V26.80 跨池信号接力】P1→P2→P3 接力加分
             try:
-                from core.p2_p5_signal_relay import apply_relay_bonus_to_pool_res
+                from core.p34_signal_relay import apply_relay_bonus_to_pool_res
 
                 if ts_code:
                     res = apply_relay_bonus_to_pool_res(res, ts_code, "p3", apply_to_burst=True)
@@ -1045,13 +1045,13 @@ class P3Intraday:
 
             if regime_state:
                 if any(k in regime_state for k in ["退潮", "单边下行", "主跌", "空头"]):
-                    if any("P3-01" in h or "P3-03" in h or "P3-04" in h or "P3-05" in h or "P3-07" in h for h in hits):
+                    if any("P3-01" in h or "P3-03" in h or "P3-10" in h or "P3-04" in h or "P3-02" in h for h in hits):
                         penalty += 35.0
                         res["risk_tags"].append("🧯[退潮降权]进攻策略降权")
                 elif any(k in regime_state for k in ["主升", "趋势", "修复"]):
                     penalty -= 8.0
 
-            if regime_score < 0.35 and any("P3-01" in h or "P3-03" in h or "P3-04" in h or "P3-05" in h or "P3-07" in h for h in hits):
+            if regime_score < 0.35 and any("P3-01" in h or "P3-03" in h or "P3-10" in h or "P3-04" in h or "P3-02" in h for h in hits):
                 penalty += 18.0
                 res["risk_tags"].append("🧊[环境偏弱]进攻信号折价")
 
@@ -1234,11 +1234,11 @@ class P3Intraday:
                 raw_burst += 12.0
             if any("P3-01·★右侧起爆" in h or "★右侧起爆" in h for h in core_hits):
                 raw_burst += 10.0
-            if any("P3-02·★均线回踩低吸" in h or "★均线回踩低吸" in h for h in core_hits):
+            if any("P3-06·★均线回踩低吸" in h or "★均线回踩低吸" in h for h in core_hits):
                 raw_burst += 6.0
-            if any("P3-04·★巨头连贯发力" in h or "★巨头连贯发力" in h for h in core_hits):
+            if any("P3-10·★巨头连贯发力" in h or "★巨头连贯发力" in h for h in core_hits):
                 raw_burst += 6.0
-            if any("P3-07·★倍量启动延续" in h or "★倍量启动延续" in h for h in core_hits):
+            if any("P3-02·★倍量启动延续" in h or "★倍量启动延续" in h for h in core_hits):
                 raw_burst += 7.0
 
             # 【V26.88+9-24 P3 新增】龙头连板加权（HiThink 实时连板深度）
@@ -1350,14 +1350,14 @@ class P3Intraday:
             entry_reason = "承接好，能继续走"
             if float(ev.get("detail", {}).get("mainline_score", 0.0) or 0.0) >= 3.0:
                 entry_reason = "主线前排，容易走强"
-            elif any("P3-02" in h or "P3-06" in h or "P3-09" in h for h in core_hits):
+            elif any("P3-06" in h or "P3-11" in h or "P3-08" in h for h in core_hits):
                 entry_reason = "回踩确认，不怕假拉"
             elif float(ev.get("detail", {}).get("mainline_score", 0.0) or 0.0) <= -2.0:
                 entry_reason = "不像主线，防假强"
 
             # 【V26.88+ Bugfix】mainline_score / sector_rank 原为引用未定义变量
             # (P3 文件内仅以 ev.get("detail", {}).get(...) 形式消费)，这里就地
-            # 从 ev.detail 取，与 P2 (strat_p2_auction.py:478) 保持一致契约。
+            # 从 ev.detail 取，与 P4/P5 保持一致的 detail 契约。
             _explain_mainline = float(
                 ev.get("detail", {}).get("mainline_score", 0.0) or 0.0
             )
@@ -1453,7 +1453,7 @@ class P3Intraday:
             if core_hits:
                 if float(ev.get("detail", {}).get("mainline_score", 0.0) or 0.0) >= 3.0:
                     buy_hint = f"主线板块龙头可先轻仓跟随，回踩VWAP或分时均线确认后再加。{self._build_time_hint(curr_min, pct_chg, vr, core_hits)}"
-                elif any("P3-02" in h or "P3-06" in h or "P3-09" in h for h in core_hits):
+                elif any("P3-06" in h or "P3-11" in h or "P3-08" in h for h in core_hits):
                     buy_hint = f"偏低吸类信号，先等分时企稳不破VWAP再试仓。{self._build_time_hint(curr_min, pct_chg, vr, core_hits)}"
                 else:
                     buy_hint = f"右侧强势信号，建议分批跟随，避免一次性满仓。{self._build_time_hint(curr_min, pct_chg, vr, core_hits)}"

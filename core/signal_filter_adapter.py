@@ -35,7 +35,10 @@ core/signal_filter.py 写了五层过滤器（基础分/资金真实性/异常�
 """
 from __future__ import annotations
 
+import functools
+import json
 import logging
+import os
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
@@ -249,6 +252,33 @@ def _apply_config_thresholds() -> None:
         pass
 
 
+def _record_decision(fn):
+    """S5/P2-1: 每拍五层过滤结论落 JSONL，供导出包做 passed/rejected A/B 对照。"""
+    @functools.wraps(fn)
+    def wrapper(row: Dict[str, Any], rt: Optional[Dict[str, Any]] = None, *,
+                mode: Optional[str] = None) -> FilterVerdict:
+        v = fn(row, rt, mode=mode)
+        try:
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            path = os.path.join(root, "data", "runtime", "observability", "signal_filter_decisions.jsonl")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps({
+                    "trade_date": str(row.get("trade_date") or row.get("date") or ""),
+                    "code": str(row.get("ts_code") or row.get("code") or ""),
+                    "pool": str(row.get("pool") or ""),
+                    "score": row.get("score") or row.get("综合分"),
+                    "passed": bool(v.passed), "reject_layer": v.reject_layer,
+                    "reject_reason": v.reject_reason, "mode": v.mode,
+                    "evaluated_layers": list(v.evaluated_layers),
+                }, ensure_ascii=False, default=str) + "\n")
+        except Exception:  # noqa: BLE001
+            pass
+        return v
+    return wrapper
+
+
+@_record_decision
 def evaluate_row(
     row: Dict[str, Any],
     rt: Optional[Dict[str, Any]] = None,

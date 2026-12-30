@@ -64,17 +64,8 @@
   .topbar{order:0}
   .status-grid{order:1}
   .kpis{order:2}
-  #cardEquity{order:3}
-  #cardPos{order:4}
-  #cardMarket{order:5}
-  #gridHeatNews{order:6}
-  #gridOrdersSkips{order:7}
-  #cardP5{order:8}
-  #cardXray{order:9}
-  #gridAgentEvolve{order:10}
-  #cardDb{order:11}
-  #cardJudge{order:12}
-  .foot{order:13}
+  .layer{order:var(--lo,50)}
+  .foot{order:99}
   .num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
   .mono{font-family:var(--font-num);font-variant-numeric:tabular-nums}
 
@@ -127,6 +118,45 @@
   .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
   .grid2 .card{margin-bottom:0}
   @media(max-width:1000px){.grid2{grid-template-columns:1fr}}
+  /* O4 小屏/移动端适配 */
+  @media(max-width:768px){
+    .wrap{padding:10px 10px 64px}
+    .topbar{flex-wrap:wrap;gap:10px;padding-bottom:14px}
+    .brand-txt h1{font-size:16px}
+    .top-right{width:100%;justify-content:space-between}
+    .card > h2{padding:12px 14px;font-size:13px}
+    .card > h2 .rt{font-size:10.5px}
+    .chip{padding:10px 11px}
+    .chip .v{font-size:14px}
+    .table-scroll{overflow-x:auto;-webkit-overflow-scrolling:touch}
+    table.pos{min-width:780px}
+    table#orderTable{min-width:720px}
+    .xray{grid-template-columns:1fr}
+    .notice{font-size:10.5px}
+  }
+  /* O6 分层标题 + O3 顶部数据健康徽标 + O5 空态/折叠 */
+  .layer{border-top:1px dashed var(--line-strong);padding-top:14px;margin-top:6px;order:var(--lo)}
+  .layer-title{font-size:11.5px;font-weight:700;letter-spacing:1.2px;color:var(--accent-2);
+    display:flex;align-items:center;gap:8px;margin:2px 2px 12px;text-transform:uppercase}
+  .layer-title small{font-weight:400;color:var(--muted);letter-spacing:0;text-transform:none}
+  .health-badge{display:inline-flex;align-items:center;gap:6px;padding:5px 10px;border-radius:999px;
+    font-size:11px;font-weight:600;border:1px solid rgba(47,211,122,.28);background:rgba(47,211,122,.10);color:#8ef0bd}
+  .health-badge.warn{border-color:rgba(240,176,76,.36);background:rgba(240,176,76,.12);color:#ffd38a}
+  .health-badge.bad{border-color:rgba(255,107,107,.42);background:rgba(255,107,107,.14);color:#ff9f9f}
+  .health-badge .dot{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .card.empty-hidden{display:none}
+  .rowbar{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;margin-bottom:10px}
+  .mini-stat{border-radius:10px;padding:8px 10px;background:rgba(148,163,184,.06);border:1px solid var(--line)}
+  .mini-stat .k{font-size:10.5px;color:var(--muted)}
+  .mini-stat .v{font-size:15px;font-weight:700;margin-top:2px}
+  .mini-stat .s{font-size:10px;color:var(--dim)}
+  .details-toggle{cursor:pointer;color:var(--accent-2);font-size:11.5px;background:none;border:none;padding:6px 0}
+  details>summary{cursor:pointer;color:var(--accent-2);font-size:11.5px;padding:6px 0;user-select:none}
+  .badge{display:inline-block;padding:1px 7px;border-radius:999px;font-size:10px;border:1px solid var(--line-strong);color:var(--muted)}
+  .badge.ok{color:#8ef0bd;border-color:rgba(47,211,122,.35)}
+  .badge.warn{color:#ffd38a;border-color:rgba(240,176,76,.35)}
+  .badge.bad{color:#ff9f9f;border-color:rgba(255,107,107,.35)}
+  .body.flush .table-scroll{margin:0 -2px}
 
   /* ===================== status chips ===================== */
   .status-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-bottom:16px}
@@ -328,7 +358,8 @@
       </div>
     </div>
     <div class="top-right">
-      <div class="live-pill"><span class="pulse"></span> LIVE · 15s</div>
+      <span class="health-badge" id="healthBadge" title="数据护照/新鲜度"><span class="dot"></span> 数据检查中…</span>
+      <div class="live-pill"><span class="pulse"></span> LIVE · 分频</div>
       <div class="clock">
         <b id="clock">--:--:--</b>
         <div class="asof" id="asof">数据 as_of —</div>
@@ -349,6 +380,10 @@
     <div class="chip"><div class="k">上线闸门</div><div class="v" id="stGate">—</div><div class="s" id="stGateS">—</div></div>
     <div class="chip"><div class="k">学费熔断</div><div class="v" id="stStop">—</div><div class="s" id="stStopS">—</div></div>
   </section>
+
+  <!-- ===== 决策层 ===== -->
+  <div class="layer" style="--lo:10">
+  <div class="layer-title">① 决策层 <small>仓位风险 · 退出计划 · 成本质量 · 资金曲线 · 持仓</small></div>
 
   <!-- ===== market ===== -->
   <section class="card" id="cardMarket">
@@ -423,29 +458,92 @@
       <div class="scroller"><table id="posTable" class="pos">
         <thead><tr>
           <th style="text-align:left">股票 / 代码</th><th>持仓</th><th>市值</th><th>买入价</th><th>现价</th>
-          <th>浮动盈亏</th><th>盈亏比例</th><th>止损价</th><th>距止损</th><th style="text-align:left">买入日期</th><th>持仓天数</th>
+          <th>浮动盈亏</th><th>盈亏比例</th><th>R倍数</th><th>止损价</th><th>距止损</th><th style="text-align:left">买入日期</th><th>持仓天数</th>
         </tr></thead>
-        <tbody><tr><td colspan="11" class="loading shimmer">加载中…</td></tr></tbody>
+        <tbody><tr><td colspan="12" class="loading shimmer">加载中…</td></tr></tbody>
       </table></div>
     </div>
   </section>
 
+  <!-- ===== A1 仓位与风险使用率 ===== -->
+  <section class="card" id="cardRisk">
+    <h2>仓位与风险使用率 <span class="rt" id="riskRt">现金占比 / 风险热度 / 集中度</span>
+      <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+    </h2>
+    <div class="body">
+      <div class="rowbar" id="riskStats"><div class="mini-stat"><div class="k">加载中…</div></div></div>
+      <div class="subhead">行业暴露 TOP</div>
+      <div class="scroller" style="max-height:180px"><table class="mini" id="riskIndTable">
+        <thead><tr><th style="text-align:left">行业</th><th>市值(万)</th><th>占总资产%</th></tr></thead>
+        <tbody><tr><td colspan="3" class="loading shimmer">加载中…</td></tr></tbody>
+      </table></div>
+      <div class="notice" id="riskNotice">—</div>
+    </div>
+  </section>
+
+  <!-- ===== A3 退出计划 ===== -->
+  <section class="card" id="cardExit">
+    <h2>退出计划 · R 倍数 <span class="rt" id="exitRt">止损距离 / 腿价 / 保本价 / 风险预算</span>
+      <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+    </h2>
+    <div class="body flush">
+      <div class="table-scroll"><table class="mini" id="exitTable">
+        <thead><tr><th style="text-align:left">股票</th><th>R倍数</th><th>距止损%</th><th>止损价</th><th>腿1价</th><th>腿2价</th><th>保本价</th><th>止损宽度%</th><th>ATR%</th><th style="text-align:left">腿状态</th></tr></thead>
+        <tbody><tr><td colspan="10" class="loading shimmer">加载中…</td></tr></tbody>
+      </table></div>
+      <div class="notice" id="exitNotice">R = 当前浮盈 ÷ 入场在险金额（买入价−止损价）×股数；腿1/腿2 为 ATR 阶梯止盈目标。</div>
+    </div>
+  </section>
+
+  <!-- ===== A2 成本滑点 + A4 交易质量 ===== -->
+  <section class="card" id="cardCost">
+    <h2>成本 · 滑点 · 交易质量 <span class="rt" id="costRt">真实收益扣费口径 · 胜率/PF/MFE-MAE</span>
+      <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+    </h2>
+    <div class="body">
+      <div class="rowbar" id="costStats"><div class="mini-stat"><div class="k">加载中…</div></div></div>
+      <div class="rowbar" id="qualityStats"><div class="mini-stat"><div class="k">加载中…</div></div></div>
+      <div class="notice" id="costNotice">—</div>
+    </div>
+  </section>
+
+  <!-- ===== A5 数据护照 + A9 市场宽度 ===== -->
+  <section class="card" id="cardPassport">
+    <h2>数据护照 · 市场宽度 <span class="rt" id="passportRt">数据新鲜度 / 是否允许买入 / 涨跌停与封板</span>
+      <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+    </h2>
+    <div class="body">
+      <div class="subhead" id="rtPassportHead" style="display:none">实时观测护照 · 盘中全市场行情（每 2 分钟，仅观测、不替代交易门禁）</div>
+      <div class="rowbar" id="rtPassportStats"></div>
+      <div class="subhead">门禁护照 · daemon 收盘日线（交易准入权威）</div>
+      <div class="rowbar" id="passportStats"><div class="mini-stat"><div class="k">加载中…</div></div></div>
+      <div class="subhead" id="breadthHead">市场宽度</div>
+      <div class="rowbar" id="breadthStats"><div class="mini-stat"><div class="k">加载中…</div></div></div>
+      <div class="notice" id="passportNotice">—</div>
+    </div>
+  </section>
+  </div><!-- /决策层 -->
+
+  <!-- ===== 市场与执行层 ===== -->
+  <div class="layer" style="--lo:20">
+  <div class="layer-title">② 市场与执行层 <small>板块强弱 / 情报 / 分桶归因 / 成交 / 拦截 / 隔夜</small></div>
+
   <!-- ===== heat + news ===== -->
   <div class="grid2" id="gridHeatNews">
     <section class="card" id="cardHeat">
-      <h2>市场热度 <span class="rt" id="heatRt">板块 / 热股 / 资金流</span>
+      <h2>市场热度 <span class="rt" id="heatRt">板块强弱 · 今日 / 近1周 / 近1月</span>
         <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
       </h2>
       <div class="body">
-        <div class="subhead">板块热度（行业加权涨幅 · 盘中每 10 分钟刷新）</div>
-        <div class="scroller" style="max-height:240px"><table class="mini" id="sectorTable">
-          <thead><tr><th style="text-align:left">行业</th><th>加权涨幅</th><th>成交额(亿)</th></tr></thead>
-          <tbody><tr><td colspan="3" class="loading shimmer">加载中…</td></tr></tbody>
+        <div class="subhead">最强板块 TOP6（行业市值加权涨幅）</div>
+        <div class="scroller" style="max-height:200px"><table class="mini" id="sectorBestTable">
+          <thead><tr><th style="text-align:left">行业</th><th>今日</th><th>近1周</th><th>近1月</th></tr></thead>
+          <tbody><tr><td colspan="4" class="loading shimmer">加载中…</td></tr></tbody>
         </table></div>
-        <div class="subhead" style="margin-top:14px">热股（成交额前 10 · 盘中实时）</div>
-        <div class="scroller" style="max-height:240px"><table class="mini" id="hotTable">
-          <thead><tr><th style="text-align:left">股票</th><th>涨幅</th><th>成交额(亿)</th></tr></thead>
-          <tbody><tr><td colspan="3" class="loading shimmer">加载中…</td></tr></tbody>
+        <div class="subhead" style="margin-top:14px">最弱板块 BOTTOM6（今日跌幅居前 · 反向观察）</div>
+        <div class="scroller" style="max-height:200px"><table class="mini" id="sectorWorstTable">
+          <thead><tr><th style="text-align:left">行业</th><th>今日</th><th>近1周</th><th>近1月</th></tr></thead>
+          <tbody><tr><td colspan="4" class="loading shimmer">加载中…</td></tr></tbody>
         </table></div>
         <div class="notice" id="heatNotice">—</div>
       </div>
@@ -498,6 +596,31 @@
     </div>
   </section>
 
+  <!-- ===== A7 四桶归因 + A10 板块资金流与相对强度 ===== -->
+  <section class="card" id="cardAttribution">
+    <h2>分桶归因 · 板块资金流 <span class="rt" id="attrRt">四桶账本 / 主力净流入 / 近1周近1月相对强度</span>
+      <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
+    </h2>
+    <div class="body flush">
+      <div class="subhead" style="padding:0 16px">四桶分桶归因（近 30 日）</div>
+      <div class="table-scroll"><table class="mini" id="sleeveTable">
+        <thead><tr><th style="text-align:left">桶</th><th>笔数</th><th>已实现</th><th>浮动</th><th>敞口</th><th>均持有</th></tr></thead>
+        <tbody><tr><td colspan="6" class="loading shimmer">加载中…</td></tr></tbody>
+      </table></div>
+      <div class="subhead" style="padding:12px 16px 8px">板块主力净流入与相对强度（近 1 周 / 近 1 月排名）</div>
+      <div class="table-scroll"><table class="mini" id="sectorFlowTable">
+        <thead><tr><th style="text-align:left">行业</th><th>今日%</th><th>主力(亿)</th><th>近1周%</th><th>周排名</th><th>近1月%</th><th>月排名</th></tr></thead>
+        <tbody><tr><td colspan="7" class="loading shimmer">加载中…</td></tr></tbody>
+      </table></div>
+      <div class="notice" id="sectorLeaders" style="margin:10px 16px 14px">—</div>
+    </div>
+  </section>
+  </div><!-- /市场与执行层 -->
+
+  <!-- ===== 研究与复盘层 ===== -->
+  <div class="layer" style="--lo:30">
+  <div class="layer-title">③ 研究与复盘层 <small>持仓体检 / 判卷角</small></div>
+
   <!-- ===== 上帝视角：个股研究要点 ===== -->
   <section class="card" id="cardXray">
     <h2>上帝视角 · 个股研究要点 <span class="rt" id="xrayRt">市场脉搏 / 持仓体检 / 今日动作</span>
@@ -508,64 +631,18 @@
     </div>
   </section>
 
-  <!-- ===== agent + evolve ===== -->
-  <div class="grid2" id="gridAgentEvolve">
-    <section class="card" id="cardAgent">
-      <h2>Agent 研究层 <span class="rt" id="agentRt">A1 / A2 / A3 · advisory only</span>
-        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
-      </h2>
-      <div class="body">
-        <div class="agentrow" id="agentStatusRow">—</div>
-        <div class="pills" style="margin-bottom:10px">
-          <span class="pill">今日调用 <b id="agentCalls">—</b></span>
-          <span class="pill">今日 tokens <b id="agentTokens">—</b></span>
-          <span class="pill">最新考卷 <b id="agentQuiz">—</b></span>
-        </div>
-        <div class="subhead">最近审查卡（今日）</div>
-        <div class="cardsLine" id="agentCards">—</div>
-        <div class="notice" id="agentSummary" style="margin-top:10px">—</div>
-        <div class="notice">advisory only：agent 输出不改闸门、不改仓位、不改止损；样本 &lt;100 时只写 provisional。新闻/公告来自 A1 情报侦察，规则分级口径。</div>
-      </div>
-    </section>
+  </div><!-- /研究与复盘层 -->
 
-    <section class="card" id="cardEvolve">
-      <h2>自我进化 · 学习闭环 <span class="rt" id="evolveRt">advisory only · 人工确认才落 override</span>
-        <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
-      </h2>
-      <div class="body">
-        <div class="pills" style="margin-bottom:8px">
-          <span class="pill">决策样本 <b id="evTotal">—</b></span>
-          <span class="pill">已评估 <b id="evEval">—</b></span>
-          <span class="pill">扣费净均值% <b id="evNet">—</b></span>
-          <span class="pill">净超额均值% <b id="evExcess">—</b></span>
-          <span class="pill">净超额胜率 <b id="evExWin">—</b></span>
-        </div>
-        <div class="pills" style="margin-bottom:10px">
-          <span class="pill">影子门禁 <b id="evGate">—</b></span>
-          <span class="pill">影子日 <b id="evDays">—</b></span>
-          <span class="pill">regime <b id="evRegime">—</b></span>
-          <span class="pill">仓位上限% <b id="evCap">—</b></span>
-          <span class="pill">可晋级 <b id="evCan">—</b></span>
-        </div>
-        <div class="subhead">变体提案（受控 ±10%/次 · 仅建议）</div>
-        <div class="scroller" style="max-height:190px"><table class="mini" id="evPropTable">
-          <thead><tr><th>战法</th><th>样本</th><th>胜率%</th><th>系数</th><th>方向</th></tr></thead>
-          <tbody><tr><td colspan="5" class="loading shimmer">加载中…</td></tr></tbody>
-        </table></div>
-        <div class="agentrow" id="evGateRow" style="margin-top:12px">—</div>
-        <button class="btn-primary" id="evApplyBtn" disabled>人工确认并落 override</button>
-        <div class="notice">自我进化 = 受控闭环：入库 → 回填 → 归因 → 提案 → 影子对比 → 门禁。提案 ≠ 应用；需影子盘 ≥20 日且净超额为正 + 人工确认令牌，才写 agent 覆盖文件（不改 config.yaml、不碰主库）。</div>
-      </div>
-    </section>
-  </div>
-
-  <!-- ===== db ===== -->
-  <section class="card" id="cardDb">
-    <h2>DB 健康 · 单写者 <span class="rt" id="dbRt">写队列 / 时长 / 体积（只观测，不改库）</span>
+  <!-- ===== 诊断层（R1 DB健康 + R3 Agent 摘要，默认折叠） ===== -->
+  <div class="layer" style="--lo:40">
+  <div class="layer-title">④ 诊断层 <small>仅在排障时展开</small></div>
+  <section class="card collapsed" id="cardDiag">
+    <h2>运行诊断 · DB / Agent <span class="rt" id="diagRt">写队列 / Agent 样本 · 展开加载</span>
       <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
     </h2>
     <div class="body">
-      <div class="pills" style="margin-bottom:8px">
+      <div class="subhead">DuckDB 单写者观测</div>
+      <div class="pills" style="margin-bottom:10px">
         <span class="pill">写等待均值ms <b id="dbWaitAvg">—</b></span>
         <span class="pill">写等待峰值ms <b id="dbWaitMax">—</b></span>
         <span class="pill">排队中 <b id="dbPending">—</b></span>
@@ -573,19 +650,24 @@
         <span class="pill">事务峰值ms <b id="dbTxMax">—</b></span>
         <span class="pill">慢写次数 <b id="dbSlow">—</b></span>
         <span class="pill">撞锁重试 <b id="dbRetry">—</b></span>
-      </div>
-      <div class="pills">
-        <span class="pill">主库体积MB <b id="dbMain">—</b></span>
+        <span class="pill">主库MB <b id="dbMain">—</b></span>
         <span class="pill">WAL MB <b id="dbWal">—</b></span>
-        <span class="pill">快照体积MB <b id="dbSnap">—</b></span>
+        <span class="pill">快照MB <b id="dbSnap">—</b></span>
       </div>
-      <div class="notice">只观测、不写库：DuckDB 单写进程，写全部收敛到唯一写入口；这里量出「写排队多久 / 事务多长 / 有没有慢写 / 撞锁重试几次」，用于判断「写到底拖没拖慢盘中」。</div>
+      <div class="subhead">Agent 研究层摘要（advisory only）</div>
+      <div class="pills">
+        <span class="pill">今日调用 <b id="agentCalls">—</b></span>
+        <span class="pill">今日 tokens <b id="agentTokens">—</b></span>
+        <span class="pill">最新考卷 <b id="agentQuiz">—</b></span>
+      </div>
+      <div class="notice" id="agentSummary" style="margin-top:10px">—</div>
     </div>
   </section>
+  </div><!-- /诊断层 -->
 
   <!-- ===== judge (collapsed by default) ===== -->
   <section class="card collapsed" id="cardJudge">
-    <h2>判卷角 · 只读 <span class="rt">闸门 / 战法归因 / 双账本（E2 口径）</span>
+    <h2>战法体检 · 只读 <span class="rt">闸门 / 信号账本 vs 模拟盘账本</span>
       <svg class="chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9l6 6 6-6"/></svg>
     </h2>
     <div class="body">
@@ -598,8 +680,7 @@
         <tbody><tr><td colspan="5" class="loading shimmer">展开后加载…</td></tr></tbody>
       </table></div>
       <div class="notice" id="caliberNote">
-        双账本对照：左列为信号账本（研究口径，T+5 净收益，不含轮询滑点），右列为模拟盘已平仓（资金口径，含全部费用与悲观滑点）。
-        两栏不可混读；符号相反且样本足够的组合即为 caliber_conflict。
+        左列 = 信号账本（T+5 净收益，研究口径）；右列 = 模拟盘已平仓（含费用与滑点）。两列口径不同，只作对照，不可混读。
       </div>
       <div style="margin-top:14px"></div>
       <div class="scroller" style="max-height:280px"><table id="stratTable">
@@ -611,7 +692,7 @@
 
   <footer class="foot">
     只读快照看板 · 数据经 VSS 卷影副本导出，与 daemon 主库物理隔离<br>
-    收益数字为悲观口径（含费用与滑点）· 页面 <b>每 15 秒</b>自动拉取 · 底层缓存每 60 秒重建
+    收益数字为悲观口径（含费用与滑点）· 按卡分频刷新：高频 10 秒 / 中频 60 秒 / 低频 5 分钟 · 底层缓存每 180 秒重建
   </footer>
 </div>
 
@@ -700,7 +781,6 @@ function reasonZh(raw){
   return s;
 }
 
-let judgeLoaded = false;
 let lastRefresh = 0;
 let lastEquity = [];
 
@@ -766,7 +846,7 @@ function renderOverview(d){
 }
 
 function renderChart(eq){
-  if(!eq.length){ $("chartWrap").innerHTML = '<div class="empty">暂无权益数据</div>'; return; }
+  if(!eq.length){ $("chartWrap").innerHTML = '<div class="empty">暂无权益数据</div>'; $("eqRange").textContent = "暂无权益记录 · 0 个交易日"; return; }
   const el = $("chartWrap");
   const W = Math.max(320, el.clientWidth || 860);
   const H = Math.min(260, Math.max(180, Math.round(W * 0.24)));
@@ -819,10 +899,12 @@ function renderPositions(pos){
   const totalPnl = pos.reduce((a,p)=>a+(p.pnl||0),0);
   $("posRt").textContent = pos.length + " 只 · 浮动盈亏合计 " + (totalPnl>=0?"+":"") + fmt(totalPnl,0) + " 元";
   const tb = $("posTable").querySelector("tbody");
-  if(!pos.length){ tb.innerHTML = '<tr><td colspan="11" class="empty">当前无持仓</td></tr>'; return; }
+  if(!pos.length){ tb.innerHTML = '<tr><td colspan="12" class="empty">当前无持仓</td></tr>'; return; }
   const maxAbs = Math.max(...pos.map(p=>Math.abs(p.pnl_pct||0)), 1);
   tb.innerHTML = pos.map(p => {
     const cls = pctCls(p.pnl_pct);
+    const curR = (p.stop_loss && p.stop_loss > 0 && p.buy_price > p.stop_loss)
+      ? ((p.last_price - p.buy_price) / (p.buy_price - p.stop_loss)) : null;
     const legs = (p.leg1_done?"L1 ":"") + (p.leg2_done?"L2":"");
     const barW = Math.min(100, Math.abs(p.pnl_pct||0)/maxAbs*100);
     const bd = (p.buy_date||"").replace(/-/g,"-").slice(5);
@@ -839,6 +921,7 @@ function renderPositions(pos){
       <td class="num ${cls}">${p.pnl===null?"—":(p.pnl>0?"+":"")+fmt(p.pnl,0)}</td>
       <td class="num ${cls} pctcell"><span>${p.pnl_pct===null?"—":(p.pnl_pct>0?"+":"")+fmt(p.pnl_pct,2)+"%"}</span>
         <i class="bar ${cls}" style="width:${barW}%"></i></td>
+      <td class="num ${curR!=null ? pctCls(curR) : ''}">${curR!=null ? fmt(curR,2)+"R" : "—"}</td>
       <td class="num stopcol">${fmt(p.stop_loss,2)}</td>
       <td class="num" style="${p.stop_dist_pct!==null && p.stop_dist_pct<=0.5 ? 'color:#ff9d9d;font-weight:600' : 'color:var(--muted)'}">${p.stop_dist_pct===null?"—":sign(p.stop_dist_pct,2)+"%"}</td>
       <td class="num muted">${bd||"—"}</td>
@@ -873,13 +956,20 @@ function renderActivity(d){
 
   const sk = $("skipTable").querySelector("tbody");
   const skips = d.skips || [];
-  $("skipRt").textContent = "当日 " + skips.length + " 条";
-  sk.innerHTML = skips.length ? skips.map(s => `<tr>
+  const counts = {};
+  skips.forEach(s => { const z = reasonZh(s.reason); counts[z] = (counts[z]||0)+1; });
+  const top = Object.entries(counts).sort((a,b)=>b[1]-a[1]).slice(0,5);
+  $("skipRt").textContent = "当日 " + skips.length + " 条 · 主因 " + (top[0] ? top[0][0] + " (" + top[0][1] + ")" : "—");
+  const line = s => `<tr>
       <td><span class="name">${esc(s.name)}</span><span class="code"> ${esc(s.code)}</span></td>
       <td style="font-size:11.5px;color:var(--fg-2);text-align:left" title="${esc(s.strategies || '')}">${esc(strategyZh(s.strategies, s.strategy_names))}</td>
       <td class="num">${fmt(s.score,1)}</td>
       <td style="text-align:left;color:#ffc46b;font-size:11.5px" title="${esc(s.reason || '')}">${esc(reasonZh(s.reason))}</td>
-    </tr>`).join("") : '<tr><td colspan="4" class="empty">当日无拦截记录</td></tr>';
+    </tr>`;
+  sk.innerHTML = (top.length
+    ? top.map(([k,n]) => `<tr><td colspan="3" style="text-align:left;color:var(--fg-2)">${esc(k)}</td><td class="num" style="color:#ffc46b">${n} 条</td></tr>`).join("")
+      + `<tr><td colspan="4" style="border:none;padding:4px 0"><details><summary>展开全部 ${skips.length} 条明细</summary><table class="mini">${skips.map(line).join("")}</table></details></td></tr>`
+    : '<tr><td colspan="4" class="empty">当日无拦截记录</td></tr>');
 
   const p5 = d.p5 || {};
   $("p5Rt").textContent = (p5.date || "—") + " · " + (p5.regime || "");
@@ -992,10 +1082,35 @@ function renderMarket(d){
 }
 
 /* ---------- heat ---------- */
+function heatPeriodCell(v){
+  if(v == null || Number.isNaN(Number(v))) return '<td class="num muted">—</td>';
+  const cls = pctCls(v);
+  return `<td class="num ${cls}">${sign(v, 2)}%</td>`;
+}
+
+function renderHeatTable(tableId, rows, intraday, emptyText){
+  const tb = $(tableId).querySelector("tbody");
+  if(!rows || !rows.length){ tb.innerHTML = `<tr><td colspan="4" class="empty">${emptyText}</td></tr>`; return; }
+  const sMax = Math.max(1, ...rows.map(s => Math.abs(s.pct_w || 0)));
+  tb.innerHTML = rows.map(s => {
+    const cls = pctCls(s.pct_w);
+    const w = Math.round(Math.abs(s.pct_w || 0) / sMax * 100);
+    const lu = (intraday && s.limit_up) ? `<span class="code"> 涨停${s.limit_up}</span>` : "";
+    const amt = (s.amount_yi != null) ? ` · ${fmt(s.amount_yi, 1)}亿` : "";
+    return `<tr>
+      <td>${esc(s.name)}<span class="code"> ${s.n}只${amt}</span>${lu}</td>
+      <td class="num ${cls}"><div class="barsrow"><span class="sbar"><i class="${cls}" style="width:${w}%"></i></span>${sign(s.pct_w, 2)}%</div></td>
+      ${heatPeriodCell(s.pct_5d)}
+      ${heatPeriodCell(s.pct_21d)}
+    </tr>`;
+  }).join("");
+}
+
 function renderHeat(d){
   if(!d || !d.ok){
-    $("sectorTable").querySelector("tbody").innerHTML = `<tr><td colspan="3" class="err">${esc((d && d.error) || '不可用')}</td></tr>`;
-    $("hotTable").querySelector("tbody").innerHTML = '<tr><td colspan="3" class="empty">—</td></tr>';
+    const msg = esc((d && d.error) || '不可用');
+    $("sectorBestTable").querySelector("tbody").innerHTML = `<tr><td colspan="4" class="err">${msg}</td></tr>`;
+    $("sectorWorstTable").querySelector("tbody").innerHTML = `<tr><td colspan="4" class="err">${msg}</td></tr>`;
     return;
   }
   const intraday = d.source === "intraday";
@@ -1009,32 +1124,21 @@ function renderHeat(d){
     rt = "上一交易日收盘口径 · as_of " + (d.as_of || "—") + "（收盘后自动切换为盘中口径）";
   }
   $("heatRt").textContent = rt;
-  const sec = (d.sectors || []).slice(0, 12);
-  const sMax = Math.max(1, ...sec.map(s => Math.abs(s.pct_w || 0)));
-  $("sectorTable").querySelector("tbody").innerHTML = sec.length ? sec.map(s => {
-    const cls = pctCls(s.pct_w);
-    const w = Math.round(Math.abs(s.pct_w || 0) / sMax * 100);
-    const lu = (intraday && s.limit_up) ? `<span class="code"> 涨停${s.limit_up}</span>` : "";
-    return `<tr>
-      <td>${esc(s.name)}<span class="code"> ${s.n}只</span>${lu}</td>
-      <td class="num ${cls}"><div class="barsrow"><span class="sbar"><i class="${cls}" style="width:${w}%"></i></span>${sign(s.pct_w, 2)}%</div></td>
-      <td class="num">${fmt(s.amount_yi, 1)}</td>
-    </tr>`;
-  }).join("") : '<tr><td colspan="3" class="empty">无板块数据</td></tr>';
-  const hot = (d.hot_stocks || []);
-  $("hotTable").querySelector("tbody").innerHTML = hot.length ? hot.map(h => {
-    const cls = pctCls(h.pct);
-    return `<tr>
-      <td>${esc(h.name)}<span class="code"> ${esc(h.code)}</span></td>
-      <td class="num ${cls}">${sign(h.pct, 2)}%</td>
-      <td class="num">${fmt(h.amount_yi, 1)}</td>
-    </tr>`;
-  }).join("") : '<tr><td colspan="3" class="empty">无数据</td></tr>';
+  const all = (d.sectors || []);
+  let best = (d.sectors_best && d.sectors_best.length) ? d.sectors_best : all.slice(0, 6);
+  let worst = (d.sectors_worst && d.sectors_worst.length)
+    ? d.sectors_worst
+    : (all.length > 6 ? all.slice(-6).reverse() : []);
+  renderHeatTable("sectorBestTable", best, intraday, "无板块数据");
+  renderHeatTable("sectorWorstTable", worst, intraday, "板块数量不足，暂无最弱排序");
   const cf = d.capital_flow || {};
   const cfTxt = cf.available ? "资金流已接入" : ("资金流：" + (cf.reason || "数据源缺失"));
-  const srcTxt = intraday
-    ? "行业热度 = 各行业成交额前列个股的实时涨跌加权（每 10 分钟刷新，抽样口径、非全市场全量）；热股 = 实时成交额前 10"
-    : "行业热度 = 上一交易日全市场市值加权（收盘后同步 daily_data 才会更新）；热股 = 当日成交额前 10";
+  const win = d.period_window || {week: 5, month: 21};
+  const srcTxt = (intraday
+    ? "板块今日 = 各行业成交额前列个股的实时涨跌加权（每 10 分钟刷新，抽样口径、非全市场全量）"
+    : "板块今日 = 上一交易日全市场市值加权（收盘后同步 daily_data 才会更新）")
+    + "；近1周/近1月 = 行业市值加权日收益累乘（收盘口径，截至 " + (d.period_as_of || d.as_of || "—") + "，"
+    + win.week + " / " + win.month + " 个交易日，盘中不含今日）";
   $("heatNotice").textContent = srcTxt + " · " + cfTxt;
 }
 
@@ -1045,38 +1149,222 @@ function renderNews(d){
     return;
   }
   const ev = d.events || [];
-  let rt = "宏观/政策/行业 · " + ev.length + " 条 · 已剔除个股研报";
-  $("newsRt").textContent = rt;
-  $("newsList").innerHTML = ev.length ? ev.map(e => {
+  const top = ev.slice(0, 5);
+  const rest = ev.slice(5);
+  $("newsRt").textContent = "重要 " + top.length + " / 共 " + ev.length + " 条 · 按重要性排序";
+  const line = e => {
     const tier = e.impact === "重大" ? "major" : (e.impact === "一般" ? "normal" : "noise");
     const t = String(e.published_at || "").slice(5, 16);
     const cat = e.category ? `<span class="badge-cat">${esc(e.category)}</span>` : "";
-    return `<div class="news"><span class="t">${esc(t)}</span>${cat}<span class="impactB ${tier}">${esc(e.impact || '')}</span><span class="ti">${esc(e.title)}</span></div>`;
-  }).join("") : '<div class="empty">暂无宏观/政策/行业情报（A1 覆盖随轮询累积）</div>';
+    const imp = (e.importance != null) ? `<span class="badge">${fmt(e.importance,0)}</span>` : "";
+    return `<div class="news"><span class="t">${esc(t)}</span>${cat}<span class="impactB ${tier}">${esc(e.impact || '')}</span>${imp}<span class="ti">${esc(e.title)}</span></div>`;
+  };
+  $("newsList").innerHTML = (top.length ? top.map(line).join("") : '<div class="empty">暂无情报</div>')
+    + (rest.length ? `<details><summary>展开其余 ${rest.length} 条</summary>${rest.map(line).join("")}</details>` : "");
 }
 
-/* ---------- agent ---------- */
-function renderAgent(d){
+/* ---------- diag (R1 DB + R3 Agent) ---------- */
+function renderDiag(db, ag){
+  if(db && db.ok){
+    const m = db.metrics || db;
+    const set = (id, v) => { if($(id)) $(id).textContent = v ?? "—"; };
+    set("dbWaitAvg", m.wait_avg_ms); set("dbWaitMax", m.wait_max_ms);
+    set("dbPending", m.pending); set("dbTxAvg", m.tx_avg_ms); set("dbTxMax", m.tx_max_ms);
+    set("dbSlow", m.slow_writes); set("dbRetry", m.lock_retries);
+    set("dbMain", m.main_mb); set("dbWal", m.wal_mb); set("dbSnap", m.snapshot_mb);
+  }
+  if(ag && ag.ok){
+    const u = ag.usage || {};
+    if($("agentCalls")) $("agentCalls").textContent = u.calls ?? "—";
+    if($("agentTokens")) $("agentTokens").textContent = u.tokens ?? "—";
+    if($("agentQuiz")) $("agentQuiz").textContent = u.last_quiz_at ?? "—";
+    if($("agentSummary")) $("agentSummary").textContent = ag.summary || "Agent 仅提供只读研究建议，不改闸门与仓位";
+  }
+}
+
+/* ---------- NEW: risk / exit / cost / passport / attribution ---------- */
+function statCard(k, v, s, cls){
+  return `<div class="mini-stat"><div class="k">${esc(k)}</div><div class="v num ${cls || ''}">${v}</div>${s ? `<div class="s">${esc(s)}</div>` : ''}</div>`;
+}
+
+function renderHealthBadge(pp){
+  const el = $("healthBadge");
+  if(!el || !pp) return;
+  const rt = pp.realtime || null;
+  if(rt && rt.observation_ok){
+    const gateTxt = pp.allow_buy ? "门禁可交易" : (pp.gate_pending ? "门禁待落库" : "门禁拦截");
+    el.className = "health-badge" + (pp.allow_buy ? "" : " warn");
+    el.innerHTML = `<span class="dot"></span> 实时 ${esc(rt.quote_ts || "—")} · 覆盖 ${fmt((rt.coverage_ratio||0)*100,1)}% · ${gateTxt}`;
+  } else if(!pp.ok || pp.stale || !pp.allow_buy){
+    el.className = "health-badge " + (pp.gate_pending ? "warn" : "bad");
+    const tail = pp.gate_pending ? "待当日落库 · 买入闸门未放行" : "滞后 " + (pp.lag_biz_days ?? "?") + " 日 · 禁止依赖";
+    el.innerHTML = `<span class="dot"></span> 数据 ${pp.trade_date || "缺失"} · ${tail}`;
+  } else {
+    el.className = "health-badge";
+    el.innerHTML = `<span class="dot"></span> 数据 ${esc(pp.trade_date)} · 可交易`;
+  }
+  el.title = `门禁护照 ${pp.trade_date || "—"} / 今天 ${pp.today || "—"} / 覆盖率 ${pp.coverage_ratio ?? "—"} / 权限 ${pp.permission || "—"} / 原因 ${(pp.reasons || []).join("; ")}`
+    + (rt ? ` | 实时观测 ${rt.trade_date || "—"} ${rt.quote_ts || "—"} 覆盖 ${(rt.coverage_ratio||0)*100}%` : "");
+}
+
+function renderRisk(d){
   if(!d || !d.ok){
-    $("agentStatusRow").innerHTML = '<span class="astat downgraded">不可用</span>';
+    $("riskStats").innerHTML = `<div class="mini-stat"><div class="v err">${esc(d && d.error || "不可用")}</div></div>`;
     return;
   }
-  const st = d.status || {};
-  const labels = {active: "在线", provisional: "provisional", downgraded: "已降级"};
-  $("agentStatusRow").innerHTML = ["A1", "A2", "A3"].map(a => {
-    const s = st[a] || {};
-    const stt = s.status || "未评估";
-    return `<span class="astat ${esc(stt)}">${a} · ${esc(labels[stt] || stt)}</span>`;
-  }).join("");
+  window.__exitPlan = d.exit_plan || [];
+  hideIfEmpty("cardExit", !window.__exitPlan.length);
+  $("riskRt").textContent = `现金 ${fmt(d.cash_pct,1)}% · 仓位 ${fmt(d.position_pct,1)}% · 风险热度 ${fmt(d.risk_heat_pct,1)}%`;
+  $("riskStats").innerHTML = [
+    statCard("现金占比", fmt(d.cash_pct,1) + "%", "现金 " + fmt(d.cash/10000,1) + " 万"),
+    statCard("仓位使用率", fmt(d.position_pct,1) + "%", "市值 " + fmt(d.market_value/10000,1) + " 万"),
+    statCard("风险热度", fmt(d.risk_heat_pct,1) + "%", "组合在险 / 总资产"),
+    statCard("最大单票", fmt(d.max_single_pct,1) + "%", "前3票 " + fmt(d.top3_pct,1) + "%"),
+    statCard("前3行业", fmt(d.industry_top3_pct,1) + "%", "共 " + (d.industry_count || 0) + " 个行业"),
+    statCard("临近止损", (d.near_stop_count || 0) + " 只", "浮亏 " + (d.losing_count || 0) + " 只",
+             (d.near_stop_count || 0) > 0 ? "down" : ""),
+  ].join("");
+  const inds = d.industries || [];
+  $("riskIndTable").querySelector("tbody").innerHTML = inds.length ? inds.map(x =>
+    `<tr><td>${esc(x.industry)}</td><td class="num">${fmt(x.market_value/10000,1)}</td><td class="num">${fmt(x.pct_of_asset,2)}%</td></tr>`
+  ).join("") : '<tr><td colspan="3" class="empty">当前无持仓</td></tr>';
+  $("riskNotice").textContent = `风险热度 = 持仓在险总额 / 总资产；现金占比高 = 策略空转，风险热度高 = 组合超载。`;
+  renderHealthBadge(d.passport);
+  renderPassport(d);
+  renderBreadth(d.breadth);
+}
+
+function renderExit(d){
+  if(!d || !d.ok) return;
+  const rows = d.exit_plan || [];
+  $("exitRt").textContent = rows.length + " 只 · R倍数 / 腿价 / 保本价";
+  const tb = $("exitTable").querySelector("tbody");
+  tb.innerHTML = rows.length ? rows.map(p => {
+    const rcls = p.r_multiple != null ? (p.r_multiple >= 0 ? "up" : "down") : "";
+    const dcls = (p.stop_dist_pct != null && p.stop_dist_pct <= 1.0) ? "down" : "";
+    return `<tr>
+      <td>${esc(p.name)}<span class="code"> ${esc(p.code)}</span></td>
+      <td class="num ${rcls}">${p.r_multiple != null ? fmt(p.r_multiple,2) + "R" : "—"}</td>
+      <td class="num ${dcls}">${fmt(p.stop_dist_pct,2)}%</td>
+      <td class="num">${fmt(p.stop_loss_price,2)}</td>
+      <td class="num">${p.leg1_done ? "已卖" : fmt(p.leg1_price,2)}</td>
+      <td class="num">${p.leg2_done ? "已卖" : fmt(p.leg2_price,2)}</td>
+      <td class="num">${fmt(p.breakeven_price,2)}</td>
+      <td class="num">${fmt(p.stop_width_pct,2)}%</td>
+      <td class="num">${fmt(p.atr_pct,2)}%</td>
+      <td><span class="badge ${p.leg1_done ? 'ok' : ''}">腿1</span> <span class="badge ${p.leg2_done ? 'ok' : ''}">腿2</span></td>
+    </tr>`;
+  }).join("") : '<tr><td colspan="10" class="empty">当前无持仓</td></tr>';
+}
+
+function renderCost(d){
+  if(!d || !d.ok){
+    $("costStats").innerHTML = `<div class="mini-stat"><div class="v err">${esc(d && d.error || "不可用")}</div></div>`;
+    return;
+  }
+  const f = d.fee || {}, q = d.quality || {}, s = d.slippage || {};
+  $("costRt").textContent = `累计费用 ${fmt(f.total,0)} 元 · 成交 ${(f.buy_n||0)+(f.sell_n||0)} 笔 · 样本 ${q.n||0}`;
+  $("costStats").innerHTML = [
+    statCard("累计总费用", fmt(f.total,0) + " 元", "佣金 " + fmt(f.commission,0) + " / 印花 " + fmt(f.stamp_tax,0)),
+    statCard("费用 / 已实现", f.fee_to_pnl_pct != null ? fmt(f.fee_to_pnl_pct,1) + "%" : "—", "成本占收益比"),
+    statCard("累计换手", f.turnover_x != null ? fmt(f.turnover_x,2) + " 倍" : "—", "双边成交额 / 初始本金"),
+    statCard("平均绝对滑点", s.avg_abs_pct != null ? fmt(s.avg_abs_pct,3) + "%" : "—", "样本 " + (s.n||0) + " 笔"),
+  ].join("");
+  $("qualityStats").innerHTML = [
+    statCard("胜率", q.win_rate_pct != null ? fmt(q.win_rate_pct,1) + "%" : "—", "样本 " + (q.n||0) + (q.sample_ok ? "" : "（不足20）")),
+    statCard("盈亏比 PF", fmt(q.profit_factor,2), q.sample_ok ? "" : "样本不足"),
+    statCard("期望 / 笔", fmt(q.avg_pnl,0) + " 元", "平均 " + fmt(q.avg_pnl_pct,2) + "%"),
+    statCard("平均 R", q.avg_r != null ? fmt(q.avg_r,2) + "R" : "—", "平均持有 " + fmt(q.avg_hold_days,1) + " 日"),
+    statCard("最大连亏", (q.max_consec_losses || 0) + " 笔", "连续亏损"),
+    statCard("MFE 捕获", q.avg_mfe_capture_pct != null ? fmt(q.avg_mfe_capture_pct,1) + "%" : "—",
+             "均MFE " + fmt(q.avg_mfe_pct,2) + "% / 均MAE " + fmt(q.avg_mae_pct,2) + "%"),
+  ].join("");
+  $("costNotice").textContent = "费用/滑点/盈亏均为含费悲观口径；MFE 捕获率 = 实际收益 ÷ 持仓期最大浮盈，衡量「买对但没吃到」的程度。";
+}
+
+function renderBreadth(b){
+  const box = $("breadthStats");
+  if(!box) return;
+  const head = $("breadthHead");
+  if(!b || !b.ok){ box.innerHTML = '<div class="mini-stat"><div class="k">市场宽度不可用</div></div>'; return; }
+  const rtTag = b.realtime ? `实时 ${esc(b.quote_ts || "—")} · 覆盖 ${fmt((b.coverage||0)*100,1)}%` : `收盘 ${esc(b.as_of || "—")} · daily_data`;
+  if(head) head.textContent = "市场宽度 · " + rtTag;
+  const ladderTxt = Object.entries(b.ladder_dist || {}).map(([k,v]) => k + "板×" + v).join(" · ");
+  box.innerHTML = [
+    statCard("涨停", (b.limit_up || 0) + " 家", "封板率 " + fmt(b.seal_rate_pct,1) + "%", "up"),
+    statCard("跌停", (b.limit_down || 0) + " 家", "炸板 " + (b.broken_board || 0) + " 家", "down"),
+    statCard("最高连板", (b.max_ladder || 0) + " 板", ladderTxt || "连板梯队"),
+    statCard("昨涨停今溢价", b.yesterday_limit_up_premium_pct != null ? sign(b.yesterday_limit_up_premium_pct,2) + "%" : "—", "赚钱效应"),
+    ...(b.realtime && b.avg_pct != null ? [statCard("全市场均涨幅", sign(b.avg_pct,2) + "%", "实时中位数参考")] : []),
+  ].join("");
+}
+
+function renderPassport(d){
+  if(!d || !d.ok) return;
+  const pp = d.passport || {};
+  const rt = pp.realtime || null;
+  const rtHead = $("rtPassportHead"), rtBox = $("rtPassportStats");
+  if(rtHead && rtBox){
+    rtHead.style.display = rt ? "block" : "none";
+    rtBox.innerHTML = rt ? [
+      statCard("实时日期", esc(rt.trade_date || "—"), "腾讯行情 · 全市场"),
+      statCard("最新报价", esc(rt.quote_ts || "—"), rt.age_sec != null ? ("延迟 " + rt.age_sec + " 秒") : "—"),
+      statCard("实时覆盖", rt.coverage_ratio != null ? fmt(rt.coverage_ratio*100,2) + "%" : "—",
+               (rt.covered_count || 0) + "/" + (rt.universe_count || 0)),
+      statCard("观测质量", esc(rt.quality_status || "—"), rt.observation_ok ? "实时观测正常" : "观测异常"),
+    ].join("") : "";
+  }
+  $("passportRt").textContent = rt
+    ? `实时观测 ${rt.quote_ts || "—"} · 门禁 ${pp.trade_date || "—"} ${pp.allow_buy ? "放行" : "未放行"}`
+    : `门禁 ${pp.trade_date || "—"} · ${pp.allow_buy ? "允许买入" : "限制买入"}`;
+  $("passportStats").innerHTML = [
+    statCard("门禁数据日期", pp.trade_date || "—", "今天 " + (pp.today || "—"), pp.stale ? "warn" : ""),
+    statCard("滞后交易日", (pp.lag_biz_days ?? "—") + " 日",
+             pp.gate_pending ? "待当日落库" : (pp.stale ? "数据过期" : "新鲜"),
+             pp.gate_pending ? "warn" : (pp.stale ? "down" : "up")),
+    statCard("门禁覆盖率", pp.coverage_ratio != null ? fmt(pp.coverage_ratio*100,1) + "%" : "—",
+             (pp.covered_count || 0) + "/" + (pp.universe_count || 0)),
+    statCard("买入权限", pp.allow_buy ? "允许" : "拦截", esc(pp.permission || "—"), pp.allow_buy ? "up" : "down"),
+    statCard("质量状态", esc(pp.quality_status || "—"), esc((pp.quality_flags || []).join(",") || "无异常")),
+  ].join("");
+  const gateTxt = (pp.reasons || []).length ? "门禁护照：" + pp.reasons.join("；") : "门禁护照：数据日期、覆盖率、质量标记均为买入门禁硬前置条件。";
+  const rtTxt = rt ? "实时观测护照（腾讯行情）仅供盘中观察，不替代收盘日线门禁；" : "";
+  $("passportNotice").textContent = rtTxt + gateTxt;
+}
+
+function renderAttribution(d){
+  if(!d || !d.ok){
+    $("sleeveTable").querySelector("tbody").innerHTML = `<tr><td colspan="6" class="err">${esc(d && d.error || "不可用")}</td></tr>`;
+    return;
+  }
+  $("attrRt").textContent = `四桶归因 / 板块资金流 · as_of ${d.as_of || "—"}`;
+  const sl = d.sleeves || [];
+  $("sleeveTable").querySelector("tbody").innerHTML = sl.length ? sl.map(x =>
+    `<tr><td>${esc(x.sleeve)}</td><td class="num">${x.n_trades}</td><td class="num ${pctCls(x.realized_pnl)}">${sign(x.realized_pnl,0)}</td>
+     <td class="num ${pctCls(x.unrealized_pnl)}">${sign(x.unrealized_pnl,0)}</td><td class="num">${fmt(x.gross_exposure/10000,1)}万</td><td class="num">${fmt(x.avg_hold_days,1)}日</td></tr>`
+  ).join("") : '<tr><td colspan="6" class="empty">暂无分桶样本</td></tr>';
+  const sf = d.sector_flow || [];
+  $("sectorFlowTable").querySelector("tbody").innerHTML = sf.length ? sf.map(x =>
+    `<tr><td>${esc(x.name)}</td><td class="num ${pctCls(x.pct_w)}">${sign(x.pct_w,2)}%</td>
+     <td class="num ${pctCls(x.main_yi)}">${sign(x.main_yi,2)}</td>
+     ${heatPeriodCell(x.pct_5d)}<td class="num">${x.rank_5d ? "#"+x.rank_5d : "—"}</td>
+     ${heatPeriodCell(x.pct_21d)}<td class="num">${x.rank_21d ? "#"+x.rank_21d : "—"}</td></tr>`
+  ).join("") : '<tr><td colspan="7" class="empty">暂无板块资金数据</td></tr>';
+  const leaders = d.sector_leaders || {};
+  const txt = Object.entries(leaders).map(([sec, arr]) =>
+    `${sec}：` + arr.map(x => `${esc(x.name)} ${sign(x.pct,2)}%`).join(" / ")
+  ).join("　｜　");
+  $("sectorLeaders").textContent = txt ? ("主力净流入 TOP3 板块领涨：" + txt) : "—";
+}
+
+/* ---------- agent legacy (no longer on main path) ---------- */
+function renderAgent(d){
+  if(!d || !d.ok) return;
   const u = d.usage || {};
   $("agentCalls").textContent = u.calls_today ?? "—";
   $("agentTokens").textContent = u.est_tokens_today != null ? fmt(u.est_tokens_today, 0) : "—";
   $("agentQuiz").textContent = d.quiz ? String(d.quiz.file || '').replace(/^quiz_|\.md$/g, "") : "—";
   const cards = d.cards || [];
-  $("agentCards").innerHTML = cards.length ? cards.map(c => {
-    const conf = c.confidence != null ? ` ${fmt(c.confidence, 2)}` : "";
-    return `<span class="cardchip">${esc(c.name || '')} ${esc(c.code || '')} · ${esc(String(c.label || '').replace('（仅研究）', ''))}${conf}</span>`;
-  }).join("") : '<span class="empty">暂无</span>';
   const sum = $("agentSummary");
   if(sum){
     if(!cards.length){ sum.textContent = "今日暂无 A1 审查卡（研究卡随轮询累积）"; }
@@ -1095,40 +1383,8 @@ function renderAgent(d){
   }
 }
 
-/* ---------- evolve ---------- */
-function renderEvolve(d){
-  if(!d || !d.ok){ $("evolveRt").textContent = "加载失败"; return; }
-  const dl = d.decision_log || {};
-  $("evTotal").textContent = dl.total ?? "—";
-  $("evEval").textContent = dl.evaluated ?? "—";
-  $("evNet").textContent = dl.avg_net_ret_pct_t3 ?? "—";
-  $("evExcess").textContent = dl.avg_excess_pct_t3 ?? "—";
-  $("evExWin").textContent = (dl.excess_win_rate_pct ?? "—") + (dl.excess_n ? ` (n=${dl.excess_n})` : "");
-  const sg = d.shadow_gate || {};
-  $("evGate").textContent = sg.status || "—";
-  $("evDays").textContent = `${sg.shadow_days ?? 0}/${sg.min_shadow_days ?? 20} (${sg.progress_pct ?? 0}%)`;
-  const ra = d.regime_advisory || {};
-  const bp = ra.base_policy || {};
-  $("evRegime").textContent = ra.regime || "—";
-  $("evCap").textContent = bp.position_cap_pct ?? "—";
-  const canApply = !!(ra.advisory && ra.advisory.can_apply);
-  $("evCan").textContent = canApply ? "是" : "否";
-  const props = (d.proposals && d.proposals.proposals) || [];
-  const tbody = $("evPropTable").querySelector("tbody");
-  tbody.innerHTML = props.length ? props.map(p =>
-    `<tr><td>${esc(p.strategy||'')}</td><td>${p.n??''}</td><td>${p.win_rate_pct??''}</td><td>${p.clamped_mult??''}</td><td>${esc(p.direction||'')}</td></tr>`
-  ).join("") : '<tr><td colspan="5" class="empty">暂无提案（样本不足或无显著偏离）</td></tr>';
-  const lastDays = sg.last_days || [];
-  const tail = lastDays.slice(-5).map(x => `${mmdd(x.date)}:${x.excess_pct ?? "—"}`).join(" · ");
-  const needDays = Math.max(0, (sg.min_shadow_days ?? 20) - (sg.shadow_days ?? 0));
-  const advice = canApply
-    ? "已满足晋级门禁：可人工确认落 override（仅覆盖文件）"
-    : (needDays > 0 ? ("继续影子观察，还差 " + needDays + " 个交易日") : "净超额未转正：继续观察，暂不晋级");
-  $("evGateRow").textContent = `门禁：${sg.status||"—"} · 均超额 ${sg.avg_excess_pct ?? "—"}% · 近5日 ${tail || "—"} · 建议：${advice}`;
-  const token = (ra.advisory && ra.advisory.confirm_token) || "";
-  const btn = $("evApplyBtn");
-  if(btn){ btn.disabled = !token; btn.style.opacity = token ? "1" : "0.55"; btn.dataset.token = token; }
-}
+/* ---------- evolve: R2 已移除，保留空实现避免旧调用报错 ---------- */
+function renderEvolve(){ /* no-op */ }
 
 /* ---------- db ---------- */
 function renderDb(d){
@@ -1226,32 +1482,84 @@ function renderXray(state){
   if(rt) rt.textContent = (mk.realtime && mk.realtime.ok) ? ("实时 " + (mk.realtime.quote_ts || "")) : "市场脉搏 / 持仓体检 / 今日动作";
 }
 
-/* ---------- main loop ---------- */
-async function loadAll(){
+/* ---------- O1 分频刷新 + O5 折叠记忆/空卡隐藏 + 懒加载 ---------- */
+const SCHED = {fast: 10000, med: 60000, slow: 300000};
+const CLS_KEY = "xj_collapse_v1";
+let stCache = {}, ovCache = {}, actCache = {}, mkCache = {};
+let judgeLoaded = false, diagLoaded = false;
+const loaded = new Set();
+
+function loadCollapseState(){
   try{
-    const [s, o, a, mk, ht, nw, ag, ev, db] = await Promise.all([
-      api("/api/status"), api("/api/overview"), api("/api/activity"),
-      api("/api/market"), api("/api/heat"), api("/api/news"), api("/api/agent"), api("/api/evolve"), api("/api/db")
-    ]);
-    renderStatus(s);
-    renderOverview(o);
-    renderActivity(a);
-    renderMarket(mk);
-    renderHeat(ht);
-    renderNews(nw);
-    renderAgent(ag);
-    renderEvolve(ev);
-    renderDb(db);
-    renderXray({o, mk, act: a});
-    if (s && s.now) $("asof").textContent = "数据 as_of " + s.now;
-    if(!$("cardJudge").classList.contains("collapsed") && !judgeLoaded){
-      const j = await api("/api/judge");
-      renderJudge(j);
-      judgeLoaded = true;
-    }
-  }catch(e){
-    console.error(e);
+    const saved = JSON.parse(localStorage.getItem(CLS_KEY) || "{}");
+    document.querySelectorAll(".card").forEach(c => {
+      if(Object.prototype.hasOwnProperty.call(saved, c.id)){
+        c.classList.toggle("collapsed", !!saved[c.id]);
+      }
+    });
+  }catch(e){}
+}
+function saveCollapseState(card){
+  try{
+    const saved = JSON.parse(localStorage.getItem(CLS_KEY) || "{}");
+    saved[card.id] = card.classList.contains("collapsed");
+    localStorage.setItem(CLS_KEY, JSON.stringify(saved));
+  }catch(e){}
+}
+
+function hideIfEmpty(id, empty){
+  const el = $(id);
+  if(!el) return;
+  el.classList.toggle("empty-hidden", !!empty);
+}
+
+async function loadFast(){
+  const [s, o, ht, rk] = await Promise.all([
+    api("/api/status"), api("/api/overview"), api("/api/heat"), api("/api/risk")
+  ]);
+  stCache = s || {}; ovCache = o || {};
+  renderStatus(s); renderOverview(o); renderHeat(ht); renderRisk(rk);
+  if(s && s.now) $("asof").textContent = "数据 as_of " + s.now;
+  loaded.add("fast");
+}
+
+async function loadMed(){
+  const [a, mk, cs, at] = await Promise.all([
+    api("/api/activity"), api("/api/market"), api("/api/cost"), api("/api/attribution")
+  ]);
+  actCache = a || {}; mkCache = mk || {};
+  renderActivity(a); renderMarket(mk); renderCost(cs); renderAttribution(at);
+  renderXray({o: ovCache, mk: mkCache, act: actCache});
+  hideIfEmpty("cardExit", !(rkPlan() || []).length);
+  hideIfEmpty("cardAttribution", !((at && at.sleeves && at.sleeves.length) || (at && at.sector_flow && at.sector_flow.length)));
+  loaded.add("med");
+}
+function rkPlan(){ /* 退出计划由 /api/risk 给出，缓存到 hidden 属性 */ return window.__exitPlan || []; }
+
+async function loadSlow(){
+  const [nw, db, ag] = await Promise.all([
+    api("/api/news"), api("/api/db"), api("/api/agent")
+  ]);
+  renderNews(nw); renderDiag(db, ag); renderAgent(ag);
+  hideIfEmpty("cardDiag", !(db && db.ok) && !(ag && ag.ok));
+  if(!$("cardJudge").classList.contains("collapsed") && !judgeLoaded){
+    renderJudge(await api("/api/judge")); judgeLoaded = true;
   }
+  loaded.add("slow");
+}
+
+async function ensureCardLoaded(card){
+  const id = card.id;
+  if(id === "cardJudge" && !judgeLoaded){
+    renderJudge(await api("/api/judge")); judgeLoaded = true;
+  } else if(id === "cardDiag" && !diagLoaded){
+    const [db, ag] = await Promise.all([api("/api/db"), api("/api/agent")]);
+    renderDiag(db, ag); renderAgent(ag); diagLoaded = true;
+  }
+}
+
+async function loadAll(){
+  await Promise.allSettled([loadFast(), loadMed(), loadSlow()]);
   lastRefresh = Date.now();
 }
 
@@ -1260,15 +1568,14 @@ function tickClock(){
   $("clock").textContent = n.toLocaleTimeString("zh-CN", {hour12:false});
 }
 
-/* card collapse */
+/* card collapse + O5 折叠记忆 + 懒加载 */
+loadCollapseState();
 document.querySelectorAll(".card > h2").forEach(h => {
   h.addEventListener("click", () => {
     const card = h.parentElement;
     card.classList.toggle("collapsed");
-    if(card.id === "cardJudge" && !card.classList.contains("collapsed") && !judgeLoaded){
-      judgeLoaded = false;
-      api("/api/judge").then(j => { renderJudge(j); judgeLoaded = true; }).catch(()=>{});
-    }
+    saveCollapseState(card);
+    if(!card.classList.contains("collapsed")) ensureCardLoaded(card);
   });
 });
 const origNote = $("caliberNote").innerHTML;
@@ -1291,8 +1598,10 @@ window.addEventListener("resize", () => {
 });
 
 tickClock(); setInterval(tickClock, 1000);
-loadAll();
-setInterval(loadAll, 15000);
+Promise.allSettled([loadFast(), loadMed(), loadSlow()]);
+setInterval(() => Promise.allSettled([loadFast()]), SCHED.fast);
+setInterval(() => Promise.allSettled([loadMed()]), SCHED.med);
+setInterval(() => Promise.allSettled([loadSlow()]), SCHED.slow);
 </script>
 </body>
 </html>

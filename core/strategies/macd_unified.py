@@ -28,7 +28,7 @@ MACD 口径统一层
   2) 列名不存在
      macd_diff / macd_dea 这两个列名【在生产 daily_data 里根本不存在】
      （只有 macd / macd_signal / macd_hist 三列）。
-     core/strategies/strat_p2_auction.py:103、strat_p3_intraday.py:322、
+     strat_p3_intraday.py:322、
      strat_p4_tail.py:296 全部用 macd_diff / macd_dea 判定，
      取不到 → 两侧都得 0.0 → 0.0 > 0.0 恒为 False
      → 这三处的「MACD 强势」加分项【永远不成立】，恒定失效。

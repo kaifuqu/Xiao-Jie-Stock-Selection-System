@@ -290,10 +290,3 @@ def test_bars_normalize_date():
     assert bars.normalize_date("2026-12-17") == "2026-12-17"
     assert bars.normalize_date("20261217") == "2026-12-17"
     assert bars.normalize_date("2026-12-17 00:00:00") == "2026-12-17"
-
-
-# ------------------------------------------------------------------ p6 import
-def test_p6_module_importable():
-    from core.midterm import p6
-    assert callable(p6.build_p6_candidates)
-    assert isinstance(p6.DEFAULT_OUT_DIR, str)

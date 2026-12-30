@@ -5,7 +5,6 @@
   · P3：10:30–14:29
   · P4：14:30–14:56（14:57 起不追买）
   · P5：次日 09:35 验证后至 10:29；验证不可用 09:45 起兜底
-  · P6：次日 09:26–10:29（中线必须已回踩触发，长线为因子选股）
   · 所有买入/卖出成交均走企微推送调用链
 """
 import json
@@ -119,7 +118,7 @@ def test_p3_after_1429_is_not_bought_and_queue_is_cleared(iso_db):
     cfg = _cfg()
     with patch("core.paper_trading.store.now_bj", lambda: _at(9, 45)):
         engine.on_signals("p3", [_sig()], cfg=cfg)
-    # 当日 14:29 后窗口结束：P3 为日内信号，次日不再补买（只有 P5/P6 保留跨日重试）。
+    # 当日 14:29 后窗口结束：P3 为日内信号，次日不再补买（只有 P5 保留跨日重试）。
     with patch("core.paper_trading.store.now_bj", lambda: _at(14, 31)):
         out = engine._execute_pending_generic(
             cfg=cfg, price_map={"600900": 10.10}, now_bj=_at(14, 31)
@@ -141,7 +140,8 @@ def test_p3_chase_guard_still_applies_inside_window(iso_db):
     with patch("core.paper_trading.store.now_bj", lambda: _at(9, 26)):
         engine.on_signals("p3", [_sig()], cfg=cfg)
 
-    with patch("core.paper_trading.store.now_bj", lambda: _at(14, 29)):
+    with patch("core.paper_trading.store.now_bj", lambda: _at(14, 29)), \
+         patch("data.api_fetcher.fetch_realtime_batch", lambda codes: {}):
         out = engine._execute_pending_generic(
             cfg=cfg, price_map={"600900": 10.50}, now_bj=_at(14, 29)
         )
@@ -237,23 +237,14 @@ def test_p5_validation_confirmed_buys_at_0935_window(iso_db, monkeypatch):
     assert _positions()[0]["entry_phase"] == "p5_validation_0935_1029"
 
 
-def test_p6_next_day_open_executes_before_1030(iso_db):
+def test_retired_p6_pool_rejected(iso_db):
     from core.paper_trading import engine
 
     cfg = _cfg()
-    with patch("core.paper_trading.store.now_bj", lambda: _at(20, 10)):
-        out = engine._queue_pending_generic(
-            "p6_midterm", [engine.parse_signal_row(_sig())], cfg=cfg
-        )
-    assert int(out.get("pending") or 0) == 1, out
-
-    with patch("core.paper_trading.store.now_bj", lambda: _at(9, 26, day=22)):
-        out = engine._execute_pending_generic(
-            cfg=cfg, price_map={"600900": 10.15}, now_bj=_at(9, 26, day=22)
-        )
-    assert int(out.get("executed") or 0) == 1, out
-    pos = _positions()
-    assert pos and pos[0]["entry_phase"] == "open_0926_1029", pos
+    out = engine.on_signals("p6_midterm", [_sig()], cfg=cfg)
+    assert out.get("reason") == "INVALID_POOL", out
+    assert not _positions()
+    assert not _pending()
 
 
 def test_p5_p6_missed_window_retries_next_trading_day_not_dropped(iso_db, monkeypatch):

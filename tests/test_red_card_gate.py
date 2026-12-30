@@ -56,13 +56,13 @@ def test_parse_ids_none_and_empty():
     ("P5-05A", "P5-07"),   # 趋势结构
     ("P5-05B", "P5-08"),   # 趋势质量
     ("P5-05C", "P5-09"),   # 趋势确认
-    ("P5-13B", "P5-18"),   # 均线发散起点（统计最差之一，旧代码漏拦）
-    ("P5-13C", "P5-19"),   # 均线发散确认（全表最差，旧代码漏拦）
+    ("P5-13B", "P5-17"),   # 均线发散起点（统计最差之一，旧代码漏拦）
+    ("P5-13C", "P5-18"),   # 均线发散确认（全表最差，旧代码漏拦）
     ("P5-12A", "P5-15"),   # 箱体突破
-    ("P5-12B", "P5-16"),   # 箱体回踩
+    ("P5-12B", "P5-25"),   # 箱体回踩
     ("P5-08", "P5-13"),    # 裸 08：旧=超级中军点火
     ("P5-20", "P5-14"),    # 裸 20：旧=欧奈尔趋势模板
-    ("P5-14", "P5-20"),    # 裸 14：旧=缩量分歧低吸（与新 14 对调）
+    ("P5-14", "P5-19"),    # 裸 14：旧=缩量分歧低吸（与新 14 对调）
 ])
 def test_legacy_red_id_maps_to_current(legacy, current):
     assert sg.legacy_red_id_to_current(legacy) == current
@@ -83,14 +83,14 @@ def test_era2_ids_pass_through_unchanged():
 
 def test_era3_ids_pass_through_unchanged():
     """ERA3 区间（>=20261221）的现行编号一律原样返回。"""
-    for sid in ["P5-07", "P5-08", "P5-09", "P5-13", "P5-18", "P5-19"]:
+    for sid in ["P5-07", "P5-08", "P5-09", "P5-13", "P5-17", "P5-18"]:
         assert sg.canonical_for_era(sid, "20261221") == sid
 
 
 def test_era1_bare_numbers_are_remapped():
     assert sg.canonical_for_era("P5-08", "20261110") == "P5-10"     # 旧裸08→ERA2 P5-13→ERA3 P5-10
     assert sg.canonical_for_era("P5-09", "20261110") is None        # 旧代际无09，三代链丢弃
-    assert sg.canonical_for_era("P5-13B", "20261110") is None       # 旧13B→ERA2 P5-18→ERA3 已删
+    assert sg.canonical_for_era("P5-13B", "20261110") is None       # 旧13B→ERA2 P5-17→ERA3 已删
 
 
 def test_era_boundary_is_20261117():
@@ -126,17 +126,17 @@ def gate_json(tmp_path, monkeypatch):
 
 
 def test_legacy_table_blocks_mapped_current_ids(gate_json):
-    """旧口径红牌表（含 13B/13C/裸08 碎片）→ 应拦到 P5-18/P5-19/P5-13。"""
+    """旧口径红牌表（含 13B/13C/裸08 碎片）→ 应拦到 P5-17/P5-18/P5-13。"""
     gate_json({"red_cards": [
         {"strategy_id": '"P5-13C"'},
         {"strategy_id": '"P5-13B"]'},
         {"strategy_id": '"P5-08"'},
     ]})
     ids = rcg.load_red_card_ids(force=True)
-    assert {"P5-19", "P5-18", "P5-13"}.issubset(set(ids)), sorted(ids)
+    assert {"P5-18", "P5-17", "P5-13"}.issubset(set(ids)), sorted(ids)
     # 现行信号被拦
-    assert rcg.match_red_card(["P5-19·★均线发散确认"]) == "P5-19"
-    assert rcg.match_red_card(["P5-18·★均线发散起点"]) == "P5-18"
+    assert rcg.match_red_card(["P5-18·★均线发散确认"]) == "P5-18"
+    assert rcg.match_red_card(["P5-17·★均线发散起点"]) == "P5-17"
     assert rcg.match_red_card(["P5-13·★超级中军点火"]) == "P5-13"
     # 关键回归：新裸 08（趋势质量）绝不能因为旧裸 08 的红牌而被误拦
     assert rcg.match_red_card(["P5-08·★趋势质量"]) is None
@@ -145,12 +145,12 @@ def test_legacy_table_blocks_mapped_current_ids(gate_json):
 def test_current_table_reads_directly(gate_json):
     """新口径表（strategy_id_era=current）→ 编号直接使用，不做任何折算。"""
     gate_json({"strategy_id_era": "current", "red_cards": [
+        {"strategy_id": "P5-17"},
         {"strategy_id": "P5-18"},
-        {"strategy_id": "P5-19"},
     ]})
     ids = rcg.load_red_card_ids(force=True)
-    assert set(ids) == {"P5-18", "P5-19"}, sorted(ids)
-    assert rcg.match_red_card(["P5-19·★均线发散确认"]) == "P5-19"
+    assert set(ids) == {"P5-17", "P5-18"}, sorted(ids)
+    assert rcg.match_red_card(["P5-18·★均线发散确认"]) == "P5-18"
     assert rcg.match_red_card(["P5-08·★趋势质量"]) is None
 
 
@@ -158,7 +158,7 @@ def test_missing_file_fails_open(tmp_path, monkeypatch):
     monkeypatch.setattr(rcg, "_GATE_JSON", str(tmp_path / "nope.json"))
     rcg._MEMO.update(mtime=None, ids=frozenset(), loaded_at=0.0)
     assert rcg.load_red_card_ids(force=True) == frozenset()
-    assert rcg.match_red_card(["P5-19·★均线发散确认"]) is None
+    assert rcg.match_red_card(["P5-18·★均线发散确认"]) is None
 
 
 def test_corrupt_file_fails_open(tmp_path, monkeypatch):

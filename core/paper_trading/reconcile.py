@@ -13,7 +13,10 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-POOLS = ("p5", "p3", "p4", "p6_midterm", "p6_longterm")
+POOLS = ("p5", "p3", "p4")
+
+# 当日信号、当日成交（隔夜池 P5 的成交日 ≠ 信号日，已由 pending.signal_date 关联）
+_INTRADAY_POOLS = frozenset({"p3", "p4"})
 
 
 def code6(x: Any) -> str:
@@ -59,7 +62,20 @@ def pool_stats(con: Any, d: str, pool: str) -> Optional[Dict[str, Any]]:
         if s in ("DROPPED", "EXPIRED") and dr:
             reasons[str(dr)] = reasons.get(str(dr), 0) + 1
 
-    if not pushed and not rows:
+    # 实际买入成交 = 待执行队列 EXECUTED（覆盖隔夜池）∪ 当日成交 BUY 流水（覆盖盘中直买池）
+    bought = {code6(c) for c, s, _ in rows if s == "EXECUTED"}
+    if pool in _INTRADAY_POOLS:
+        for (c,) in con.execute(
+            "SELECT code FROM paper_order WHERE side='BUY' AND pool=? "
+            "AND REPLACE(CAST(trade_date AS VARCHAR),'-','')=?",
+            [pool, d],
+        ).fetchall():
+            if c:
+                bought.add(code6(c))
+    not_enq_codes = sorted(pushed - pending_codes) if pushed else []
+    not_pushed_codes = sorted(bought - pushed)
+
+    if not pushed and not rows and not bought:
         return None
     return {
         "signal_date": d,
@@ -69,7 +85,11 @@ def pool_stats(con: Any, d: str, pool: str) -> Optional[Dict[str, Any]]:
         "n_exe": n_exe,
         "n_drop": n_drop,
         "n_open": n_open,
-        "not_enq": (len(pushed - pending_codes) if pushed else 0),
+        "n_bought": len(bought),
+        "not_enq": len(not_enq_codes),
+        "not_enq_codes": not_enq_codes[:20],
+        "not_pushed": len(not_pushed_codes),
+        "not_pushed_codes": not_pushed_codes[:20],
         "reasons": reasons,
     }
 
@@ -91,20 +111,123 @@ def to_markdown(items: List[Dict[str, Any]], title: str = "推送 vs 成交 对�
     if not items:
         lines.append("（无可对账数据）")
         return "\n".join(lines)
-    tot_not_enq = tot_open = 0
+    tot_not_enq = tot_open = tot_not_pushed = 0
     for it in items:
         d = str(it.get("signal_date") or "")
         ds = f"{d[:4]}-{d[4:6]}-{d[6:]}" if len(d) == 8 else d
-        parts = [f"推{it['n_pushed']}", f"入队{it['n_pending']}", f"成交{it['n_exe']}", f"跳过{it['n_drop']}", f"未决{it['n_open']}"]
+        parts = [f"推{it['n_pushed']}", f"入队{it['n_pending']}", f"成交{it['n_exe']}",
+                 f"买入{it.get('n_bought', it['n_exe'])}", f"跳过{it['n_drop']}", f"未决{it['n_open']}"]
         flags = []
         if it.get("n_pushed") and it.get("not_enq"):
-            flags.append(f"⚠推送未入队{it['not_enq']}")
+            flags.append(f"⚠推了没入队{it['not_enq']}")
             tot_not_enq += int(it["not_enq"])
+        if it.get("not_pushed"):
+            flags.append(f"⚠买了没推{it['not_pushed']}")
+            tot_not_pushed += int(it["not_pushed"])
         if it.get("n_open"):
             flags.append(f"⚠未决{it['n_open']}")
             tot_open += int(it["n_open"])
         tail = (" | " + " ".join(flags)) if flags else ""
         lines.append(f"- {ds}·{it['pool']}: " + "/".join(parts) + tail)
     lines.append("")
-    lines.append(f"偏差合计：推送未入队 {tot_not_enq} · 未决堆积 {tot_open}")
+    lines.append(f"偏差合计：推了没入队 {tot_not_enq} · 买了没推 {tot_not_pushed} · 未决堆积 {tot_open}")
     return "\n".join(lines)
+
+
+def detail_rows(con: Any, signal_dates: List[str], pools=POOLS) -> List[Dict[str, Any]]:
+    """逐票对账明细（推送 / 入队 / 实际成交 / 跳过原因），供 CSV 导出与看板。"""
+    import csv
+    from datetime import datetime as _dt
+
+    out: List[Dict[str, Any]] = []
+    for d in signal_dates:
+        d = str(d or "").replace("-", "")
+        for pool in pools:
+            pushed: Dict[str, Dict[str, Any]] = {}
+            for c, sc, px, sids in con.execute(
+                "SELECT regexp_replace(CAST(ts_code AS VARCHAR),'\\.?[A-Z]+$',''), "
+                "score, push_price, strategies "
+                "FROM signal_log WHERE pushed=1 AND pool=? "
+                "AND REPLACE(CAST(trade_date AS VARCHAR),'-','')=?",
+                [pool, d],
+            ).fetchall():
+                if c:
+                    pushed[code6(c)] = {"score": sc, "push_price": px, "strategies": sids}
+
+            pending: Dict[str, Dict[str, Any]] = {}
+            for c, st, dr, exe_d, exe_px in con.execute(
+                "SELECT code, status, drop_reason, executed_trade_date, executed_price "
+                "FROM paper_pending_signal WHERE signal_date=? AND pool=?",
+                [d, pool],
+            ).fetchall():
+                if c:
+                    pending[code6(c)] = {
+                        "status": st, "drop_reason": dr,
+                        "executed_trade_date": exe_d, "executed_price": exe_px,
+                    }
+
+            bought: Dict[str, Dict[str, Any]] = {}
+            for c, info in pending.items():
+                if info.get("status") == "EXECUTED":
+                    bought[c] = {
+                        "executed_trade_date": info.get("executed_trade_date"),
+                        "executed_price": info.get("executed_price"),
+                    }
+            if pool in _INTRADAY_POOLS:
+                for c, px, bd in con.execute(
+                    "SELECT code, exec_price, trade_date FROM paper_order "
+                    "WHERE side='BUY' AND pool=? "
+                    "AND REPLACE(CAST(trade_date AS VARCHAR),'-','')=?",
+                    [pool, d],
+                ).fetchall():
+                    if c:
+                        bought.setdefault(code6(c), {"executed_trade_date": bd, "executed_price": px})
+
+            for code in sorted(set(pushed) | set(pending) | set(bought)):
+                p = pushed.get(code)
+                q = pending.get(code)
+                b = bought.get(code)
+                not_enq = bool(p) and not q
+                not_pushed = bool(b) and not p
+                reason = str((q or {}).get("drop_reason") or "")
+                if not_enq and not reason:
+                    reason = "PUSHED_NOT_ENQUEUED"
+                if not_pushed and not reason:
+                    reason = "BOUGHT_NOT_PUSHED"
+                out.append({
+                    "signal_date": d,
+                    "pool": pool,
+                    "code": code,
+                    "pushed": 1 if p else 0,
+                    "enqueued": 1 if q else 0,
+                    "bought": 1 if b else 0,
+                    "status": str((q or {}).get("status") or ("BOUGHT" if b else "")),
+                    "drop_reason": reason,
+                    "not_enq": 1 if not_enq else 0,
+                    "not_pushed": 1 if not_pushed else 0,
+                    "score": (p or {}).get("score"),
+                    "push_price": (p or {}).get("push_price"),
+                    "executed_trade_date": (b or {}).get("executed_trade_date"),
+                    "executed_price": (b or {}).get("executed_price"),
+                    "strategies": (p or {}).get("strategies"),
+                })
+    return out
+
+
+def write_detail_csv(rows: List[Dict[str, Any]], path: str) -> str:
+    """把逐票对账明细写成 UTF-8-SIG CSV（不写库、不联网）。"""
+    import csv
+    import os
+
+    fields = [
+        "signal_date", "pool", "code", "pushed", "enqueued", "bought",
+        "status", "drop_reason", "not_enq", "not_pushed",
+        "score", "push_price", "executed_trade_date", "executed_price", "strategies",
+    ]
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    with open(path, "w", encoding="utf-8-sig", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
+        w.writeheader()
+        for r in rows:
+            w.writerow(r)
+    return path

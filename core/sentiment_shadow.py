@@ -2,7 +2,7 @@
 """core/sentiment_shadow.py — H1 情绪温度计 Shadow 记录（只记录，不拦截）
 
 背景：`core/market_sentiment.py` 的 8 状态 × 5 池系数表（SENTIMENT_POOL_MULTIPLIER，
-退潮期 P2/P3 打 0.6 折）此前全仓 0 个消费者 —— 情绪温度计只是"报告型"。
+退潮期 P3/P4 打 0.6 折）此前全仓 0 个消费者 —— 情绪温度计只是"报告型"。
 按既定红线（不改选股逻辑 / 不改阈值），这里先做 **Shadow 模式**：
 
   · 每次扫描结束后，计算「今天若把情绪系数接进 pass_line，会是什么状态」；
@@ -259,9 +259,8 @@ def record_sentiment_shadow(
         # 【P0-2 2026-11-30】同步覆写「latest 状态」文件，供 mock/模拟盘硬闸读取。
         _write_state_file(rec)
         logger.info(
-            "[H1-Shadow] 情绪=%s(score=%s) | P2×%.2f P3×%.2f P4×%.2f P5×%.2f | 通过数 %s（仅记录，不拦截）",
+            "[H1-Shadow] 情绪=%s(score=%s) | P3×%.2f P4×%.2f P5×%.2f | 通过数 %s（仅记录，不拦截）",
             rec["state"], rec["score"],
-            float(rec["multiplier"].get("p2", 1.0) or 1.0),
             float(rec["multiplier"].get("p3", 1.0) or 1.0),
             float(rec["multiplier"].get("p4", 1.0) or 1.0),
             float(rec["multiplier"].get("p5", 1.0) or 1.0),

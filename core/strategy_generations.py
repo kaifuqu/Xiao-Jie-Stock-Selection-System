@@ -198,13 +198,13 @@ def canonicalize_many_v3(ids: Iterable[Optional[str]], yyyymmdd: Optional[str]) 
 
 
 def red_id_to_current_v3(sid: Optional[str], trade_date: Optional[str]) -> Optional[str]:
-    """红牌 v3：按 trade_date 三代链折算（保留旧 legacy_red_id_to_current 语义）。"""
-    vals = canonicalize_many_v3([sid], trade_date or "")
+    """红牌 v4：按 trade_date 四代链折算到 ERA4 现行编号。"""
+    vals = canonicalize_many_v4([sid], trade_date or "")
     return vals[0] if vals else None
 
 
 def legacy_red_id_to_current(sid: Optional[str]) -> Optional[str]:
-    """红牌表（旧代际口径生成）里的编号 → 现行编号。
+    """红牌表（旧代际口径生成）里的编号 → ERA4 现行编号。
 
     与 canonical_for_era 的区别：不依赖日期，因为红牌表本身没有采样日期；
     旧代际语义是唯一确定的解释（该表是在旧代际数据上算出来的）。
@@ -217,8 +217,8 @@ def legacy_red_id_to_current(sid: Optional[str]) -> Optional[str]:
     if s in OLD_FAMILY_ALIASES_P5 or s in OLD_DELETED_P5:
         return None
     if s in ERA2_ONLY_P5:
-        return s
-    return OLD_TO_NEW_P5.get(s, s)
+        return to_era4(s)
+    return to_era4(OLD_TO_NEW_P5.get(s, s))
 
 
 def describe() -> str:
@@ -228,8 +228,89 @@ def describe() -> str:
     )
 
 
+# ============================================================================
+# ERA4：2026-12-29 全局审计优化后的统一编号（按因子族分组、连续无空洞）
+# 生效起始业务日：20261229（与模拟盘清零、100 万本金重置同日）
+# 总计 75 条 = P3×18 + P4×23 + P5×34（原 66 条全部保留 + 新增 9 条）
+# ============================================================================
+ERA4_START_YYYYMMDD = "20261229"
+
+ERA3_TO_ERA4_P3 = {
+    "P3-01": "P3-01", "P3-02": "P3-06", "P3-03": "P3-03", "P3-04": "P3-10",
+    "P3-05": "P3-04", "P3-06": "P3-11", "P3-07": "P3-02", "P3-08": "P3-09",
+    "P3-09": "P3-08", "P3-10": "P3-05", "P3-11": "P3-13", "P3-12": "P3-14",
+    "P3-13": "P3-15", "P3-14": "P3-12", "P3-15": "P3-07",
+    "P3-16": "P3-16", "P3-17": "P3-17", "P3-18": "P3-18",
+}
+
+ERA3_TO_ERA4_P4 = {
+    "P4-01": "P4-01", "P4-02": "P4-02", "P4-03": "P4-07", "P4-04": "P4-12",
+    "P4-05": "P4-03", "P4-06": "P4-06", "P4-07": "P4-13", "P4-08": "P4-09",
+    "P4-09": "P4-19", "P4-10": "P4-20", "P4-11": "P4-14", "P4-12": "P4-10",
+    "P4-13": "P4-04", "P4-14": "P4-11", "P4-15": "P4-15", "P4-16": "P4-17",
+    "P4-17": "P4-08", "P4-18": "P4-18", "P4-19": "P4-05", "P4-20": "P4-16",
+    "P4-21": "P4-21", "P4-22": "P4-22", "P4-23": "P4-23",
+}
+
+ERA3_TO_ERA4_P5 = {
+    "P5-01": "P5-01", "P5-02": "P5-02", "P5-03": "P5-03", "P5-04": "P5-04",
+    "P5-05": "P5-05", "P5-06": "P5-06", "P5-07": "P5-07", "P5-08": "P5-08",
+    "P5-09": "P5-09", "P5-10": "P5-10", "P5-11": "P5-11", "P5-12": "P5-12",
+    "P5-13": "P5-13", "P5-14": "P5-14", "P5-15": "P5-15",
+    "P5-16": "P5-25", "P5-17": "P5-16", "P5-18": "P5-17", "P5-19": "P5-18",
+    "P5-20": "P5-19", "P5-21": "P5-26", "P5-22": "P5-27", "P5-23": "P5-20",
+    "P5-24": "P5-21", "P5-25": "P5-22", "P5-26": "P5-23", "P5-27": "P5-24",
+    "P5-28": "P5-28", "P5-29": "P5-29", "P5-30": "P5-30", "P5-31": "P5-31",
+    "P5-32": "P5-32", "P5-33": "P5-33", "P5-34": "P5-34",
+}
+
+ERA3_TO_ERA4: Dict[str, str] = {}
+ERA3_TO_ERA4.update(ERA3_TO_ERA4_P3)
+ERA3_TO_ERA4.update(ERA3_TO_ERA4_P4)
+ERA3_TO_ERA4.update(ERA3_TO_ERA4_P5)
+
+
+def is_era4(yyyymmdd: Optional[str]) -> bool:
+    s = str(yyyymmdd or "").replace("-", "").strip()[:8]
+    if not (len(s) == 8 and s.isdigit()):
+        return True
+    return s >= ERA4_START_YYYYMMDD
+
+
+def to_era4(sid: Optional[str]) -> Optional[str]:
+    """把 ERA3 编号映射到 ERA4 统一编号（已是 ERA4 的编号原样返回）。"""
+    s = str(sid or "").strip().upper()
+    if not s:
+        return None
+    if s in ERA3_TO_ERA4:
+        return ERA3_TO_ERA4[s]
+    return s
+
+
+def canonicalize_many_v4(ids: Iterable[Optional[str]], yyyymmdd: Optional[str]) -> List[str]:
+    """四代串联折算：ERA1 → ERA2 → ERA3 → ERA4；空即丢弃。"""
+    out: List[str] = []
+    seen = set()
+    for raw in ids or ():
+        s = str(raw or "").strip().upper()
+        if not s:
+            continue
+        if is_era4(yyyymmdd):
+            cid = s
+        else:
+            v3 = canonicalize_many_v3([s], yyyymmdd)
+            cid = to_era4(v3[0]) if v3 else None
+        if cid and cid not in seen:
+            seen.add(cid)
+            out.append(cid)
+    return out
+
+
 __all__ = [
     "ERA2_START_YYYYMMDD",
+    "ERA4_START_YYYYMMDD", "ERA3_TO_ERA4", "ERA3_TO_ERA4_P3", "ERA3_TO_ERA4_P4",
+    "ERA3_TO_ERA4_P5", "is_era4", "to_era4", "canonicalize_many_v4",
+
     "ERA3_START_YYYYMMDD",
     "V35_TO_V36_P5",
     "ERA3_ONLY_P5",

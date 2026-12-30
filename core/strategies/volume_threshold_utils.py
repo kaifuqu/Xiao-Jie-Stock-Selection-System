@@ -21,7 +21,7 @@
 【集成】
   - core/strategies/p3_intraday_screener.py P3IntradayScreenerConfig.__post_init__（已落地）
   - core/strategies/p4_tail_screener.py P4TailScreenerConfig（待）
-  - core/strategies/p2_auction_screener.py P2ScreenerConfig（待）
+  - 历史 P2ScreenerConfig（已移除）
 """
 from __future__ import annotations
 

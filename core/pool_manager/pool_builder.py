@@ -1143,7 +1143,65 @@ def build_p1_pool_and_cache(stock_data_list, progress_callback=None, regime_name
     except Exception as _e_sl:
         logger.debug("[p1-signal-log] %s", _e_sl)
 
+    _emit_p1_watch_shadow(p1_pool, p1_rejected)
     return p1_pool, p1_rejected
+
+
+def _emit_p1_watch_shadow(p1_pool: List[Dict[str, Any]], p1_rejected: List[Dict[str, Any]]) -> None:
+    """q3a: 从软闸淘汰票中构建 100–150 只观察池（只读产物，不改 live 核心池）。"""
+    try:
+        import json
+        from datetime import datetime
+        from pathlib import Path
+
+        import yaml
+
+        root = Path(__file__).resolve().parents[2]
+        cfg = yaml.safe_load((root / "config.yaml").read_text(encoding="utf-8")) or {}
+        p1_cfg = ((cfg.get("strategies") or {}).get("p1") or {})
+        if str(p1_cfg.get("p1_watch_feed_mode", "shadow") or "shadow").strip().lower() != "shadow":
+            return
+        _raw_max = p1_cfg.get("p1_watch_max_size", 120)
+        max_size = max(0, int(_raw_max if _raw_max is not None else 120))
+        _raw_min = p1_cfg.get("p1_watch_min_soft_score", 0.0)
+        min_score = float(_raw_min if _raw_min is not None else 0.0)
+        if max_size <= 0:
+            return
+        pool_list = p1_pool.get("items", []) if isinstance(p1_pool, dict) else p1_pool
+        core_codes = {str(x.get("代码") or x.get("ts_code") or x.get("code") or "").split(".")[0][:6]
+                      for x in pool_list if isinstance(x, dict)}
+        soft_keys = ("MA20", "MA60", "筹码", "右侧地基", "均线")
+        cands: List[Dict[str, Any]] = []
+        seen = set(core_codes)
+        for r in sorted(p1_rejected, key=lambda x: float(x.get("当前得分") or 0), reverse=True):
+            code = str(r.get("代码") or "").split(".")[0][:6]
+            if not code or code in seen:
+                continue
+            reason = str(r.get("淘汰死因") or "")
+            score = float(r.get("当前得分") or 0)
+            if score < min_score or not any(k in reason for k in soft_keys):
+                continue
+            seen.add(code)
+            cands.append({
+                "code": code, "name": str(r.get("名称") or ""), "score": score,
+                "death_cause": reason, "stage": str(r.get("被裁阶段") or ""),
+                "shadow_only": True,
+            })
+            if len(cands) >= max_size:
+                break
+        cache_dir = root / "data" / "runtime" / "pool_cache"
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        today = datetime.now().strftime("%Y%m%d")
+        out_file = cache_dir / f"p1_watch_{today}.json"
+        out_file.write_text(json.dumps(cands, ensure_ascii=False, indent=1), encoding="utf-8")
+        from core.observation import decision_ledger as _dl
+        _dl.emit("p1_watch_pool", pool="p1_watch", size=len(cands),
+                 core_size=len(core_codes), min_soft_score=min_score,
+                 feed_mode="shadow", path=str(out_file))
+        logger.info("[P1 观察票源·shadow] 核心池=%d 只不变，观察池=%d 只 → %s",
+                    len(core_codes), len(cands), out_file.name)
+    except Exception as e:  # noqa: BLE001
+        logger.debug("[P1 观察票源·shadow] 生成失败（忽略，不影响主链）: %s", e)
 
 
 __all__ = [

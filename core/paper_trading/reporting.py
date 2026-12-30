@@ -604,22 +604,22 @@ def _build_leaderboard(
 def _self_test() -> None:
     """排行榜聚合纯逻辑自检。"""
     trades = [
-        {"strategy_ids": "P3-01,P3-02", "strategy_names": "A,B", "pool": "p3",
+        {"strategy_ids": "P3-01,P3-06", "strategy_names": "A,B", "pool": "p3",
          "pnl": 100.0, "exit_reason": "TAKE_PROFIT", "holding_days": 3},
         {"strategy_ids": "P3-01", "strategy_names": "A", "pool": "p3",
          "pnl": -80.0, "exit_reason": "STOP_LOSS", "holding_days": 1},
     ]
-    positions = [{"strategy_ids": "P3-02", "pool": "p3"}]
+    positions = [{"strategy_ids": "P3-06", "pool": "p3"}]
     lb = _build_leaderboard(trades, positions)
     assert len(lb) == 2, lb
     p301 = [r for r in lb if r["strategy_id"] == "P3-01"][0]
-    p302 = [r for r in lb if r["strategy_id"] == "P3-02"][0]
+    p302 = [r for r in lb if r["strategy_id"] == "P3-06"][0]
     assert p301["closed_count"] == 2
     assert abs(p301["win_rate"] - 50.0) < 1e-6
     assert abs(p301["total_pnl"] - 20.0) < 1e-6
     assert p301["stop_rate"] == 50.0 and p301["take_rate"] == 50.0
     assert abs(p301["avg_holding_days"] - 2.0) < 1e-6
-    # P3-02：已平仓 1 笔 + 当前持仓 1 笔 = 2 个信号
+    # P3-06：已平仓 1 笔 + 当前持仓 1 笔 = 2 个信号
     assert p302["closed_count"] == 1 and p302["signal_count"] == 2, p302
     assert p301["sample_ok"] is False
     print("[reporting] self-test OK | leaderboard aggregation verified")

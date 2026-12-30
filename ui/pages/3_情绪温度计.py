@@ -114,10 +114,9 @@ try:
 
         df_mult = pd.DataFrame(
             [{"日期": r["date"],
-              "P2系数": float((r.get("multiplier") or {}).get("p2", 1.0) or 1.0),
               "P3系数": float((r.get("multiplier") or {}).get("p3", 1.0) or 1.0)}
              for r in records])
-        st.markdown("#### P2 / P3 pass_line 系数（若接线的折算）")
+        st.markdown("#### P3 pass_line 系数（若接线的折算）")
         st.line_chart(df_mult.set_index("日期"), height=180)
 
     # ---- 分状态统计 ----
@@ -128,7 +127,6 @@ try:
             "情绪状态": s["state"],
             "天数": s["days"],
             "平均分数": s["avg_score"],
-            "P2系数": s["mult_p2"],
             "信号数": s["n_sig"],
             "胜率": "—" if s["win_rate"] is None else f"{s['win_rate'] * 100:.1f}%",
             "均收益%": s["avg_ret"],
@@ -155,7 +153,7 @@ try:
         )
         per_pool = cons.get("per_pool") or {}
         pool_rows = []
-        for pool, label in (("p2", "P2"), ("p3", "P3"), ("p4", "P4"), ("p5", "P5")):
+        for pool, label in (("p3", "P3"), ("p4", "P4"), ("p5", "P5")):
             pp = per_pool.get(pool) or {}
             pool_rows.append({
                 "池": label,

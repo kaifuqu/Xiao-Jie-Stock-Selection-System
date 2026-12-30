@@ -291,20 +291,21 @@ def format_paper_review(p: Dict[str, Any], narrative: Optional[str] = None) -> s
         if worst and worst is not best:
             lines.append(f"· 最差：{worst.get('name') or worst.get('code')} {_fmt_money(worst.get('pnl'))} 元（{_f(worst.get('pnl_pct')):.2f}%）· {worst.get('exit_reason')}")
         lines.append("")
-    # 当前持仓（P2–P6 全池，含 P6 中线 / P6L 长线）
-    pos_list = p.get("positions") or []
+    # 当前持仓（P3/P4/P5；已退役池历史行按池过滤，不展示但保留库内审计留痕）
+    _retired = frozenset({"p2", "p6", "p6_midterm", "p6_longterm", "p6l"})
+    pos_list = [x for x in (p.get("positions") or [])
+                if str(x.get("pool") or "").strip().lower() not in _retired]
     if pos_list:
-        order = ("p2", "p3", "p4", "p5", "p6", "p6_midterm", "p6_longterm", "panel")
+        order = ("p3", "p4", "p5", "panel")
         pool_names = {
-            "p2": "P2竞价", "p3": "P3盘中", "p4": "P4尾盘", "p5": "P5盘后",
-            "p6": "P6中线", "p6_midterm": "P6中线", "p6_longterm": "P6长线", "panel": "面板",
+            "p3": "P3盘中", "p4": "P4尾盘", "p5": "P5盘后", "panel": "面板",
         }
         groups: Dict[str, List[Dict[str, Any]]] = {}
         for pos in pos_list:
             k = str(pos.get("pool") or "—").strip() or "—"
             groups.setdefault(k, []).append(pos)
         ordered_keys = [k for k in order if k in groups] + [k for k in groups if k not in order]
-        lines.append(f"**📦 当前持仓（P2–P6，{p.get('n_positions', len(pos_list))} 只）**")
+        lines.append(f"**📦 当前持仓（P3–P5，{len(pos_list)} 只）**")
         for k in ordered_keys:
             rows = groups.get(k) or []
             lines.append(f"· **{pool_names.get(k, k)}**（{len(rows)}只）")

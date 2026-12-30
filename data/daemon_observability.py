@@ -123,6 +123,29 @@ def mark_task_result(task_name, ok, note="") -> None:
         logger.debug("[obs] mark_task_result 失败（忽略）: %s", e)
 
 
+def mark_task_skip(task_name, note="") -> None:
+    """任务因非交易日 / 维护模式 / 巡航关闭而主动跳过：只记跳过，不污染 last_ok_bj。"""
+    try:
+        task = str(task_name or "UNKNOWN")
+        with _write_lock:
+            data = read_task_matrix()
+            prev = data.get(task) if isinstance(data.get(task), dict) else {}
+            data[task] = {
+                "last_ok_bj": prev.get("last_ok_bj"),
+                "last_fail_bj": prev.get("last_fail_bj"),
+                "last_skip_bj": _now_bj_str(),
+                "last_status": "skipped",
+                "last_note": str(note or "")[:200],
+                "last_pid": os.getpid(),
+            }
+            tmp = TASK_MATRIX_PATH + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(tmp, TASK_MATRIX_PATH)
+    except Exception as e:
+        logger.debug("[obs] mark_task_skip 失败（忽略）: %s", e)
+
+
 def write_heartbeat(extra=None) -> bool:
     """写入一行细粒度心跳。返回是否成功（失败只 debug 日志）。"""
     try:

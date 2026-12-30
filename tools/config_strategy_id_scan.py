@@ -24,8 +24,6 @@ def _current_ids() -> Set[str]:
         ids |= {str(r["strategy_id"]).upper() for r in load_registry(force=True)}
     except Exception:
         pass
-    ids |= {"P6-01", "P6-02", "P6-03"}
-    ids |= {f"P6L-{i:02d}" for i in range(1, 5)}
     return ids
 
 

@@ -3,12 +3,12 @@
 策略意图登记表 + 救援通道（core.strategy_intent / core.scan.rescue_lane）测试。
 
 【为什么这层必须测】
-本系统所有 P2–P5 战法都跑在 P1 底仓（及其并集）上，而 P1 的准入前提是
+本系统所有 P3–P5 战法都跑在 P1 底仓（及其并集）上，而 P1 的准入前提是
 「中期多头 + 站上 MA60 + 近端没在破 MA20」。这套前提与**一部分战法的设计前提相反**：
 
-  P3-11 RSI 超跌反转    —— RSI≤30 就是「在跌」，与「站上 MA60」数学互斥
-  P5-21 首板低开候补    —— 原帖 20 亿小票，与 120 亿地板矛盾
-  P5-23 龙回头下影承接  —— 「涨28%后A字回调」，回调本身触发深回撤闸
+  P3-13 RSI 超跌反转    —— RSI≤30 就是「在跌」，与「站上 MA60」数学互斥
+  P5-26 首板低开候补    —— 原帖 20 亿小票，与 120 亿地板矛盾
+  P5-20 龙回头下影承接  —— 「涨28%后A字回调」，回调本身触发深回撤闸
 
 这类战法挂在这套准入后面 → 恒 0 命中，而且日志里完全看不出来
 （看起来只是「今天没合适标的」）。所以必须有一张显式登记表，
@@ -59,11 +59,11 @@ def test_registry_entries_have_notes():
 
 
 @pytest.mark.parametrize("raw, expected", [
-    ("P4-13·★倍量过左峰", "P4-13"),
-    ("p4-13", "P4-13"),
-    ("P4-13", "P4-13"),
-    ("  P3-11  ", "P3-11"),
-    ("P3-11·★RSI超跌反转|备注", "P3-11"),
+    ("P4-04·★倍量过左峰", "P4-04"),
+    ("p4-04", "P4-04"),
+    ("P4-04", "P4-04"),
+    ("  P3-13  ", "P3-13"),
+    ("P3-13·★RSI超跌反转|备注", "P3-13"),
 ])
 def test_norm_sid(raw, expected):
     assert si._norm_sid(raw) == expected
@@ -80,13 +80,13 @@ def test_unknown_strategy_defaults_to_conservative():
 def test_relief_for_hits_only_from_hits():
     """没命中就不该享受减免。"""
     assert si.relief_for_hits([]) == frozenset()
-    r = si.relief_for_hits(["P4-13·★倍量过左峰"])
+    r = si.relief_for_hits(["P4-04·★倍量过左峰"])
     assert si.R_HIGH_BIAS in r
 
 
 def test_relief_union_across_hits():
-    r = si.relief_for_hits(["P4-13", "P5-22"])
-    assert si.R_HIGH_BIAS in r      # 来自 P4-13
+    r = si.relief_for_hits(["P4-04", "P5-27"])
+    assert si.R_HIGH_BIAS in r      # 来自 P4-04
     assert si.R_UPPER_SHADOW in r   # 两者都有
 
 
@@ -97,17 +97,15 @@ def test_relief_union_across_hits():
 # 因此不需要登记。它们是白名单，只减不增：
 #   · 新增战法若不登记，下面的棘轮测试会变红，强迫你思考它属于哪个域。
 KNOWN_UNREGISTERED = {
-    # P2（竞价池，全部要求「高开 + 量比 + 站上均线」，与 P1 同向）
-    "p2": {"P2-02", "P2-03", "P2-04"},
     # P3
     "p3": {
-        "P3-02", "P3-03", "P3-04", "P3-05", "P3-06", "P3-07", "P3-08",
-        "P3-10", "P3-12", "P3-13",
+        "P3-06", "P3-03", "P3-10", "P3-04", "P3-11", "P3-02", "P3-09",
+        "P3-05", "P3-14", "P3-15",
     },
     # P4
     "p4": {
-        "P4-01", "P4-02", "P4-03", "P4-04", "P4-05", "P4-06", "P4-07",
-        "P4-08", "P4-09", "P4-10", "P4-12", "P4-14",
+        "P4-01", "P4-02", "P4-07", "P4-12", "P4-03", "P4-06", "P4-13",
+        "P4-09", "P4-19", "P4-20", "P4-10", "P4-11",
     },
     # P5
     "p5": {
@@ -115,26 +113,25 @@ KNOWN_UNREGISTERED = {
         "P5-00",
         "P5-01", "P5-02", "P5-03", "P5-04", "P5-05", "P5-06",
         "P5-07", "P5-08", "P5-09", "P5-07", "P5-08",
-        "P5-10", "P5-11", "P5-12", "P5-13", "P5-17", "P5-18", "P5-14",
-        "P5-15", "P5-16", "P5-17", "P5-18", "P5-19", "P5-20",
-        "P5-24", "P5-25", "P5-26",
+        "P5-10", "P5-11", "P5-12", "P5-13", "P5-16", "P5-17", "P5-14",
+        "P5-15", "P5-25", "P5-16", "P5-17", "P5-18", "P5-19",
+        "P5-21", "P5-22", "P5-23",
     },
 }
 
 _SCREENER_FILES = {
-    "p2": "core/strategies/p2_auction_screener.py",
     "p3": "core/strategies/p3_intraday_screener.py",
     "p4": "core/strategies/p4_tail_screener.py",
     "p5": "core/strategies/p5_postmarket_screener.py",
 }
 
-_SID_PAT = re.compile(r"\b(P[2-5]-\d{2})\b")
+_SID_PAT = re.compile(r"\b(P[3-5]-\d{2})\b")
 
 
 def _registered_ids(pool: str) -> set:
     """从 screener 源文件里抽取该池的原子战法编号。
 
-    只认「两位数字」的完整编号（P4-06），不认 P2-3 / P2-4 这类注释里的
+    只认「两位数字」的完整编号（P4-06），不认 P3-3 / P3-4 这类注释里的
     内部优化编号 —— 那些不是战法 id。
     """
     import os
@@ -147,7 +144,7 @@ def _registered_ids(pool: str) -> set:
     return {m for m in _SID_PAT.findall(txt) if m.startswith(prefix)}
 
 
-@pytest.mark.parametrize("pool", ["p2", "p3", "p4", "p5"])
+@pytest.mark.parametrize("pool", ["p3", "p4", "p5"])
 def test_every_registered_strategy_is_accounted_for(pool):
     """每条注册战法都要么登记了意图、要么在 KNOWN_UNREGISTERED 白名单里。
 
@@ -165,7 +162,7 @@ def test_every_registered_strategy_is_accounted_for(pool):
     )
 
 
-@pytest.mark.parametrize("pool", ["p2", "p3", "p4", "p5"])
+@pytest.mark.parametrize("pool", ["p3", "p4", "p5"])
 def test_known_unregistered_is_not_stale(pool):
     """反向棘轮：白名单里的编号必须仍然存在于 screener（删掉的战法要从白名单移除）。"""
     registered = _registered_ids(pool)
@@ -179,7 +176,7 @@ def test_known_unregistered_is_not_stale(pool):
 def test_registry_ids_exist_in_screener():
     """登记表里的正式编号必须真的存在（防止拼错编号导致登记静默失效）。"""
     all_registered = set()
-    for pool in ("p2", "p3", "p4", "p5"):
+    for pool in ("p3", "p4", "p5"):
         all_registered |= _registered_ids(pool)
     for sid in si.REGISTRY:
         if sid.startswith("P3-STRONG"):    # 伪 id，不是独立注册项
@@ -195,28 +192,30 @@ def test_counter_trend_ids_expected():
     """反向域名单是本模块的核心结论，必须显式固定下来。
 
     只有「在 P1 池里结构性不可能出票」的战法才进反向域。
-    P4-11 长下影收回 / P5-23 龙回头 判定为 mixed：
+    P4-14 长下影收回 / P5-20 龙回头 判定为 mixed：
     收回/回调后往往仍在 MA20 附近，P1 的 entry 闸能放行，吃亏的是打分侧 →
     靠 relief 处理，不需要换票源（换票源会让它们失去 P1 的结构保护，得不偿失）。
     """
-    assert si.counter_trend_ids() == frozenset({"P3-11", "P5-21"})
+    assert si.counter_trend_ids() == frozenset({
+        "P3-13", "P5-26", "P3-17", "P3-18", "P4-23", "P5-33",
+    })
 
 
 def test_long_lower_shadow_is_mixed_not_counter_trend():
-    assert si.domain_of("P4-11·★长下影破位收回") == si.DOMAIN_MIXED
+    assert si.domain_of("P4-14·★长下影破位收回") == si.DOMAIN_MIXED
 
 
 def test_dragon_return_is_mixed_not_counter_trend():
-    assert si.domain_of("P5-23·★龙回头下影承接") == si.DOMAIN_MIXED
+    assert si.domain_of("P5-20·★龙回头下影承接") == si.DOMAIN_MIXED
 
 
 def test_rsi_reversal_is_counter_trend():
     """RSI≤30 与「站上 MA60」数学互斥 —— 必须是反向域。"""
-    assert si.is_counter_trend("P3-11·★RSI超跌反转")
+    assert si.is_counter_trend("P3-13·★RSI超跌反转")
 
 
 def test_trend_strategies_not_counter_trend():
-    for sid in ("P4-01", "P4-06", "P5-01", "P2-01"):
+    for sid in ("P4-01", "P4-06", "P5-01"):
         assert not si.is_counter_trend(sid), f"{sid} 不应被归入反向域"
 
 
@@ -224,8 +223,8 @@ def test_trend_strategies_not_counter_trend():
 # D. rescue_lane 安全约束
 # ---------------------------------------------------------------------------
 
-def test_rescue_plan_only_for_configured_pools():
-    """P2 是竞价池，没有「形态反转」语义，不参与救援。"""
+def test_retired_p2_plan_disabled():
+    """已退役的 P2 竞价池不参与救援。"""
     assert rl.plan_for_pool("p2").enabled is False
 
 
@@ -254,7 +253,7 @@ def test_tag_rescue_result_forces_observation(pool):
     这类信号必须先经模拟盘实测，绝不能直接进主池或给仓位。
     """
     res = {
-        "strategies": ["P3-11·★RSI超跌反转"],
+        "strategies": ["P3-13·★RSI超跌反转"],
         f"{pool}_core_screener_pass": True,
     }
     out = rl.tag_rescue_result(res, pool)
@@ -272,9 +271,9 @@ def test_tag_rescue_result_no_hits_means_no_obs():
 def test_filter_hits_drops_trend_strategies():
     """救援票只允许展示反向域战法的命中 —— 趋势型战法在低质量票上的「命中」没意义。"""
     kept = rl.filter_hits_to_counter_trend(
-        ["P3-11·★RSI超跌反转", "P3-01·★右侧起爆", "P3-05·★平台/二次确认"]
+        ["P3-13·★RSI超跌反转", "P3-01·★右侧起爆", "P3-04·★平台/二次确认"]
     )
-    assert kept == ["P3-11·★RSI超跌反转"]
+    assert kept == ["P3-13·★RSI超跌反转"]
 
 
 def test_filter_hits_empty_input():
@@ -347,7 +346,7 @@ def test_relief_wired_into_crowding_penalty():
     kwargs = dict(pool_key="p4", pct=6.5, vol_ratio=4.5, turnover_f=20.0,
                   upper_shadow_pct=1.0, circ_mv_yi=200.0)
     _, mult_plain, _ = _calc_crowding_penalty(**kwargs, relief=frozenset())
-    relief = si.relief_for_hits(["P4-13·★倍量过左峰"])
+    relief = si.relief_for_hits(["P4-04·★倍量过左峰"])
     _, mult_relief, label = _calc_crowding_penalty(**kwargs, relief=relief)
     assert mult_relief > mult_plain, "relief 未接入拥挤度惩罚"
     assert "豁免" in label
@@ -361,7 +360,7 @@ def test_relief_wired_into_safety_factor():
     rt = {"price": 10.0}
     _, tags_plain = _calc_safety_factor(df, rt, "震荡市", "电子", [], 0, False,
                                         relief=frozenset())
-    relief = si.relief_for_hits(["P4-13·★倍量过左峰"])
+    relief = si.relief_for_hits(["P4-04·★倍量过左峰"])
     _, tags_relief = _calc_safety_factor(df, rt, "震荡市", "电子", [], 0, False,
                                           relief=relief)
     assert any("高位乖离" in t and "豁免" not in t for t in tags_plain)

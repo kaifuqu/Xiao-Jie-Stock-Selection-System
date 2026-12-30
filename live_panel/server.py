@@ -171,6 +171,33 @@ def api_db():
         return JSONResponse({"ok": False, "error": str(e)[:200]})
 
 
+@app.get("/api/risk")
+def api_risk():
+    """A1 仓位风险 + A3 退出计划 + A5 数据护照 + A9 市场宽度（高频）。"""
+    try:
+        r = queries.risk_snapshot()
+        if r.get("ok"):
+            r["breadth"] = queries.breadth_snapshot()
+        return JSONResponse(r)
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(e)[:200]})
+
+@app.get("/api/cost")
+def api_cost():
+    """A2 成本滑点 + A4 交易质量（中频）。"""
+    try:
+        return JSONResponse(queries.cost_snapshot())
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(e)[:200]})
+
+@app.get("/api/attribution")
+def api_attribution():
+    """A7 四桶归因 + A10 板块资金流与相对强度（中频）。"""
+    try:
+        return JSONResponse(queries.attribution_snapshot())
+    except Exception as e:  # noqa: BLE001
+        return JSONResponse({"ok": False, "error": str(e)[:200]})
+
 @app.get("/api/health")
 def api_health():
     meta = export_live.read_meta()

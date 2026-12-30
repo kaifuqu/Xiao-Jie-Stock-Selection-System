@@ -44,7 +44,27 @@ SORT_WEIGHTS = {
     "inflow_ratio": 0.10,       # 资金流入
     "recency_bonus": 0.05,      # 时间衰减（新龙头加分）
     "rps_penalty": 0.10,        # RPS 过热回避（实测为负向因子，见 calc_rps_penalty）
+    "era4_tilt": 0.20,          # ERA4 预期收益因子倾斜（低波/52周高点/股息/主力净流入/防追高）
 }
+
+
+def calc_era4_tilt(item: Dict[str, Any]) -> float:
+    """ERA4 预期收益倾斜：从 P1 候选 dict 中读取可用因子（缺失按中性 0 处理）。"""
+    try:
+        from core.strategies.era4_factors import expected_return_tilt
+        f = {
+            "dist52w": float(item.get("dist52w", -99.0) or -99.0),
+            "cyq_concentration": float(item.get("cyq_concentration", 0.0) or 0.0),
+            "atr_pct": float(item.get("atr_pct", 0.0) or 0.0),
+            "dv_ratio": float(item.get("dv_ratio", 0.0) or 0.0),
+            "net_main_amount": float(item.get("net_main_amount", 0.0) or 0.0),
+            "ret20": float(item.get("ret20", 0.0) or 0.0),
+            "ret60": float(item.get("ret60", 0.0) or 0.0),
+            "maxret20": float(item.get("maxret20", 0.0) or 0.0),
+        }
+        return expected_return_tilt(f)
+    except Exception:
+        return 0.0
 
 
 def calc_rps_penalty(item: Dict[str, Any]) -> float:
@@ -287,6 +307,7 @@ def enhanced_p1_sort_key(item: Dict[str, Any], today: Optional[str] = None) -> T
         + inflow_bonus * SORT_WEIGHTS["inflow_ratio"] * 10
         + recency_bonus * SORT_WEIGHTS["recency_bonus"] * 10
         + rps_penalty * SORT_WEIGHTS["rps_penalty"] * 10
+        + calc_era4_tilt(item) * SORT_WEIGHTS["era4_tilt"] * 10
     )
 
     inf = (

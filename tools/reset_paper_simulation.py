@@ -4,7 +4,7 @@
 用法（必须先停止 daemon/supervisor，DuckDB 单写者约束）：
     .\\_pyenv\\venv\\Scripts\\python.exe tools\\reset_paper_simulation.py --confirm --start-date 20261221
 
-范围（不触碰 daily_data / 指数 / 行业 / 股票基础 / P1/P6 产物）：
+范围（不触碰 daily_data / 指数 / 行业 / 股票基础 / P1 产物）：
   · 模拟盘：paper_account(复位) / paper_position / paper_order / paper_equity_daily
             / paper_pending_signal / paper_capital_event
   · 策略统计与信号历史：signal_log / signal_pnl / signal_scorecard /

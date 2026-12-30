@@ -10,7 +10,7 @@ _log = logging.getLogger(__name__)
 
 TABLE = "paper_sleeve_attribution"
 BUCKETS = ("new", "legacy", "mixed", "long")
-NEW_SIX = frozenset({"P4-18", "P4-19", "P4-20", "P5-29", "P5-30", "P5-31"})
+NEW_SIX = frozenset({"P4-18", "P4-05", "P4-16", "P5-29", "P5-30", "P5-31"})
 
 _DDL = f"""
 CREATE TABLE IF NOT EXISTS {TABLE} (
@@ -48,11 +48,7 @@ def _ids(raw: Any) -> List[str]:
 
 def classify_sleeve(raw_ids: Any, pool: str = "") -> str:
     p = str(pool or "").strip().lower()
-    if p in ("p6_midterm", "p6_longterm", "p6", "p6l"):
-        return "long"
     ids = _ids(raw_ids)
-    if any(x.startswith("P6L-") or x.startswith("P6-") for x in ids):
-        return "long"
     if not ids:
         return "legacy"
     new_hit = any(x in NEW_SIX for x in ids)

@@ -15,7 +15,7 @@ core/scan/utils.py
 - 实用工具：_safe_float / _a_share_elapsed_minutes / _safe_notify_system_alert
 - 数据预处理：_sanitize_rt_vol_ratio / _intraday_ma5_vol_baseline_hand / _extract_scan_surface_metrics
 - 扫描前自愈：_try_auto_sync_recent_days_for_scan / _expected_latest_daily_anchor_for_intraday / _prev_calendar_bizday_yyyymmdd
-- 战法引擎实例化（DummyEngine + P2/P3/P4/P5 引擎）：p2_engine / p3_engine / p4_engine / p5_engine / golden_engine
+- 战法引擎实例化（DummyEngine + P3/P4/P5 引擎）：p3_engine / p4_engine / p5_engine / golden_engine
 - 金共振入口：_golden_evaluate
 - 结果路由：_route_scored_pool_row
 - P1 初筛最小流通市值：_p1_scan_min_circ_mv_yi
@@ -32,7 +32,7 @@ core/scan/utils.py
 【跨文件依赖】（顶层模块级 import 解决）
 - core.strategies.score_calibration
 - core.strategies.strat_base
-- core.strategies.strat_p2_auction / p3_intraday / p4_tail / p5_postmarket
+- core.strategies.strat_p3_intraday / p4_tail / p5_postmarket
 - core.strategies.risk_control_engine (evaluate_3layer_risk, DEFAULT_RISK_CONFIG)
 - core.strategies.fund_mv_utils
 - core.indicator_calc
@@ -363,13 +363,6 @@ class DummyEngine:
     def run_all(self, df, rt): return {}
     def evaluate(self, df, rt): return {}
 
-
-try:
-    from core.strategies.strat_p2_auction import P2Auction
-    p2_engine = P2Auction()
-except Exception as e:
-    logging.warning(f"P2战法加载失败: {e}")
-    p2_engine = DummyEngine()
 
 try:
     from core.strategies.strat_p3_intraday import P3Intraday

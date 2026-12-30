@@ -46,7 +46,7 @@ sys.path.insert(0, ROOT)
 SHADOW_JSONL = os.path.join(
     ROOT, "data", "runtime", "observability", "sentiment_shadow.jsonl")
 
-_EVAL_POOLS = ("p2", "p3", "p4", "p5")   # p1 系数常年接近 1，评估意义弱
+_EVAL_POOLS = ("p3", "p4", "p5")   # p1 系数常年接近 1，评估意义弱
 
 
 # ----------------------------------------------------------------------------
@@ -92,7 +92,7 @@ def _load_shadow_records(shadow_file: str = "") -> tuple:
 # 信号侧：signal_log ⋈ signal_pnl（T+1）按日 × 池聚合
 # ----------------------------------------------------------------------------
 def _signal_quality_by_date(con, dates) -> dict:
-    """{date: {"ALL": {...}, "p2": {...}, ...}}；date 为 log_date 的字符串形式。"""
+    """{date: {"ALL": {...}, "p3": {...}, ...}}；date 为 log_date 的字符串形式。"""
     out = {}
     if not dates:
         return out
@@ -270,7 +270,6 @@ def shadow_quality_snapshot(min_days: int = 20, shadow_file: str = "",
             })
             item["days"] += 1
             item["scores"].append(int(rec.get("score") or 0))
-            item["mult_left"] += float((rec.get("multiplier") or {}).get("p2", 1.0) or 1.0)
             if q_all:
                 item["n_sig"] += int(q_all.get("n") or 0)
                 if q_all.get("win_rate") is not None:
