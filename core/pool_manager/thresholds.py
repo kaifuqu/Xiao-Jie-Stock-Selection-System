@@ -88,7 +88,7 @@ def _p1_final_sort_key(hit_item: Dict[str, Any]) -> Tuple[float, float, float, f
     # 5 个增强因子（每次排序按当前 hit_item 实时计算）
     limit_term = calc_limit_grade_bonus(hit_item) * 0.15
     sector_term = calc_sector_momentum_bonus(hit_item) * 0.20
-    north_term = calc_north_buy_bonus(hit_item) * 0.10
+    north_term = 0.0  # V26.88+9-23 北向数据源已下线，权重归零
     recency_term = calc_recency_bonus(hit_item) * 0.05
 
     return (p1, inf_term + limit_term + sector_term + north_term + recency_term, 0.0, 0.0, 0.0, 0.0)
@@ -177,19 +177,13 @@ def _load_p1_min_score(regime_name=None) -> Optional[float]:
     """
     profile_key = _p1_regime_profile_key(regime_name)
     try:
-        from core.config_manager import get_config
-        cfg = get_config()
-        strategies = (cfg.get("strategies") or {}) if isinstance(cfg, dict) else {}
-        p1_cfg = (strategies.get("p1") or {}) if isinstance(strategies, dict) else {}
-        # 【F1-1】优先 profiles.<profile>.min_score
-        profiles = (p1_cfg.get("profiles") or {}) if isinstance(p1_cfg, dict) else {}
-        prof_cfg = profiles.get(profile_key) if isinstance(profiles, dict) else None
-        v = None
-        if isinstance(prof_cfg, dict) and prof_cfg.get("min_score") is not None:
-            v = prof_cfg.get("min_score")
-        else:
+        from core.config_manager import get_p1_profiles_merged
+        profiles = get_p1_profiles_merged(regime_name=regime_name)
+        v = (profiles.get(profile_key) or {}).get("min_score")
+        if v is None:
             # 兜底：旧版 strategies.p1.min_score
-            v = p1_cfg.get("min_score")
+            from core.config_manager import get_strategies_dict
+            v = ((get_strategies_dict().get("p1") or {})).get("min_score")
         if v is None:
             return None
         score = float(v)

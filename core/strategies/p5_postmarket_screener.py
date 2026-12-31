@@ -58,6 +58,43 @@ except Exception:
 _P5_NON_STRATEGY_MASKS = ("P5-00·◆VWAP分时防伪",)
 
 
+def _p5_limit_up_pct_series(
+    df: pd.DataFrame, *, margin: float = 0.2, fallback: float = 9.3
+) -> pd.Series:
+    """按板块返回 P5 涨停判定阈值（主板9.5/双创19.5/北交29.5/主板ST4.5）。
+
+    margin=0.2 对齐旧主板的 9.3/19.3/29.3/4.3 容差；margin=0.0 用于「昨日涨停」
+    这种要求精确涨停的判定（9.5/19.5/29.5/4.5）。裸 6 位代码自动补齐交易所后缀，
+    避免 board_limit_utils 退化为 9.5。
+    """
+    try:
+        from core.strategies.board_limit_utils import get_limit_up_pct_fast
+
+        def _norm_code(raw: Any) -> str:
+            s = str(raw or "").strip().upper()
+            if "." in s:
+                return s
+            if s.startswith(("6", "9")):
+                return s + ".SH"
+            if s.startswith(("0", "3", "2")):
+                return s + ".SZ"
+            if s.startswith("920") or s.startswith(("4", "8")):
+                return s + ".BJ"
+            return s
+
+        if "ts_code" in df.columns:
+            codes = df["ts_code"].map(_norm_code)
+            names = df["name"].astype(str) if "name" in df.columns else pd.Series("", index=df.index)
+            vals = [
+                max(0.0, float(get_limit_up_pct_fast(c, n)) - float(margin))
+                for c, n in zip(codes, names)
+            ]
+            return pd.Series(vals, index=df.index, dtype=float)
+    except Exception:  # noqa: BLE001
+        pass
+    return pd.Series(float(fallback), index=df.index, dtype=float)
+
+
 @dataclass
 class P5PostmarketConfig:
     """P5 阈值：比例为占流通市值(元)的比例；strth 比例为占 circ_mv(万) 的比例。"""
@@ -513,7 +550,10 @@ def prepare_p5_lags(df: pd.DataFrame) -> pd.DataFrame:
     # ---------------------------------------------------------------------
     if "pct_chg" in out.columns:
         out["pct_lag1"] = g["pct_chg"].shift(1)
-        out["_p5_is_limit"] = pd.to_numeric(out["pct_chg"], errors="coerce") >= 9.3
+        out["_p5_is_limit"] = (
+            pd.to_numeric(out["pct_chg"], errors="coerce")
+            >= _p5_limit_up_pct_series(out, margin=0.2, fallback=9.3)
+        )
         _gl = out.groupby("ts_code", sort=False)
         out["limit_cnt_8"] = _gl["_p5_is_limit"].transform(
             lambda s: s.shift(1).rolling(8, min_periods=8).sum()
@@ -810,7 +850,10 @@ def _p5_anti_fly_mask(
         else pd.Series(np.nan, index=idx, dtype=float)
     bias = pd.to_numeric(bias, errors="coerce")
 
-    add(prev_pct >= cfg.anti_fly_prev_limit_up_pct, "昨日涨停T+1")
+    add(
+        prev_pct >= _p5_limit_up_pct_series(df, margin=0.0, fallback=float(cfg.anti_fly_prev_limit_up_pct)),
+        "昨日涨停T+1",
+    )
     add(
         (pct >= cfg.anti_fly_today_chase_pct)
         & (pct <= cfg.anti_fly_today_max_pct)
@@ -1128,7 +1171,7 @@ def _p5_mask_first_board_low_open(df: pd.DataFrame, cfg: P5PostmarketConfig) -> 
     )
 
     cond = (
-        (pct >= cfg.s26_limit_pct)                                  # 今日涨停
+        (pct >= _p5_limit_up_pct_series(df, margin=0.2, fallback=float(cfg.s26_limit_pct)))  # 今日涨停（板块动态阈值）
         & (pct_lag1 < cfg.s26_pct_prev_max)                          # 昨日非涨停 ⇒ 首板（NaN→False）
         & (close >= high * cfg.s26_close_near_high)                 # 封板质量：收盘贴当日最高
         & ((close / close_lag20 - 1.0) <= cfg.s26_run20_max)        # 位置不高（20 日动量上限）
@@ -1828,27 +1871,32 @@ def strategy_masks_p5(
     dv = pd.to_numeric(df["dv_ratio"], errors="coerce") if "dv_ratio" in df.columns else pd.Series(0.0, index=df.index)
     cyq = pd.to_numeric(df["cyq_concentration"], errors="coerce") if "cyq_concentration" in df.columns else pd.Series(0.0, index=df.index)
     ret20 = (close / pd.to_numeric(df["close_lag20"], errors="coerce") - 1) * 100 if "close_lag20" in df.columns else pd.Series(0.0, index=df.index)
+    from core.config_manager import get_era4_strategy_config
+    e34 = get_era4_strategy_config()
+    s32 = e34["p5_32"]
+    s33 = e34["p5_33"]
+    s34 = e34["p5_34"]
     s32_core = (
-        (h250 > 0) & (close / h250.replace(0, np.nan) >= 0.99)
-        & (atrp <= 3.5) & (nm > 0) & (ret20 <= 15)
-        & (pct >= 0) & (pct <= 3.5)
+        (h250 > 0) & (close / h250.replace(0, np.nan) >= float(s32["near_high"]))
+        & (atrp <= float(s32["atr_max"])) & (nm > 0) & (ret20 <= float(s32["ret20_max"]))
+        & (pct >= float(s32["pct_low"])) & (pct <= float(s32["pct_high"]))
     )
     masks["P5-32·★52周高点低波突破"] = s32_core.fillna(False) & _base_ok(df)
 
     # P5-33 超跌低波红利承接：Jegadeesh(1989)短期反转 + 低波 + 股息 + 资金确认，
     #   实证 5日超额 +0.47%（t=14.2）/ 10日超额 +0.99%，两半样本均正。
     s33_core = (
-        (ret20 < 0) & (atrp <= 3.5) & (dv > 0.5) & (nm > 0)
-        & (pct >= -1.5) & (pct <= 2.0)
+        (ret20 < 0) & (atrp <= float(s33["atr_max"])) & (dv > float(s33["dv_min"])) & (nm > 0)
+        & (pct >= float(s33["pct_low"])) & (pct <= float(s33["pct_high"]))
     )
     masks["P5-33·★超跌低波红利承接"] = s33_core.fillna(False) & _base_ok(df)
 
     # P5-34 低波缩量MA10资金承接：贴线回踩 + 缩量 + 主力净流入，
     #   实证 5日超额 +0.23%（t=7.1）/ 10日超额 +0.73%，两半样本均正。
     s34_core = (
-        (ma10 > 0) & (close >= ma10 * 0.97) & (close <= ma10 * 1.03)
-        & (vr <= 1.0) & (nm > 0) & (ret20 < 6)
-        & (atrp <= 4.0) & (pct >= -1.5) & (pct <= 2.0)
+        (ma10 > 0) & (close >= ma10 * float(s34["ma10_low"])) & (close <= ma10 * float(s34["ma10_high"]))
+        & (vr <= float(s34["vr_max"])) & (nm > 0) & (ret20 < float(s34["ret20_max"]))
+        & (atrp <= float(s34["atr_max"])) & (pct >= float(s34["pct_low"])) & (pct <= float(s34["pct_high"]))
     )
     masks["P5-34·★低波缩量MA10资金承接"] = s34_core.fillna(False) & _base_ok(df)
 

@@ -38,6 +38,80 @@ import pandas as pd
 logger = logging.getLogger(__name__)
 
 
+def default_score_interp() -> Dict[str, Any]:
+    """P1 核心插值参数默认值（与 config.yaml strategies.p1.score_interp 逐值等价）。"""
+    return {
+        "chip_x": [0.0, 0.8, 1.5, 3.0, 5.0, 8.0],
+        "chip_y_base": [0.0, 2.0, 6.0, 12.0, 16.0, 18.0],
+        "chip_y_max": 14.0,
+        "chip_base_max": 18.0,
+        "dist_x": [-5.0, 0.0, 2.0, 6.0, 12.0, 18.0],
+        "dist_y_base": [0.0, 8.0, 16.0, 16.0, 6.0, 0.0],
+        "dist_y_max": 10.0,
+        "dist_base_max": 16.0,
+        "mat_x": [0.95, 1.0, 1.02, 1.15, 1.3, 1.45],
+        "mat_y_base": [0.0, 4.0, 12.0, 12.0, 4.0, 0.0],
+        "mat_y_max": 8.0,
+        "mat_base_max": 12.0,
+        "flow_x": [-0.05, 0.0, 0.02, 0.05, 0.1, 0.2],
+        "flow_y": [0.0, 0.0, 3.0, 6.0, 8.0, 10.0],
+        "flow_cap": 9.0,
+        "act_x": [0.8, 1.2, 1.8, 2.5, 4.0],
+        "act_y": [0.0, 1.0, 2.5, 4.5, 6.0],
+        "act_cap": 6.0,
+        "pct_x": [-10.0, 0.0, 5.0, 12.0, 18.0, 25.0],
+        "pct_y": [0.0, 2.0, 6.0, 6.0, 2.0, 0.0],
+        "vol_m_x": [1.0, 1.4, 2.0, 3.5],
+        "vol_m_y": [0.0, 2.0, 4.0, 3.0],
+        "dec_x": [0.0, 5.0, 12.0, 18.0],
+        "dec_y": [1.0, 1.0, 0.88, 0.9],
+        "gain_x": [-5.0, 3.0, 6.0, 9.0, 11.0, 14.0, 18.0, 22.0, 25.0, 30.0],
+        "gain_y": [0.0, 6.0, 10.0, 8.0, 4.0, 8.0, 10.0, 8.0, 2.0, 0.0],
+        "golden_gt500_pct_x": [1.0, 2.5, 4.5],
+        "golden_gt500_pct_y": [0.0, 8.0, 4.0],
+        "golden_gt500_vol_x": [1.0, 1.4, 2.0],
+        "golden_gt500_vol_y": [0.0, 4.0, 4.0],
+        "golden_300_500_pct_x": [1.5, 3.5, 5.5],
+        "golden_300_500_pct_y": [0.0, 8.0, 4.0],
+        "golden_300_500_vol_x": [1.2, 1.6, 2.2],
+        "golden_300_500_vol_y": [0.0, 4.0, 4.0],
+        "golden_lt300_pct_x": [1.5, 3.0, 5.5, 8.0],
+        "golden_lt300_pct_y": [0.0, 6.0, 8.0, 4.0],
+        "golden_lt300_vol_x": [1.3, 1.8, 2.5],
+        "golden_lt300_vol_y": [0.0, 4.0, 4.0],
+        "health_x": [-15.0, -5.0, -2.0, 1.0, 4.0, 8.0],
+        "health_y": [0.0, 1.3, 3.3, 4.0, 3.3, 1.3],
+        "slope_x": [0.0, 1.2, 1.8, 2.8, 3.8, 5.5],
+        "slope_y_base": [0.0, 3.0, 6.0, 8.0, 5.0, 0.0],
+        "slope_y_max": 9.0,
+        "slope_base_max": 8.0,
+        "pe_q75_mult": [0.0, 0.8, 1.2, 1.8, 2.5],
+        "pe_y_base": [4.0, 4.0, 3.0, 1.0, 0.0],
+        "pe_y_max": 3.0,
+        "pe_base_max": 4.0,
+        "melt_x": [0.0, 5.0, 8.0, 10.0, 12.0, 15.0],
+        "melt_y": [3.0, 3.0, 2.0, 0.0, -4.0, -8.0],
+        "fake_breakout_penalty_mult": 0.85,
+        "fake_breakout_penalty_cap": 9.0,
+        "breakout_high_eps": 0.995,
+        "combo_divergence_discount": 0.94,
+        "combo_divergence_threshold": -1.5,
+    }
+
+
+def _score_interp_cfg() -> Dict[str, Any]:
+    try:
+        from core.config_manager import get_p1_score_interp_config
+
+        return get_p1_score_interp_config()
+    except Exception:
+        return default_score_interp()
+
+
+def _scaled_y(ic: Dict[str, Any], y_key: str, max_key: str, base_max_key: str) -> np.ndarray:
+    return np.array(ic[y_key], dtype=float) * (float(ic[max_key]) / float(ic[base_max_key]))
+
+
 def _finite01(x: float) -> float:
     try:
         v = float(x)
@@ -870,6 +944,7 @@ def compute_p1_multi_dim_smooth_score(
         _rt_price = _p1_scalar_finite(rt_d.get("price", 0.0), 0.0)
         now_price = _df_close if _df_close > 0 else _rt_price
 
+        ic = _score_interp_cfg()
         # ------------------------------------------------------------------
         # ① 筹码真空（满分 14）：按真实换手 turnover_rate_f 做分段线性插值。
         # ------------------------------------------------------------------
@@ -879,8 +954,8 @@ def compute_p1_multi_dim_smooth_score(
         turnover_today = float(np.clip(turnover_today, 0.0, 100.0))
         turnover_eval = turnover_today if turnover_today > 0 else _p1_scalar_finite(avg_trn, 0.0)
         turnover_eval = float(np.clip(_p1_finite_clip_scalar(turnover_eval), 0.0, 100.0))
-        xp_chip = [0.0, 0.8, 1.5, 3.0, 5.0, 8.0]
-        yp_chip = np.array([0.0, 2.0, 6.0, 12.0, 16.0, 18.0], dtype=float) * (14.0 / 18.0)
+        xp_chip = ic["chip_x"]
+        yp_chip = _scaled_y(ic, "chip_y_base", "chip_y_max", "chip_base_max")
         chip_score = float(np.interp(turnover_eval, xp_chip, list(yp_chip)))
         chip_score = float(np.nan_to_num(chip_score, nan=0.0, posinf=0.0, neginf=0.0))
 
@@ -892,8 +967,8 @@ def compute_p1_multi_dim_smooth_score(
         ma60_safe = max(_p1_finite_clip_scalar(ma60), 1e-9)
         dist_pct = ((ma20 - ma60) / ma60_safe * 100.0) if ma60 > 0 else 0.0
         dist_pct = float(np.nan_to_num(dist_pct, nan=0.0, posinf=0.0, neginf=0.0))
-        xp_dist = [-5.0, 0.0, 2.0, 6.0, 12.0, 18.0]
-        yp_dist = np.array([0.0, 8.0, 16.0, 16.0, 6.0, 0.0], dtype=float) * (10.0 / 16.0)
+        xp_dist = ic["dist_x"]
+        yp_dist = _scaled_y(ic, "dist_y_base", "dist_y_max", "dist_base_max")
         trend_dist_score = float(np.interp(dist_pct, xp_dist, list(yp_dist)))
         trend_dist_score = float(np.nan_to_num(trend_dist_score, nan=0.0, posinf=0.0, neginf=0.0))
 
@@ -904,8 +979,8 @@ def compute_p1_multi_dim_smooth_score(
         ma60_ms = max(_p1_finite_clip_scalar(ma60_m), 1e-9)
         maturity = (ma20 / ma60_ms) if ma60_m > 0 else 1.0
         maturity = float(np.nan_to_num(maturity, nan=1.0, posinf=1.0, neginf=0.0))
-        xp_mat = [0.95, 1.00, 1.02, 1.15, 1.30, 1.45]
-        yp_mat = np.array([0.0, 4.0, 12.0, 12.0, 4.0, 0.0], dtype=float) * (8.0 / 12.0)
+        xp_mat = ic["mat_x"]
+        yp_mat = _scaled_y(ic, "mat_y_base", "mat_y_max", "mat_base_max")
         mat_score = float(np.interp(maturity, xp_mat, list(yp_mat)))
         mat_score = float(np.nan_to_num(mat_score, nan=0.0, posinf=0.0, neginf=0.0))
 
@@ -927,11 +1002,11 @@ def compute_p1_multi_dim_smooth_score(
         _amt5 = max(_p1_finite_clip_scalar(amount_sum_5d), 1e-9)
         inflow_vs_amount = weighted_inflow / _amt5 if amount_sum_5d > 0 else 0.0
         inflow_vs_amount = float(np.nan_to_num(inflow_vs_amount, nan=0.0, posinf=0.0, neginf=0.0))
-        xp_flow = [-0.05, 0.0, 0.02, 0.05, 0.10, 0.20]
-        yp_flow = [0.0, 0.0, 3.0, 6.0, 8.0, 10.0]
+        xp_flow = ic["flow_x"]
+        yp_flow = ic["flow_y"]
         flow_score = float(np.interp(inflow_vs_amount, xp_flow, yp_flow))
         flow_score = float(np.nan_to_num(flow_score, nan=0.0, posinf=0.0, neginf=0.0))
-        flow_score = min(flow_score, 9.0)  # 因子1封顶9分
+        flow_score = min(flow_score, float(ic["flow_cap"]))  # 因子1封顶9分
 
         # ------------------------------------------------------------------
         # 因子2：换手活跃度（满分 6）—— 独立于净流入，用真实换手率衡量市场参与热度
@@ -943,11 +1018,11 @@ def compute_p1_multi_dim_smooth_score(
         # 综合活跃度：量比为主，换手率为辅（用除以2来平衡量纲差异）
         activity_proxy = max(vol_ratio, turnover_eval / 2.0)
         activity_proxy = float(np.nan_to_num(activity_proxy, nan=1.0, posinf=10.0, neginf=0.0))
-        xp_act = [0.8, 1.2, 1.8, 2.5, 4.0]
-        yp_act = [0.0, 1.0, 2.5, 4.5, 6.0]
+        xp_act = ic["act_x"]
+        yp_act = ic["act_y"]
         act_score = float(np.interp(float(activity_proxy), xp_act, yp_act))
         act_score = float(np.nan_to_num(act_score, nan=0.0, posinf=0.0, neginf=0.0))
-        act_score = min(act_score, 6.0)  # 因子2封顶6分
+        act_score = min(act_score, float(ic["act_cap"]))  # 因子2封顶6分
 
         fund_score = min(flow_score + act_score, 15.0)
 
@@ -986,18 +1061,18 @@ def compute_p1_multi_dim_smooth_score(
             else:
                 high_10d = _p1_scalar_finite(curr.get("high", 0.0), 0.0)
 
-        xp_pct = np.array([-10.0, 0.0, 5.0, 12.0, 18.0, 25.0], dtype=float)
-        yp_pct = np.array([0.0, 2.0, 6.0, 6.0, 2.0, 0.0], dtype=float)
+        xp_pct = np.array(ic["pct_x"], dtype=float)
+        yp_pct = np.array(ic["pct_y"], dtype=float)
         score_pct = float(np.interp(float(max(pct_chg_20d, -10.0)), xp_pct, yp_pct))
         score_pct = float(np.nan_to_num(score_pct, nan=0.0, posinf=0.0, neginf=0.0))
 
-        xp_vol_m = np.array([1.0, 1.4, 2.0, 3.5], dtype=float)
-        yp_vol_m = np.array([0.0, 2.0, 4.0, 3.0], dtype=float)
+        xp_vol_m = np.array(ic["vol_m_x"], dtype=float)
+        yp_vol_m = np.array(ic["vol_m_y"], dtype=float)
         score_vol = float(np.interp(float(vol_ratio), xp_vol_m, yp_vol_m))
         score_vol = float(np.nan_to_num(score_vol, nan=0.0, posinf=0.0, neginf=0.0))
 
         close_eff = now_price if now_price > 0 else close_px
-        is_breakout = bool(high_10d > 0 and close_eff > high_10d * 0.995)
+        is_breakout = bool(high_10d > 0 and close_eff > high_10d * float(ic["breakout_high_eps"]))
         bonus_breakout = 2.0 if is_breakout else 0.0
 
         # ------------------------------------------------------------------
@@ -1006,8 +1081,8 @@ def compute_p1_multi_dim_smooth_score(
         # - 5日涨幅 5~12%：温和衰减（1.0 → 0.85）
         # - 5日涨幅 > 12%：保留主升浪（0.90），不再继续惩罚
         # ------------------------------------------------------------------
-        xp_dec = np.array([0.0, 5.0, 12.0, 18.0], dtype=float)
-        yp_dec = np.array([1.0, 1.0, 0.88, 0.90], dtype=float)
+        xp_dec = np.array(ic["dec_x"], dtype=float)
+        yp_dec = np.array(ic["dec_y"], dtype=float)
         decay_factor = float(np.interp(float(pct_chg_5d), xp_dec, yp_dec))
         decay_factor = float(np.nan_to_num(decay_factor, nan=1.0, posinf=1.0, neginf=0.0))
 
@@ -1017,7 +1092,7 @@ def compute_p1_multi_dim_smooth_score(
         )
 
         if is_breakout and vol_ratio < 1.25:
-            penalty = min(9.0, momentum_score * 0.85)
+            penalty = min(float(ic["fake_breakout_penalty_cap"]), momentum_score * float(ic["fake_breakout_penalty_mult"]))
             fake_penalty_val = -round(penalty, 2)
 
         # ------------------------------------------------------------------
@@ -1025,8 +1100,8 @@ def compute_p1_multi_dim_smooth_score(
         # ------------------------------------------------------------------
         max_60d_pct = _p1_scalar_finite(curr.get("max_60d_pct", 0.0), 0.0)
         _mx60 = float(np.nan_to_num(_p1_finite_clip_scalar(max_60d_pct), nan=0.0, posinf=0.0, neginf=0.0))
-        xp_gain = np.array([-5.0, 3.0, 6.0, 9.0, 11.0, 14.0, 18.0, 22.0, 25.0, 30.0], dtype=float)
-        yp_gain = np.array([0.0, 6.0, 10.0, 8.0, 4.0, 8.0, 10.0, 8.0, 2.0, 0.0], dtype=float)
+        xp_gain = np.array(ic["gain_x"], dtype=float)
+        yp_gain = np.array(ic["gain_y"], dtype=float)
         gain_score = float(np.interp(_mx60, xp_gain, yp_gain))
         gain_score = float(np.nan_to_num(gain_score, nan=0.0, posinf=0.0, neginf=0.0))
         gain_score = min(10.0, gain_score)
@@ -1038,22 +1113,22 @@ def compute_p1_multi_dim_smooth_score(
         if not np.isfinite(pct_chg):
             pct_chg = 0.0
         if float(circ_mv_yi) > 500.0:
-            xp_pg = np.array([1.0, 2.5, 4.5], dtype=float)
-            yp_pg = np.array([0.0, 8.0, 4.0], dtype=float)
-            xp_vg = np.array([1.0, 1.4, 2.0], dtype=float)
-            yp_vg = np.array([0.0, 4.0, 4.0], dtype=float)
+            xp_pg = np.array(ic["golden_gt500_pct_x"], dtype=float)
+            yp_pg = np.array(ic["golden_gt500_pct_y"], dtype=float)
+            xp_vg = np.array(ic["golden_gt500_vol_x"], dtype=float)
+            yp_vg = np.array(ic["golden_gt500_vol_y"], dtype=float)
         elif float(circ_mv_yi) >= 300.0:
-            xp_pg = np.array([1.5, 3.5, 5.5], dtype=float)
-            yp_pg = np.array([0.0, 8.0, 4.0], dtype=float)
-            xp_vg = np.array([1.2, 1.6, 2.2], dtype=float)
-            yp_vg = np.array([0.0, 4.0, 4.0], dtype=float)
+            xp_pg = np.array(ic["golden_300_500_pct_x"], dtype=float)
+            yp_pg = np.array(ic["golden_300_500_pct_y"], dtype=float)
+            xp_vg = np.array(ic["golden_300_500_vol_x"], dtype=float)
+            yp_vg = np.array(ic["golden_300_500_vol_y"], dtype=float)
         else:
             # 【优化5】小市值（<300亿）插值点微调：降低涨幅门槛，更贴合2026年市场风格
             # 保留适度弹性（最低2%起），但缩短满分区间，避免小票靠一日脉冲拿满分
-            xp_pg = np.array([1.5, 3.0, 5.5, 8.0], dtype=float)
-            yp_pg = np.array([0.0, 6.0, 8.0, 4.0], dtype=float)
-            xp_vg = np.array([1.3, 1.8, 2.5], dtype=float)
-            yp_vg = np.array([0.0, 4.0, 4.0], dtype=float)
+            xp_pg = np.array(ic["golden_lt300_pct_x"], dtype=float)
+            yp_pg = np.array(ic["golden_lt300_pct_y"], dtype=float)
+            xp_vg = np.array(ic["golden_lt300_vol_x"], dtype=float)
+            yp_vg = np.array(ic["golden_lt300_vol_y"], dtype=float)
         g_pct = float(np.interp(float(pct_chg), xp_pg, yp_pg))
         g_vol = float(np.interp(float(vol_ratio), xp_vg, yp_vg))
         g_pct = float(np.nan_to_num(g_pct, nan=0.0, posinf=0.0, neginf=0.0))
@@ -1068,8 +1143,8 @@ def compute_p1_multi_dim_smooth_score(
         fallback_bias = float(np.nan_to_num(fallback_bias, nan=0.0, posinf=0.0, neginf=0.0))
         bias20 = _p1_scalar_finite(curr.get("bias_20", fallback_bias), fallback_bias)
         bias20 = float(np.nan_to_num(bias20, nan=fallback_bias, posinf=0.0, neginf=0.0))
-        xp_health = [-15.0, -5.0, -2.0, 1.0, 4.0, 8.0]
-        yp_health = [0.0, 1.3, 3.3, 4.0, 3.3, 1.3]
+        xp_health = ic["health_x"]
+        yp_health = ic["health_y"]
         trend_health_score = float(np.interp(bias20, xp_health, yp_health))
         trend_health_score = float(np.nan_to_num(trend_health_score, nan=0.0, posinf=0.0, neginf=0.0))
 
@@ -1077,8 +1152,8 @@ def compute_p1_multi_dim_smooth_score(
         # ⑧ 主升斜率（满分 9）：ma20_slope_5 五年化斜率百分数，过快或过慢均降分。
         # ------------------------------------------------------------------
         slope_5d = _p1_scalar_finite(curr.get("ma20_slope_5", 0.0), 0.0)
-        xp_slope = [0.0, 1.2, 1.8, 2.8, 3.8, 5.5]
-        yp_slope = np.array([0.0, 3.0, 6.0, 8.0, 5.0, 0.0], dtype=float) * (9.0 / 8.0)
+        xp_slope = ic["slope_x"]
+        yp_slope = _scaled_y(ic, "slope_y_base", "slope_y_max", "slope_base_max")
         slope_score = float(np.interp(_p1_finite_clip_scalar(slope_5d), xp_slope, list(yp_slope)))
         slope_score = float(np.nan_to_num(slope_score, nan=0.0, posinf=0.0, neginf=0.0))
 
@@ -1089,8 +1164,8 @@ def compute_p1_multi_dim_smooth_score(
         if pe > 0:
             q75 = _p1_scalar_finite(ind_stats.get("q75", 30.0), 30.0)
             q75 = max(q75, 0.01)
-            xp_pe = [0.0, q75 * 0.8, q75 * 1.2, q75 * 1.8, q75 * 2.5]
-            yp_pe = np.array([4.0, 4.0, 3.0, 1.0, 0.0], dtype=float) * (3.0 / 4.0)
+            xp_pe = [q75 * float(m) for m in ic["pe_q75_mult"]]
+            yp_pe = _scaled_y(ic, "pe_y_base", "pe_y_max", "pe_base_max")
             pe_score = float(np.interp(pe, xp_pe, list(yp_pe)))
 
         # ------------------------------------------------------------------
@@ -1103,8 +1178,8 @@ def compute_p1_multi_dim_smooth_score(
             vol_ratio_for_melt = 1.0
         
         # 渐进式惩罚表
-        xp_melt = [0.0, 5.0, 8.0, 10.0, 12.0, 15.0]
-        yp_melt = [3.0, 3.0, 2.0, 0.0, -4.0, -8.0]
+        xp_melt = ic["melt_x"]
+        yp_melt = ic["melt_y"]
         melt_interp = float(np.interp(max(bias20, 0.0), xp_melt, yp_melt))
         melt_interp = float(np.nan_to_num(melt_interp, nan=0.0, posinf=0.0, neginf=0.0))
         melt_score = round(max(melt_interp, 0.0), 2)  # melt_score 展示用正值
@@ -1395,8 +1470,8 @@ def compute_p1_multi_dim_smooth_score(
             combo_tags.append("高动量低资金折价")
 
         # 【优化10增强】量价背离惩罚：直接折价乘数
-        if divergence_penalty < -1.5:
-            anti_pattern_penalty *= 0.94
+        if divergence_penalty < float(ic["combo_divergence_threshold"]):
+            anti_pattern_penalty *= float(ic["combo_divergence_discount"])
             combo_tags.append("量价背离预警")
 
         # 【新增】业绩预增共振奖励：业绩好 + 资金强 + 趋势好 = 底仓黄金组合
@@ -1422,7 +1497,11 @@ def compute_p1_multi_dim_smooth_score(
                 combo_multiplier = max(combo_multiplier, float(_res.get("multiplier", 1.05)))
                 combo_tags.append("周线双强共振")
 
-        combo_multiplier = float(np.clip(combo_multiplier * anti_pattern_penalty, float(combo_cfg.get("min", 0.90)), float(combo_cfg.get("max", 1.20))))
+        # 2026-12-30 B3 修复：组合增益按 config.min~max 截断，反模式折价独立生效
+        # （原实现把折扣一起 clip 到 config.min=1.0，导致 weak/bubble/hot_low_fund/量价背离折价全失效）
+        boost_mult = float(np.clip(combo_multiplier, 1.0, float(combo_cfg.get("max", 1.20))))
+        anti_mult = float(np.clip(anti_pattern_penalty, float(combo_cfg.get("discount_min", 0.85)), 1.0))
+        combo_multiplier = float(round(boost_mult * anti_mult, 4))
 
         w_fm = float(get_p1_fund_memory_weight())
         fm100 = 0.0

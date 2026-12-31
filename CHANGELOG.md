@@ -2,6 +2,23 @@
 
 > 版本节奏说明：早期迭代记录散见于 `docs/` 下的各期升级日志与审计报告（详见各条目「详情」链接）。本文件按时间倒序汇总。
 
+## 2026-12-30 · fix(strategy-audit)：P1/P3/P4/P5 参数与打分审计修复 + O3 参数治理
+
+按全量审计（结合 A 股 T+1 / 分层涨跌停 / 北向披露变化 / 120 亿大票化口径）逐项修复确定性 Bug，并把 ERA4 新增战法与 P1 核心插值参数外置到 `config.yaml`（**仅治理与纠偏，不改任何策略数值/阈值口径或买卖规则**）：
+
+- **B1 P5 板块动态涨跌停**：`p5_postmarket_screener.py` 新增 `_p5_limit_up_pct_series()`，接入 `board_limit_utils`（主板9.3/双创19.3/北交29.3/主板ST4.3，裸码自动补后缀），替换 `_p5_is_limit` / `昨日涨停T+1` / s26 三处固定 9.3/9.5；消除创业板/科创板 9.3~19.5% 误判涨停污染 `limit_cnt_5/8/10` 与 P5-26/27/28/29 的问题。
+- **B2 P1 profiles.min_score 死配置**：`thresholds._load_p1_min_score` 改读 `config_manager.get_p1_profiles_merged()`；`pool_builder.py` 改调 `_load_p1_min_score(regime_name)`。实测 strict=50 / neutral=42 / relaxed=36，修复退潮市 `pass_line=41` 被全局 42 反超的问题。
+- **B3 P1 组合反模式折价失效**：`score_calibration.py` 将组合增益与反模式折价分离截断（增益 `[1.0, max]`、折价 `[discount_min=0.85, 1.0]` 后相乘），恢复 `weak_pattern_discount=0.94` / `bubble_discount=0.92` / `hot_low_fund_discount=0.95` / 量价背离 0.94 的扣分效力。
+- **B4 P1 基因默认 80 分**：`strat_base.get_cached_p1_gene` 缺失默认改为 `_missing_p1_gene_floor()`（与 `p1_gene_floor_when_blocked=55` 同源），今日缓存缺该票时继续查历史缓存，不再给 80 分虚高基分。
+- **B5 策略数口径统一 66→75**：代码/策略卡片实为 75 条（P3 18 / P4 23 / P5 34，P5-00 为非战法 mask）；README、白皮书、开发指南、系统说明书、使用说明书、Freeze 文档统一为 75，判卷分母一致。
+- **C1 北向因子停用**：`core/a_share_market_features.analyze_northbound_flow` 已于 V26.88+9-23 移除 hk_hold 数据源、`northbound_holding/flow` 空表；`p1_rank_enhancer.SORT_WEIGHTS.north_buy` 与 `thresholds._p1_final_sort_key.north_term` 归零，`calc_north_buy_bonus` 固定返回 0（兼容旧调用），不产生行为变化。
+- **C2 旧拼音键归档**：`config.yaml` 的 `strategy_scores` / `strategy_winrate` 标注 `[LEGACY ARCHIVE]`，仅服务 legacy `calculate_dynamic_score(strategy_string=...)` 与 `strategy_name_alias`，不作用于现行 75 条编号战法。
+- **C3 P3 静态涨停阈值收敛**：新增 `_p3_limit_up_pct()` 接入 `board_limit_utils`，替换 T+1 风险与单阳不破三处固定 9.4/9.3。
+- **O3 参数治理（不改数值）**：新增 `strategies.p1.score_interp`（基准值+满分区间换算，逐值等价原 `np.interp` 表）与 `strategies.era4`（ERA4 9 条新战法 + 共用基础闸）；`config_manager` 新增 `get_p1_score_interp_config()` / `get_era4_strategy_config()`，P1 打分与 ERA4 9 战法全部改为配置驱动。
+- **O4 战略行业白名单核对**：P3/P4=10 个全部包含于 P5=16 个，P5 多出传媒/农林牧渔/家用电器/社会服务/非银金融/食品饮料 6 个（盘后更宽口径），本轮仅核对留痕、不改值。
+- **验证**：`py_compile` 通过、YAML 通过、`upgrade_guard` 哈希同步、定向 `pytest` 55 passed、逐项冒烟（B2/C1/B4/O3/B1/C3）通过。
+- **生效说明**：代码修复需 daemon 下次重启生效；20:05 晚间链进行中未重启 daemon。O1/O2/O5 结构性优化按 `JUDGE_LAYERED_PREG_20261222` 暂不动，等判卷样本。
+
 ## 2026-12-30 · feat(live-panel-era4)：实时观测看板、双轨数据护照与全市场实时宽度
 
 - **市场热度改造**：`live_panel/heat_rt.py` 移除热股采样与 `hot_stocks` 字段；`queries.heat()` 新增 `_sector_period_returns()`（行业市值加权日收益累乘，近 5 / 21 交易日）、`_split_sector_extremes()` 输出 `sectors_best`（TOP6）与 `sectors_worst`（BOTTOM6），盘中/收盘两条路径均带 `pct_5d`/`pct_21d`；盘中涨停数统一取实时宽度，不再用陈旧 `hithink` 池（197 家 → 实测 49 家）。

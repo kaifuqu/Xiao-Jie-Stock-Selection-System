@@ -301,6 +301,26 @@ def _safe_float(val: Any, default: float = 0.0) -> float:
         return default
 
 
+def _p3_limit_up_pct(rt: Dict[str, Any], *, fallback: float, margin: float = 0.1) -> float:
+    """按板块返回 P3 涨停判定阈值；裸 6 位代码自动补齐交易所后缀。"""
+    try:
+        from core.strategies.board_limit_utils import get_limit_up_pct_fast
+
+        raw = str(rt.get("ts_code") or "").strip().upper()
+        if raw:
+            if "." not in raw:
+                if raw.startswith(("6", "9")):
+                    raw += ".SH"
+                elif raw.startswith(("0", "3", "2")):
+                    raw += ".SZ"
+                elif raw.startswith("920") or raw.startswith(("4", "8")):
+                    raw += ".BJ"
+            return max(0.0, float(get_limit_up_pct_fast(raw, str(rt.get("name") or ""))) - float(margin))
+    except Exception:  # noqa: BLE001
+        pass
+    return float(fallback)
+
+
 def _macd_hist_series(row: pd.Series) -> float:
     """
     MACD 柱（1× 统一口径）。
@@ -942,7 +962,7 @@ def _p3_populate_quant_warnings(
     if df is not None and len(df) >= 2:
         prev = df.iloc[-2]
         prev_pct = _safe_float(prev.get("pct_chg"), 0.0)
-        if prev_pct >= cfg.limit_up_pct_thr:
+        if prev_pct >= _p3_limit_up_pct(rt, fallback=cfg.limit_up_pct_thr, margin=0.1):
             now_px = _safe_float(rt.get("price"), 0.0)
             pre_close = _safe_float(rt.get("pre_close"), _safe_float(y.get("close"), 0.0))
             pct_today = (now_px - pre_close) / pre_close * 100.0 if now_px > 0 and pre_close > 0 else 0.0
@@ -1793,7 +1813,7 @@ def _strategy_danyang_nopob(
         return False, "单阳前历史不足"
     dy = hist.iloc[g]
     dy_pct = _safe_float(dy.get("pct_chg"), 0.0)
-    if dy_pct >= float(cfg.s19_limit_pct):
+    if dy_pct >= _p3_limit_up_pct(rt, fallback=float(cfg.s19_limit_pct), margin=0.2):
         return False, f"最大量日涨幅{dy_pct:.1f}%为涨停K(非单阳)"
     others_v = pd.concat([vols.iloc[:idx], vols.iloc[idx + 1:]])
     ov = _safe_float(others_v.mean(), 0.0)
@@ -1830,7 +1850,7 @@ def _strategy_danyang_nopob(
     if "pct_chg" in hist.columns:
         n_nl = int(cfg.s19_no_limit_days)
         last_n = pd.to_numeric(hist["pct_chg"], errors="coerce").fillna(0.0).tail(n_nl)
-        if len(last_n) >= n_nl and float(last_n.max()) >= float(cfg.s19_limit_pct):
+        if len(last_n) >= n_nl and float(last_n.max()) >= _p3_limit_up_pct(rt, fallback=float(cfg.s19_limit_pct), margin=0.2):
             return False, f"近{n_nl}日又见涨停(已入加速段)"
     if not (cfg.s19_pct_low <= pct <= cfg.s19_pct_high):
         return False, f"涨幅({pct:.2f}%)不在[{cfg.s19_pct_low},{cfg.s19_pct_high}]%"
@@ -1971,14 +1991,16 @@ def _strategy_ma5_reclaim(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]:
 
 
 def _era4_common_ok(rt, y, f, cfg) -> bool:
-    """ERA4 三池共用基础安全闸：流动性/ST/涨跌停/基础数值完整。"""
+    """ERA4 三池共用基础安全闸：流动性/ST/涨跌停/基础数值完整（阈值由 config.yaml strategies.era4 驱动）。"""
     try:
-        if f.get("circ_mv", 0.0) < 1200000.0:
+        from core.config_manager import get_era4_strategy_config
+        ec = get_era4_strategy_config()
+        if f.get("circ_mv", 0.0) < float(ec.get("common_min_circ_mv_wan", 1200000.0)):
             return False
         nm = str((rt.get("name") or y.get("name") or "")).upper()
         if "ST" in nm or "退" in nm:
             return False
-        if f.get("close", 0.0) <= 0 or f.get("atr_pct", 0.0) > 9.0:
+        if f.get("close", 0.0) <= 0 or f.get("atr_pct", 0.0) > float(ec.get("common_atr_max_pct", 9.0)):
             return False
         if f.get("net_main_amount") is None:
             return False
@@ -1998,16 +2020,18 @@ def _strategy_52w_lowvol_ignite(df, rt, y, cfg, pct, now_px) -> Tuple[bool, str]
         f = era4_factors(df, y, rt)
         if not _era4_common_ok(rt, y, f, cfg):
             return False, "ERA4基础安全闸未过"
-        if not (-1.0 <= f["dist52w"] <= 0.5):
-            return False, f"距52周高点 {f['dist52w']:.1f}% 不在 -1~0.5%"
-        if f["atr_pct"] > 3.5:
-            return False, f"ATR% {f['atr_pct']:.1f} > 3.5（高波动不参与）"
-        if not (0.0 <= pct <= 3.5):
-            return False, f"涨幅 {pct:.2f}% 不在 0~3.5%（启动初期不追高）"
+        from core.config_manager import get_era4_strategy_config
+        e = get_era4_strategy_config()["p3_16"]
+        if not (float(e["dist_low"]) <= f["dist52w"] <= float(e["dist_high"])):
+            return False, f"距52周高点 {f['dist52w']:.1f}% 不在 {e['dist_low']}~{e['dist_high']}%"
+        if f["atr_pct"] > float(e["atr_max"]):
+            return False, f"ATR% {f['atr_pct']:.1f} > {e['atr_max']}（高波动不参与）"
+        if not (float(e["pct_low"]) <= pct <= float(e["pct_high"])):
+            return False, f"涨幅 {pct:.2f}% 不在 {e['pct_low']}~{e['pct_high']}%（启动初期不追高）"
         if f["net_main_amount"] <= 0:
             return False, "主力净流入 ≤ 0"
-        if f["ret20"] > 15.0:
-            return False, f"20日涨幅 {f['ret20']:.1f}% > 15%（防动量崩溃）"
+        if f["ret20"] > float(e["ret20_max"]):
+            return False, f"20日涨幅 {f['ret20']:.1f}% > {e['ret20_max']}%（防动量崩溃）"
         return True, f"52周高点低波启动: 距高{f['dist52w']:.1f}% ATR{f['atr_pct']:.1f}% 主力净流入"
     except Exception as ex:  # noqa: BLE001
         return False, f"异常:{ex}"
@@ -2024,15 +2048,17 @@ def _strategy_reversal_lowvol_inflow(df, rt, y, cfg, pct, now_px) -> Tuple[bool,
         f = era4_factors(df, y, rt)
         if not _era4_common_ok(rt, y, f, cfg):
             return False, "ERA4基础安全闸未过"
+        from core.config_manager import get_era4_strategy_config
+        e = get_era4_strategy_config()["p3_17"]
         if f["ret20"] >= 0.0:
             return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 0（非超跌回踩）"
-        if f["atr_pct"] > 3.5:
-            return False, f"ATR% {f['atr_pct']:.1f} > 3.5"
+        if f["atr_pct"] > float(e["atr_max"]):
+            return False, f"ATR% {f['atr_pct']:.1f} > {e['atr_max']}"
         if f["net_main_amount"] <= 0:
             return False, "主力净流入 ≤ 0"
-        if not (-1.5 <= pct <= 3.0):
-            return False, f"涨幅 {pct:.2f}% 不在 -1.5~3%"
-        if f["ma20"] > 0 and now_px < f["ma20"] * 0.92:
+        if not (float(e["pct_low"]) <= pct <= float(e["pct_high"])):
+            return False, f"涨幅 {pct:.2f}% 不在 {e['pct_low']}~{e['pct_high']}%"
+        if f["ma20"] > 0 and now_px < f["ma20"] * float(e["ma20_floor"]):
             return False, "深度破位（低于MA20 8%以上）"
         return True, f"超跌低波资金回流: 20日{f['ret20']:.1f}% ATR{f['atr_pct']:.1f}% 主力净流入"
     except Exception as ex:  # noqa: BLE001
@@ -2050,16 +2076,18 @@ def _strategy_dividend_lowvol_dip(df, rt, y, cfg, pct, now_px) -> Tuple[bool, st
         f = era4_factors(df, y, rt)
         if not _era4_common_ok(rt, y, f, cfg):
             return False, "ERA4基础安全闸未过"
-        if f["dv_ratio"] <= 0.5:
-            return False, f"股息率 {f['dv_ratio']:.2f}% ≤ 0.5%"
-        if f["atr_pct"] > 4.0:
-            return False, f"ATR% {f['atr_pct']:.1f} > 4.0"
-        if f["ret20"] >= 5.0:
-            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 5%（非低吸域）"
+        from core.config_manager import get_era4_strategy_config
+        e = get_era4_strategy_config()["p3_18"]
+        if f["dv_ratio"] <= float(e["dv_min"]):
+            return False, f"股息率 {f['dv_ratio']:.2f}% ≤ {e['dv_min']}%"
+        if f["atr_pct"] > float(e["atr_max"]):
+            return False, f"ATR% {f['atr_pct']:.1f} > {e['atr_max']}"
+        if f["ret20"] >= float(e["ret20_max"]):
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ {e['ret20_max']}%（非低吸域）"
         if f["net_main_amount"] <= 0:
             return False, "主力净流入 ≤ 0"
-        if not (-1.5 <= pct <= 2.5):
-            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2.5%"
+        if not (float(e["pct_low"]) <= pct <= float(e["pct_high"])):
+            return False, f"涨幅 {pct:.2f}% 不在 {e['pct_low']}~{e['pct_high']}%"
         return True, f"分红低波温和吸筹: 股息{f['dv_ratio']:.2f}% ATR{f['atr_pct']:.1f}% 20日{f['ret20']:.1f}%"
     except Exception as ex:  # noqa: BLE001
         return False, f"异常:{ex}"

@@ -40,7 +40,7 @@ SORT_WEIGHTS = {
     "p1_score": 1.00,           # 主分（不变）
     "limit_grade": 0.15,        # 连板高度
     "sector_momentum": 0.20,    # 题材新颖度
-    "north_buy": 0.10,          # 北向加持
+    "north_buy": 0.0,           # 北向加持：已于 V26.88+9-23 下线数据源，权重归零（仅留键兼容）
     "inflow_ratio": 0.10,       # 资金流入
     "recency_bonus": 0.05,      # 时间衰减（新龙头加分）
     "rps_penalty": 0.10,        # RPS 过热回避（实测为负向因子，见 calc_rps_penalty）
@@ -163,22 +163,7 @@ def calc_sector_momentum_bonus(item: Dict[str, Any]) -> float:
 
 
 def calc_north_buy_bonus(item: Dict[str, Any]) -> float:
-    """
-    北向加持（-0.5 ~ +1.0）
-
-    - 北向重仓（>5%）且 5 日增持 > 5%: +1.0
-    - 北向重仓（>5%）: +0.5
-    - 北向 5 日减持 > 10%: -0.5
-    """
-    sd = item.get("score_details", {}) or {}
-
-    # 简单判断：score_details 中有"北向重仓"标签
-    if "北向重仓" in str(sd.get("A股特色标签", "")):
-        return 0.5
-    if "🇭🇰重仓" in str(sd.get("A股特色标签", "")):
-        return 1.0
-    if "⚠️5日减持" in str(sd.get("A股特色标签", "")):
-        return -0.5
+    """北向加持：V26.88+9-23 已移除 hk_hold 数据源，因子固定归零（留函数兼容旧调用）。"""
     return 0.0
 
 

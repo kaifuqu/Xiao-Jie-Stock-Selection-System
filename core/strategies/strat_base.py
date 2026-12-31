@@ -458,6 +458,16 @@ BASE_SCORES_MAP = _load_base_scores_from_config()
 
 # ================= 3. P1 基因缓存提取器 =================
 
+def _missing_p1_gene_floor() -> float:
+    """P1 基因缺失时的统一地板；与 P1 前置闸门 p1_gene_floor_when_blocked 同源。"""
+    try:
+        from core.p1_front_gate import p1_gene_floor_when_blocked
+
+        return float(p1_gene_floor_when_blocked())
+    except Exception:
+        return 55.0
+
+
 def get_cached_p1_gene(ts_code):
     today_str = datetime.now().strftime("%Y%m%d")
     clean_code = str(ts_code).split('.')[0] if ts_code else ""
@@ -478,10 +488,10 @@ def get_cached_p1_gene(ts_code):
             for k, v in cache_dict.items():
                 if str(k).startswith(clean_code):
                     return float(v)
-            return 80.0
+            # 今日缓存里没有该票时继续查历史缓存，不再直接给 80 分默认基因
         except Exception as e:
             logging.warning(f"读取当日 P1 JSON 缓存遭遇脏数据: {e}")
-            
+
     cache_files = glob_p1_gene_json_paths()
     if cache_files:
         latest_file = max(cache_files)
@@ -497,7 +507,7 @@ def get_cached_p1_gene(ts_code):
         except Exception as e:
             logging.warning(f"读取历史 P1 JSON 缓存失败: {e}")
 
-    return 80.0
+    return _missing_p1_gene_floor()
 
 # ================= 4. 双核打分大脑 =================
 

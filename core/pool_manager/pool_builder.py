@@ -651,16 +651,13 @@ def build_p1_pool_and_cache(stock_data_list, progress_callback=None, regime_name
         >= _p1_mv_final_bar
     ]
 
-    # [V26.88+9-29 ST-P1-N 改造] P1 池准入分数闸
+    # [V26.88+9-29 ST-P1-N 改造] P1 池准入分数闸（与 regimes.profiles.min_score 同源）
     _p1_min_score = None
     try:
-        from core.config_manager import get_config
-        _cfg = get_config()
-        _v = (((_cfg or {}).get("strategies") or {}).get("p1") or {}).get("min_score")
-        if _v is not None:
-            _v = float(_v)
-            if _v > 0.0:
-                _p1_min_score = _v
+        from core.pool_manager.thresholds import _load_p1_min_score
+        _v = _load_p1_min_score(regime_name)
+        if _v is not None and float(_v) > 0.0:
+            _p1_min_score = float(_v)
     except Exception:
         _p1_min_score = None
     _before_count = len(p1_pool)

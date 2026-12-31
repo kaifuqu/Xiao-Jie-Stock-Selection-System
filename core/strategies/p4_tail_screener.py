@@ -2143,12 +2143,14 @@ def _era4_p4_base(df, rt, y, close_live) -> tuple:
     if close_live > 0:
         f["close"] = close_live
     try:
-        if f.get("circ_mv", 0.0) < 1200000.0:
+        from core.config_manager import get_era4_strategy_config
+        ec = get_era4_strategy_config()
+        if f.get("circ_mv", 0.0) < float(ec.get("common_min_circ_mv_wan", 1200000.0)):
             return f, False, "流通市值 <120亿"
         nm = str((rt.get("name") or y.get("name") or "")).upper()
         if "ST" in nm or "退" in nm:
             return f, False, "ST/退市"
-        if f.get("close", 0.0) <= 0 or f.get("atr_pct", 0.0) > 9.0:
+        if f.get("close", 0.0) <= 0 or f.get("atr_pct", 0.0) > float(ec.get("common_atr_max_pct", 9.0)):
             return f, False, "价格/ATR异常"
         return f, True, ""
     except Exception as ex:  # noqa: BLE001
@@ -2164,16 +2166,18 @@ def _strategy_tail_lowvol_inflow(df, rt, y, close_live, pct, cfg) -> Tuple[bool,
         f, ok, why = _era4_p4_base(df, rt, y, close_live)
         if not ok:
             return False, why
-        if f["vol20"] > 2.0 or f["atr_pct"] > 4.0:
+        from core.config_manager import get_era4_strategy_config
+        e = get_era4_strategy_config()["p4_21"]
+        if f["vol20"] > float(e["vol20_max"]) or f["atr_pct"] > float(e["atr_max"]):
             return False, f"波动过高 vol20={f['vol20']:.1f} ATR={f['atr_pct']:.1f}"
-        if f["ret20"] >= 5.0:
-            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 5%"
+        if f["ret20"] >= float(e["ret20_max"]):
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ {e['ret20_max']}"
         if f["net_main_amount"] <= 0:
             return False, "主力净流入 ≤ 0"
-        if not (-1.0 <= pct <= 2.5):
-            return False, f"涨幅 {pct:.2f}% 不在 -1~2.5%"
-        if f["vol_ratio"] > 1.0:
-            return False, f"尾盘量比 {f['vol_ratio']:.2f} > 1（非缩量承接）"
+        if not (float(e["pct_low"]) <= pct <= float(e["pct_high"])):
+            return False, f"涨幅 {pct:.2f}% 不在 {e['pct_low']}~{e['pct_high']}%"
+        if f["vol_ratio"] > float(e["vr_max"]):
+            return False, f"尾盘量比 {f['vol_ratio']:.2f} > {e['vr_max']}（非缩量承接）"
         return True, f"尾盘低波资金承接: vol20={f['vol20']:.1f} 20日{f['ret20']:.1f}% 主力净流入"
     except Exception as ex:  # noqa: BLE001
         return False, f"异常:{ex}"
@@ -2189,17 +2193,19 @@ def _strategy_tail_ma10_quiet(df, rt, y, close_live, pct, cfg) -> Tuple[bool, st
         f, ok, why = _era4_p4_base(df, rt, y, close_live)
         if not ok:
             return False, why
+        from core.config_manager import get_era4_strategy_config
+        e = get_era4_strategy_config()["p4_22"]
         ma10 = f.get("ma10", 0.0)
-        if ma10 <= 0 or not (ma10 * 0.97 <= f["close"] <= ma10 * 1.03):
+        if ma10 <= 0 or not (ma10 * float(e["ma10_low"]) <= f["close"] <= ma10 * float(e["ma10_high"])):
             return False, f"现价未贴 MA10（{f['close']:.2f} vs {ma10:.2f}）"
-        if f["vol_ratio"] > 1.0:
-            return False, f"尾盘量比 {f['vol_ratio']:.2f} > 1（非缩量）"
+        if f["vol_ratio"] > float(e["vr_max"]):
+            return False, f"尾盘量比 {f['vol_ratio']:.2f} > {e['vr_max']}（非缩量）"
         if f["net_main_amount"] <= 0:
             return False, "主力净流入 ≤ 0"
-        if f["ret20"] >= 6.0:
-            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 6%"
-        if not (-1.5 <= pct <= 2.0):
-            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2%"
+        if f["ret20"] >= float(e["ret20_max"]):
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ {e['ret20_max']}"
+        if not (float(e["pct_low"]) <= pct <= float(e["pct_high"])):
+            return False, f"涨幅 {pct:.2f}% 不在 {e['pct_low']}~{e['pct_high']}%"
         return True, f"尾盘MA10缩量回踩: 偏离MA10 {((f['close']/ma10)-1)*100:+.1f}% 量比{f['vol_ratio']:.2f}"
     except Exception as ex:  # noqa: BLE001
         return False, f"异常:{ex}"
@@ -2215,16 +2221,18 @@ def _strategy_tail_dividend_dip(df, rt, y, close_live, pct, cfg) -> Tuple[bool, 
         f, ok, why = _era4_p4_base(df, rt, y, close_live)
         if not ok:
             return False, why
-        if f["dv_ratio"] <= 0.5:
-            return False, f"股息率 {f['dv_ratio']:.2f}% ≤ 0.5%"
-        if f["atr_pct"] > 3.5:
-            return False, f"ATR% {f['atr_pct']:.1f} > 3.5"
-        if f["ret20"] >= 0.0:
-            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ 0（非回踩域）"
+        from core.config_manager import get_era4_strategy_config
+        e = get_era4_strategy_config()["p4_23"]
+        if f["dv_ratio"] <= float(e["dv_min"]):
+            return False, f"股息率 {f['dv_ratio']:.2f}% ≤ {e['dv_min']}%"
+        if f["atr_pct"] > float(e["atr_max"]):
+            return False, f"ATR% {f['atr_pct']:.1f} > {e['atr_max']}"
+        if f["ret20"] >= float(e["ret20_max"]):
+            return False, f"20日涨幅 {f['ret20']:.1f}% ≥ {e['ret20_max']}%（非回踩域）"
         if f["net_main_amount"] <= 0:
             return False, "主力净流入 ≤ 0"
-        if not (-1.5 <= pct <= 2.0):
-            return False, f"涨幅 {pct:.2f}% 不在 -1.5~2%"
+        if not (float(e["pct_low"]) <= pct <= float(e["pct_high"])):
+            return False, f"涨幅 {pct:.2f}% 不在 {e['pct_low']}~{e['pct_high']}%"
         return True, f"尾盘分红低波吸筹: 股息{f['dv_ratio']:.2f}% ATR{f['atr_pct']:.1f}% 20日{f['ret20']:.1f}%"
     except Exception as ex:  # noqa: BLE001
         return False, f"异常:{ex}"

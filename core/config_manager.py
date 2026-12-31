@@ -667,6 +667,46 @@ def get_p4_tail_screener_config() -> Any:
     return cfg
 
 
+def get_p1_score_interp_config() -> Dict[str, Any]:
+    """P1 核心插值参数（O3）：config.yaml strategies.p1.score_interp 覆盖默认值。"""
+    from core.strategies.score_calibration import default_score_interp
+
+    cfg = dict(default_score_interp())
+    s = get_strategies_dict()
+    p1 = s.get("p1") if isinstance(s.get("p1"), dict) else {}
+    override = p1.get("score_interp") if isinstance(p1, dict) else {}
+    if isinstance(override, dict):
+        cfg.update(override)
+    return cfg
+
+
+def get_era4_strategy_config() -> Dict[str, Any]:
+    """ERA4 9 条新增战法参数（O3）：config.yaml strategies.era4 覆盖默认值。"""
+    cfg = {
+        "common_min_circ_mv_wan": 1200000.0,
+        "common_atr_max_pct": 9.0,
+        "p3_16": {"dist_low": -1.0, "dist_high": 0.5, "atr_max": 3.5, "pct_low": 0.0, "pct_high": 3.5, "ret20_max": 15.0},
+        "p3_17": {"atr_max": 3.5, "pct_low": -1.5, "pct_high": 3.0, "ma20_floor": 0.92},
+        "p3_18": {"dv_min": 0.5, "atr_max": 4.0, "ret20_max": 5.0, "pct_low": -1.5, "pct_high": 2.5},
+        "p4_21": {"vol20_max": 2.0, "atr_max": 4.0, "ret20_max": 5.0, "pct_low": -1.0, "pct_high": 2.5, "vr_max": 1.0},
+        "p4_22": {"ma10_low": 0.97, "ma10_high": 1.03, "vr_max": 1.0, "ret20_max": 6.0, "pct_low": -1.5, "pct_high": 2.0},
+        "p4_23": {"dv_min": 0.5, "atr_max": 3.5, "ret20_max": 0.0, "pct_low": -1.5, "pct_high": 2.0},
+        "p5_32": {"near_high": 0.99, "atr_max": 3.5, "ret20_max": 15.0, "pct_low": 0.0, "pct_high": 3.5},
+        "p5_33": {"atr_max": 3.5, "dv_min": 0.5, "pct_low": -1.5, "pct_high": 2.0},
+        "p5_34": {"ma10_low": 0.97, "ma10_high": 1.03, "vr_max": 1.0, "ret20_max": 6.0, "atr_max": 4.0, "pct_low": -1.5, "pct_high": 2.0},
+    }
+    s = get_strategies_dict()
+    era4 = s.get("era4") if isinstance(s.get("era4"), dict) else {}
+    for k, v in era4.items():
+        if isinstance(v, dict) and isinstance(cfg.get(k), dict):
+            merged = dict(cfg[k])
+            merged.update(v)
+            cfg[k] = merged
+        else:
+            cfg[k] = v
+    return cfg
+
+
 def get_p5_postmarket_config() -> Any:
     from core.strategies.p5_postmarket_screener import P5PostmarketConfig
 
